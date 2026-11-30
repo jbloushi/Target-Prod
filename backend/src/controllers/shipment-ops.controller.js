@@ -9,7 +9,7 @@ const logger = require('../utils/logger');
 const path = require('path');
 const fs = require('fs');
 const { SHIPMENT_STATUSES, MANUAL_SHIPMENT_STATUSES } = require('../constants/statusConstants');
-const { canUpdateShipmentStatus, isManualShipment, compactHistory } = require('./shipment.helpers');
+const { canUpdateShipmentStatus, isInternalShipment, compactHistory } = require('./shipment.helpers');
 const { canAccessShipment } = require('../middleware/authorize.middleware');
 const chatwootNotificationService = require('../services/chatwootNotificationService');
 const ShipmentLifecycleService = require('../services/ShipmentLifecycleService');
@@ -43,7 +43,7 @@ exports.updateShipmentStatus = async (req, res) => {
         if (!shipment) return res.status(404).json({ success: false, error: 'Shipment not found' });
         if (!canAccessShipment(req, shipment)) return res.status(403).json({ success: false, error: 'Permission denied' });
 
-        if (isManualShipment(shipment) && !MANUAL_SHIPMENT_STATUSES.includes(status)) {
+        if (isInternalShipment(shipment) && !MANUAL_SHIPMENT_STATUSES.includes(status)) {
             return res.status(400).json({ success: false, error: `Invalid manual shipment status '${status}'. Valid: ${MANUAL_SHIPMENT_STATUSES.join(', ')}` });
         }
 

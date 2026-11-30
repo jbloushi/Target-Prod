@@ -1277,6 +1277,7 @@ module.exports = {
     getShipmentPollingTier,
     hasCriticalChanges,
     isInternalShipment,
+    isManualShipment: isInternalShipment,
     getAllowedStatusUpdates,
     canUpdateShipmentStatus,
     evaluateRealtimeExceptionStatus,
