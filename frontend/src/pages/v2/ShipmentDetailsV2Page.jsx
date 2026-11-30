@@ -353,11 +353,11 @@ export const ShipmentDetailsV2Page = () => {
         }
     };
 
-    const handleStatusChange = async (newStatus) => {
+    const handleStatusChange = async (newStatus, reason = '') => {
         if (!isPlatformOps || !canManageCheckpoints || !shipment?.trackingNumber) return;
         setStatusUpdating(true);
         try {
-            await shipmentService.updateStatus(shipment.trackingNumber, { status: newStatus });
+            await shipmentService.updateStatus(shipment.trackingNumber, { status: newStatus, description: reason || undefined });
             enqueueSnackbar(isRTL ? 'تم تحديث حالة الشحنة' : 'Shipment status updated', { variant: 'success' });
             await loadShipmentData();
         } catch (err) {

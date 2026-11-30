@@ -51,11 +51,17 @@ exports.updateShipmentStatus = async (req, res) => {
             return res.status(403).json({ success: false, error: 'Permission denied to update shipment status' });
         }
 
+        const actorName = req.user?.name || req.user?.email || 'Operations Staff';
+        const actorRole = req.user?.role || 'staff';
+        const actorId = req.user?.id || null;
         const history = Array.isArray(shipment.history) ? shipment.history : [];
         const newHistoryEntry = {
             location: shipment.currentLocation,
             status,
-            description: description || `Status updated to ${status} by ${req.user.name}`,
+            description: description ? `${description} (by ${actorName})` : `Status updated to ${status} by ${actorName}`,
+            author: actorName,
+            authorId: actorId,
+            authorRole: actorRole,
             source: 'platform',
             timestamp: new Date()
         };
@@ -67,6 +73,28 @@ exports.updateShipmentStatus = async (req, res) => {
                 history: compactHistory([...history, newHistoryEntry])
             }
         });
+
+        // Record persistent audit log for the status change
+        try {
+            await prisma.shipmentAuditLog.create({
+                data: {
+                    shipmentId: shipment.id,
+                    trackingNumber: shipment.trackingNumber,
+                    actorType: (actorRole || 'ADMIN').toUpperCase(),
+                    actorId,
+                    actorName,
+                    action: 'STATUS_UPDATED',
+                    fieldChanges: {
+                        oldStatus: shipment.status,
+                        newStatus: status,
+                        reason: description || null
+                    },
+                    ipAddress: req.ip || req.headers?.['x-forwarded-for'] || null
+                }
+            });
+        } catch (auditErr) {
+            logger.warn(`[AuditLog Warning] Failed to record status change audit log for ${shipment.trackingNumber}: ${auditErr.message}`);
+        }
 
         try {
             const jobQueue = require('../services/queue/jobQueue');

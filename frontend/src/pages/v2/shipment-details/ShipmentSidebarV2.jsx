@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { INTERNAL_SHIPMENT_STATUSES } from '../../../constants/statusConfig';
 
@@ -29,6 +29,9 @@ export const ShipmentSidebarV2 = ({
     sendingLocationReq,
     onOpenConversion
 }) => {
+    const [pendingStatus, setPendingStatus] = useState(null);
+    const [statusReason, setStatusReason] = useState('');
+
     const currency = shipment?.currency || 'KWD';
     const salePrice = Number(accountingSummary?.totalCharge || shipment?.price || 0);
     const carrierCost = Number(shipment?.carrierCost ?? shipment?.costPrice ?? shipment?.manualCost ?? 0);
@@ -141,7 +144,13 @@ export const ShipmentSidebarV2 = ({
                     <select
                         value={normStatus}
                         disabled={statusUpdating}
-                        onChange={(e) => onStatusChange(e.target.value)}
+                        onChange={(e) => {
+                            const val = e.target.value;
+                            if (val && val !== normStatus) {
+                                setPendingStatus(val);
+                                setStatusReason('');
+                            }
+                        }}
                         className="w-full min-h-[42px] px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-bold"
                     >
                         {INTERNAL_SHIPMENT_STATUSES.map((st) => (
@@ -276,6 +285,77 @@ export const ShipmentSidebarV2 = ({
                         {isRTL ? 'تحويل وحجز الناقل' : 'Convert & Book Carrier'}
                     </button>
                 </section>
+            )}
+            {/* Status Change Confirmation Modal */}
+            {pendingStatus && (
+                <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs">
+                    <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl max-w-md w-full p-6 shadow-2xl space-y-4 text-slate-900 dark:text-white" dir={isRTL ? 'rtl' : 'ltr'}>
+                        <div className="flex items-center gap-3">
+                            <div className="w-10 h-10 rounded-full bg-amber-100 dark:bg-amber-950/60 flex items-center justify-center text-amber-600 dark:text-amber-400 shrink-0">
+                                <span className="material-symbols-outlined text-2xl">published_with_changes</span>
+                            </div>
+                            <div>
+                                <h3 className="text-base font-extrabold">
+                                    {isRTL ? 'تأكيد تغيير حالة الشحنة' : 'Confirm Status Change'}
+                                </h3>
+                                <p className="text-xs text-slate-500 dark:text-slate-400">
+                                    {isRTL ? 'سيتم تسجيل هذا التحديث وهويتك في سجل تدقيق النظام' : 'This update and your user identity will be recorded in the audit trail.'}
+                                </p>
+                            </div>
+                        </div>
+
+                        <div className="p-3.5 bg-slate-50 dark:bg-slate-800/60 rounded-xl border border-slate-200 dark:border-slate-700 space-y-2">
+                            <div className="flex items-center justify-between text-xs">
+                                <span className="text-slate-500 dark:text-slate-400 font-medium">{isRTL ? 'الحالة الحالية:' : 'Current Status:'}</span>
+                                <span className="font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300">{normStatus}</span>
+                            </div>
+                            <div className="flex items-center justify-between text-xs border-t border-slate-200 dark:border-slate-700 pt-2">
+                                <span className="text-slate-500 dark:text-slate-400 font-medium">{isRTL ? 'الحالة الجديدة:' : 'New Status:'}</span>
+                                <span className="font-extrabold uppercase tracking-wider text-primary">{pendingStatus}</span>
+                            </div>
+                        </div>
+
+                        <div className="space-y-1.5">
+                            <label className="text-xs font-bold text-slate-700 dark:text-slate-300">
+                                {isRTL ? 'ملاحظة التدقيق / السبب (اختياري):' : 'Audit Note / Reason (Optional):'}
+                            </label>
+                            <textarea
+                                rows={2}
+                                value={statusReason}
+                                onChange={(e) => setStatusReason(e.target.value)}
+                                placeholder={isRTL ? 'اكتب سبب التعديل ليتم توثيقه في سجل التدقيق...' : 'Enter reason for status change to be logged in audit trail...'}
+                                className="w-full text-xs px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:ring-2 focus:ring-primary/20 focus:border-primary resize-none"
+                            />
+                        </div>
+
+                        <div className="flex items-center justify-end gap-2.5 pt-2">
+                            <button
+                                type="button"
+                                onClick={() => {
+                                    setPendingStatus(null);
+                                    setStatusReason('');
+                                }}
+                                disabled={statusUpdating}
+                                className="px-4 py-2 text-xs font-bold rounded-xl border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+                            >
+                                {isRTL ? 'إلغاء' : 'Cancel'}
+                            </button>
+                            <button
+                                type="button"
+                                disabled={statusUpdating}
+                                onClick={() => {
+                                    onStatusChange(pendingStatus, statusReason);
+                                    setPendingStatus(null);
+                                    setStatusReason('');
+                                }}
+                                className="px-4 py-2 text-xs font-bold rounded-xl bg-primary text-white hover:bg-primary/90 transition-colors flex items-center gap-1.5 shadow-sm"
+                            >
+                                <span className="material-symbols-outlined text-sm">check</span>
+                                <span>{isRTL ? 'تأكيد التحديث' : 'Confirm Change'}</span>
+                            </button>
+                        </div>
+                    </div>
+                </div>
             )}
         </aside>
     );
