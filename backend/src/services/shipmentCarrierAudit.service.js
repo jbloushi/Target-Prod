@@ -2,7 +2,7 @@ const { normalizeStatus } = require('../constants/statusConstants');
 const { normalizeCarrierCode } = require('./CarrierFactory');
 
 const TERMINAL_STATUSES = Object.freeze(['delivered', 'completed', 'cancelled', 'canceled', 'returned']);
-const AUDITABLE_CARRIERS = Object.freeze(['DGR', 'FEDEX', 'ARAMEX', 'OTE']);
+const AUDITABLE_CARRIERS = Object.freeze(['DGR', 'FEDEX', 'ARAMEX', 'OTE', 'OTE_KW']);
 const COUNTRY_NAMES = Object.freeze({
     AE: 'United Arab Emirates', BH: 'Bahrain', KW: 'Kuwait', OM: 'Oman',
     QA: 'Qatar', SA: 'Saudi Arabia'

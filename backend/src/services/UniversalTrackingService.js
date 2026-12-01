@@ -77,7 +77,7 @@ class UniversalTrackingService {
         }
 
         // 2. ARAMEX / OTE: Direct Public Web Scraper
-        if (normalizedCarrier === 'ARAMEX' || normalizedCarrier === 'ARM' || normalizedCarrier === 'OTE') {
+        if (['ARAMEX', 'ARM', 'OTE', 'OTE_KW'].includes(normalizedCarrier)) {
             try {
                 const scraped = await freeScraper.scrapeAramex(cleanTracking);
                 if (scraped && scraped.events && scraped.events.length > 0) {

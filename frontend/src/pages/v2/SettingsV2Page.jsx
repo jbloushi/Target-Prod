@@ -5,7 +5,6 @@ import { useAuth } from '../../context/AuthContext';
 import { useLanguage } from '../../context/LanguageContext';
 import api, { settingsService } from '../../services/api';
 import { CAPABILITIES, hasCapability } from '../../utils/capabilities';
-import RateCardsManager from '../../components/admin/RateCardsManager';
 import FallbackPricingManager from '../../components/admin/FallbackPricingManager';
 import ErrorBannerV2 from './components/ErrorBannerV2';
 import SettingsAddressesTabV2 from './settings/SettingsAddressesTabV2';
@@ -521,7 +520,25 @@ export const SettingsV2Page = () => {
                         )}
 
                         {activeTab === 'ratecards' && canManageSystem && (
-                            <RateCardsManager />
+                            <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-800 p-6 shadow-2xs flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                                <div className="space-y-1">
+                                    <h3 className="text-base font-black text-slate-900 dark:text-slate-100">
+                                        {isRTL ? 'إدارة بطاقات الأسعار (V2)' : 'Rate Cards & Tariffs (V2)'}
+                                    </h3>
+                                    <p className="text-xs text-slate-600 dark:text-slate-400">
+                                        {isRTL
+                                            ? 'تتم إدارة بطاقات أسعار العقود وتعيينها للشركات والمستخدمين عبر شاشة بطاقات الأسعار V2.'
+                                            : 'Contract rate cards and organization/user assignments are managed in the dedicated V2 Rate Cards workspace.'}
+                                    </p>
+                                </div>
+                                <Link
+                                    to="/admin/rate-cards-v2"
+                                    className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-primary hover:bg-primary/90 text-white text-xs font-bold shadow-xs shrink-0"
+                                >
+                                    <span className="material-symbols-outlined text-base" aria-hidden="true">table_chart</span>
+                                    <span>{isRTL ? 'فتح بطاقات الأسعار V2' : 'Open Rate Cards V2'}</span>
+                                </Link>
+                            </div>
                         )}
 
                         {activeTab === 'fallback' && canManageSystem && (

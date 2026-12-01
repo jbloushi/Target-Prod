@@ -91,6 +91,7 @@ module.exports = {
   logesTechsTestShipmentBaseUrl: process.env.LOGESTECHS_TEST_SHIPMENT_BASE_URL || 'https://apisv5.logestechs.com/api',
   logesTechsTestFulfillmentBaseUrl: process.env.LOGESTECHS_TEST_FULFILLMENT_BASE_URL || 'https://apisv5.logestechs.com/api',
   logesTechsCompanyId: process.env.LOGESTECHS_COMPANY_ID,
+  logesTechsKwCompanyId: process.env.LOGESTECHS_KW_COMPANY_ID || '',
   logesTechsUsername: process.env.LOGESTECHS_USERNAME,
   logesTechsPassword: process.env.LOGESTECHS_PASSWORD,
   logesTechsEmail: process.env.LOGESTECHS_EMAIL,

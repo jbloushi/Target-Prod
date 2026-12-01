@@ -93,7 +93,11 @@ exports.updateSystemSettings = async (req, res) => {
 
 const CARRIER_ENV_KEY_MAP = {
     OTE: 'OTE',
+    OTE_UAE: 'OTE',
     LOGESTECHS: 'OTE',
+    OTE_KW: 'OTE_KW',
+    OTEKW: 'OTE_KW',
+    LOGESTECHS_KW: 'OTE_KW',
     ARAMEX: 'ARAMEX',
     ARM: 'ARAMEX',
     DGR2: 'DGR2',
@@ -117,7 +121,7 @@ exports.testCarrierConnection = async (req, res) => {
         const envKey = CARRIER_ENV_KEY_MAP[normalizedCode] || 'DHL';
         const activeEnv = reqEnv
             || settings.carrierEnvironments?.[envKey]
-            || (envKey === 'OTE' ? 'test' : (settings.carrierEnvironments?.DHL || 'test'));
+            || (envKey === 'OTE_KW' ? 'production' : (envKey === 'OTE' ? 'test' : (settings.carrierEnvironments?.DHL || 'test')));
 
         const CarrierFactory = require('../services/CarrierFactory');
         const isTest = activeEnv === 'test';
@@ -142,10 +146,10 @@ exports.testCarrierConnection = async (req, res) => {
                 message: `DHL connected successfully (${quotes.length} service options retrieved)`,
                 sampleServices: quotes.map(q => q.serviceName || q.serviceCode)
             };
-        } else if (carrierCode === 'OTE' || carrierCode === 'LOGESTECHS') {
+        } else if (['OTE', 'OTE_KW', 'LOGESTECHS', 'LOGESTECHS_KW'].includes(normalizedCode)) {
             pingResult = {
                 success: true,
-                message: 'OTE / LogesTechs client ready'
+                message: `${normalizedCode === 'OTE_KW' ? 'OTE KW' : 'OTE UAE'} / LogesTechs client ready`
             };
         }
 

@@ -1205,7 +1205,8 @@ export const ShipmentDetailsV2Page = () => {
                                             <option value="DGR">Target International Air (DGR)</option>
                                             <option value="DGR2">Target International Air (DHL)</option>
                                             <option value="SMSA">SMSA Express (SMSA)</option>
-                                            <option value="OTE">Target Regional Road (LogesTechs / OTE)</option>
+                                            <option value="OTE">Target Regional Road - UAE (OTE UAE)</option>
+                                            <option value="OTE_KW">Target Regional Road - Kuwait (OTE KW)</option>
                                             <option value="ARAMEX">Aramex Priority Express (ARAMEX)</option>
                                         </>
                                     )}

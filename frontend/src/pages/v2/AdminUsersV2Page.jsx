@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom';
 import { useSnackbar } from 'notistack';
 import { useAuth } from '../../context/AuthContext';
 import { useLanguage } from '../../context/LanguageContext';
-import { organizationService, settingsService, shipmentService, userService } from '../../services/api';
+import { organizationService, rateCardService, shipmentService, userService } from '../../services/api';
 import { CAPABILITIES, hasCapability } from '../../utils/capabilities';
 import { getRoleLabel } from '../../utils/roleLabels';
 import ErrorBannerV2 from './components/ErrorBannerV2';
@@ -76,6 +76,7 @@ export const AdminUsersV2Page = () => {
     const canManageOrgUsers = isOrgManager && hasCapability(role, CAPABILITIES.MANAGE_ORG_USERS);
     const hasPageAccess = canFullAdmin || canManageOrgUsers;
     const canViewCostData = hasCapability(role, CAPABILITIES.VIEW_COST_DATA);
+    const canManageRateCards = hasCapability(role, CAPABILITIES.MANAGE_RATE_CARDS);
 
     const [users, setUsers] = useState([]);
     const [loading, setLoading] = useState(false);
@@ -138,10 +139,10 @@ export const AdminUsersV2Page = () => {
             userService.getUsers('org').then((r) => setClientUsers(r?.data || [])).catch(onAuxError('client users'));
         }
         shipmentService.getAvailableCarriers(undefined, { scope: 'assignment' }).then((r) => setAvailableCarriers(r?.data || [])).catch(onAuxError('carriers'));
-        if (canViewCostData) {
-            settingsService.getRateCards().then((r) => setAvailableRateCards(r?.data || [])).catch(onAuxError('rate cards'));
+        if (canManageRateCards) {
+            rateCardService.list().then((r) => setAvailableRateCards(r?.data || [])).catch(onAuxError('rate cards'));
         }
-    }, [openDialog, hasPageAccess, isOrgManager, currentUser, canViewCostData, enqueueSnackbar, lang]);
+    }, [openDialog, hasPageAccess, isOrgManager, currentUser, canManageRateCards, enqueueSnackbar, lang]);
 
     const kpiMetrics = useMemo(() => {
         const total = users.length;
@@ -197,6 +198,7 @@ export const AdminUsersV2Page = () => {
         initialData.chatwootAccessToken = '';
         initialData.hasChatwootAccessToken = Boolean(targetUser?.chatwootAccessToken);
         initialData.clearChatwootAccessToken = false;
+        initialData.rateCardId = targetUser?.rateCardAssignment?.rateCardId || '';
         setShowChatwootToken(false);
         if (isOrgManager) {
             initialData.organizationId = currentUser?.organizationId || '';
@@ -250,6 +252,9 @@ export const AdminUsersV2Page = () => {
                     preferredCarrier: formData.shippingAccess?.carrierCode || 'DGR',
                     serviceCode: formData.shippingAccess?.serviceCode || ''
                 };
+            }
+            if (canManageRateCards) {
+                payload.rateCardId = formData.rateCardId || null;
             }
             if (canViewCostData && formData.markup) {
                 payload.markup = {
@@ -803,9 +808,10 @@ export const AdminUsersV2Page = () => {
                                             <option value="FEDEX">FedEx Express</option>
                                             <option value="ARAMEX">Aramex</option>
                                             <option value="SMSA">SMSA Express</option>
-                                            <option value="OTE">OTE / LogesTechs</option>
+                                            <option value="OTE">OTE UAE (LogesTechs UAE)</option>
+                                            <option value="OTE_KW">OTE KW (LogesTechs Kuwait)</option>
                                             <option value="MANUAL">Manual Shipment</option>
-                                            {availableCarriers.filter((c) => !['DGR', 'DGR2', 'FEDEX', 'ARAMEX', 'SMSA', 'OTE', 'MANUAL'].includes(c.code)).map((c) => (
+                                            {availableCarriers.filter((c) => !['DGR', 'DGR2', 'FEDEX', 'ARAMEX', 'SMSA', 'OTE', 'OTE_KW', 'MANUAL'].includes(c.code)).map((c) => (
                                                 <option key={c.code} value={c.code}>{c.name || c.code}</option>
                                             ))}
                                         </select>
@@ -929,7 +935,7 @@ export const AdminUsersV2Page = () => {
                                         />
                                     </div>
                                     <div>
-                                        <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">{lang === 'ar' ? 'رسوم OTE الثابتة' : 'OTE Fixed Fee'}</label>
+                                        <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">{lang === 'ar' ? 'رسوم OTE UAE الثابتة' : 'OTE UAE Fixed Fee'}</label>
                                         <input
                                             type="number"
                                             step="0.5"
@@ -948,11 +954,69 @@ export const AdminUsersV2Page = () => {
                                             className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-mono text-slate-900 dark:text-slate-100"
                                         />
                                     </div>
-                                    {availableRateCards.length > 0 && (
-                                        <div className="sm:col-span-2 text-[11px] text-slate-500 dark:text-slate-400">
-                                            {lang === 'ar' ? `بطاقات الأسعار المتاحة: ${availableRateCards.length}` : `Available system rate cards: ${availableRateCards.length}`}
-                                        </div>
-                                    )}
+                                    <div>
+                                        <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">{lang === 'ar' ? 'رسوم OTE KW الثابتة' : 'OTE KW Fixed Fee'}</label>
+                                        <input
+                                            type="number"
+                                            step="0.5"
+                                            dir="ltr"
+                                            value={formData.carrierConfig?.pricingByCarrier?.OTE_KW?.fixedFee ?? 25}
+                                            onChange={(e) => setFormData({
+                                                ...formData,
+                                                carrierConfig: {
+                                                    ...(formData.carrierConfig || {}),
+                                                    pricingByCarrier: {
+                                                        ...(formData.carrierConfig?.pricingByCarrier || {}),
+                                                        OTE_KW: { ...(formData.carrierConfig?.pricingByCarrier?.OTE_KW || { currency: 'AED' }), fixedFee: e.target.value }
+                                                    }
+                                                }
+                                            })}
+                                            className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-mono text-slate-900 dark:text-slate-100"
+                                        />
+                                    </div>
+                                    {canManageRateCards && (() => {
+                                        const selectedOrg = organizations.find((o) => o.id === formData.organizationId);
+                                        const orgCard = selectedOrg?.rateCardAssignment?.rateCard || editingUser?.organization?.rateCardAssignment?.rateCard;
+                                        const userCard = availableRateCards.find((c) => c.id === formData.rateCardId);
+                                        const effectiveCard = userCard || orgCard || null;
+                                        const sourceLabel = userCard
+                                            ? (lang === 'ar' ? 'تجاوز خاص بالمستخدم' : 'User override')
+                                            : orgCard
+                                                ? (lang === 'ar' ? `موروث من الشركة (${selectedOrg?.name || editingUser?.organization?.name || ''})` : `Inherited from organization (${selectedOrg?.name || editingUser?.organization?.name || ''})`)
+                                                : (lang === 'ar' ? 'الافتراضي للنظام' : 'System default');
+                                        return (
+                                            <div className="sm:col-span-2 pt-3 border-t border-slate-200 dark:border-slate-800 space-y-2">
+                                                <label className="block text-xs font-bold text-slate-700 dark:text-slate-300">
+                                                    {lang === 'ar' ? 'بطاقة الأسعار (Rate Card)' : 'Rate Card Assignment'}
+                                                </label>
+                                                <select
+                                                    value={formData.rateCardId || ''}
+                                                    onChange={(e) => setFormData({ ...formData, rateCardId: e.target.value })}
+                                                    className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-bold text-slate-900 dark:text-slate-100"
+                                                >
+                                                    <option value="">
+                                                        {orgCard
+                                                            ? (lang === 'ar' ? `يرث من الشركة (${orgCard.code} — ${orgCard.name})` : `Inherit from organization (${orgCard.code} — ${orgCard.name})`)
+                                                            : (lang === 'ar' ? 'الافتراضي للنظام (بدون بطاقة مخصصة)' : 'Inherit from organization (System default)')}
+                                                    </option>
+                                                    {availableRateCards.filter((c) => c.status !== 'ARCHIVED').map((c) => (
+                                                        <option key={c.id} value={c.id}>{c.code} — {c.name}</option>
+                                                    ))}
+                                                </select>
+                                                <div className="flex items-center justify-between gap-2 text-[11px] text-slate-600 dark:text-slate-400">
+                                                    <span>
+                                                        {lang === 'ar' ? 'البطاقة الفعلية:' : 'Effective card:'}{' '}
+                                                        <strong className="text-slate-900 dark:text-slate-100" dir="ltr">
+                                                            {effectiveCard ? `${effectiveCard.code} (${effectiveCard.name})` : 'System Fallback'}
+                                                        </strong>
+                                                    </span>
+                                                    <span className="px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800 font-semibold">
+                                                        {sourceLabel}
+                                                    </span>
+                                                </div>
+                                            </div>
+                                        );
+                                    })()}
                                 </div>
                             )}
 

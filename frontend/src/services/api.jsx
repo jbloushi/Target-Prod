@@ -1799,4 +1799,63 @@ export const fleetService = {
   }
 };
 
+export const rateCardService = {
+  list: async () => {
+    const response = await api.get('rate-cards');
+    return response.data;
+  },
+  get: async (id) => {
+    const response = await api.get(`rate-cards/${id}`);
+    return response.data;
+  },
+  create: async (payload) => {
+    const response = await api.post('rate-cards', payload);
+    return response.data;
+  },
+  update: async (id, payload) => {
+    const response = await api.put(`rate-cards/${id}`, payload);
+    return response.data;
+  },
+  publish: async (id) => {
+    const response = await api.post(`rate-cards/${id}/publish`);
+    return response.data;
+  },
+  archive: async (id) => {
+    const response = await api.post(`rate-cards/${id}/archive`);
+    return response.data;
+  },
+  remove: async (id, force = false) => {
+    const response = await api.delete(`rate-cards/${id}`, { params: force ? { force: 'true' } : {} });
+    return response.data;
+  },
+  setAssignments: async (id, payload) => {
+    const response = await api.put(`rate-cards/${id}/assignments`, payload);
+    return response.data;
+  },
+  listRevisions: async (id) => {
+    const response = await api.get(`rate-cards/${id}/revisions`);
+    return response.data;
+  },
+  restoreRevision: async (id, revisionId, confirmPush = false) => {
+    const response = await api.post(`rate-cards/${id}/revisions/${revisionId}/restore`, { confirmPush });
+    return response.data;
+  },
+  importExcel: async (payload) => {
+    const response = await api.post('rate-cards/import', payload);
+    return response.data;
+  },
+  downloadPdf: async (id, filename = 'rate-card.pdf') => {
+    const response = await api.get(`rate-cards/${id}/pdf`, { responseType: 'blob' });
+    const url = window.URL.createObjectURL(new Blob([response.data], { type: 'application/pdf' }));
+    const link = document.createElement('a');
+    link.href = url;
+    link.setAttribute('download', filename);
+    document.body.appendChild(link);
+    link.click();
+    link.parentNode.removeChild(link);
+    window.URL.revokeObjectURL(url);
+    return true;
+  }
+};
+
 export default api;

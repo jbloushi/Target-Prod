@@ -81,9 +81,10 @@ model Organization {
   invoiceDeliveries InvoiceDeliveryLog[]
   ledgerEntries     OrganizationLedger[]
   allocations       PaymentAllocation[]
-  webhooks          WebhookSubscription[]
-  pickupRequests    PickupRequest[]
-  journalLines      JournalEntryLine[]
+  webhooks           WebhookSubscription[]
+  pickupRequests     PickupRequest[]
+  journalLines       JournalEntryLine[]
+  rateCardAssignment RateCardAssignment?
 }
 
 model User {
@@ -133,6 +134,7 @@ model User {
   journalEntriesCreated JournalEntry[]       @relation("JournalCreatedBy")
   deliveryRuns          DeliveryRun[]        @relation("DriverRuns")
   assignedVehicles      Vehicle[]            @relation("DriverVehicles")
+  rateCardAssignment    RateCardAssignment?
 
   @@index([organizationId, role, active], map: "User_org_role_active_idx")
   @@index([role, active], map: "User_role_active_idx")
@@ -1012,4 +1014,70 @@ model WhatsAppEventRule {
   updatedAt             DateTime       @updatedAt
 
   @@unique([configId, eventType, recipientRole])
+}
+
+// ========================================
+// RATE CARDS & ASSIGNMENTS
+// ========================================
+
+enum RateCardStatus {
+  DRAFT
+  PUBLISHED
+  ARCHIVED
+}
+
+model RateCard {
+  id          String         @id @default(uuid())
+  code        String         @unique
+  name        String
+  currency    String         @default("KWD")
+  pricingMode String         @default("SELLING_PRICE")
+  status      RateCardStatus @default(DRAFT)
+  isSystem    Boolean        @default(false)
+  version     Int            @default(1)
+  notes       String?        @db.Text
+  sections    Json           @default("[]")
+  createdById String?
+  updatedById String?
+  publishedAt DateTime?
+  createdAt   DateTime       @default(now())
+  updatedAt   DateTime       @updatedAt
+
+  assignments RateCardAssignment[]
+  revisions   RateCardRevision[]
+
+  @@index([status], map: "RateCard_status_idx")
+}
+
+model RateCardAssignment {
+  id             String        @id @default(uuid())
+  rateCardId     String
+  rateCard       RateCard      @relation(fields: [rateCardId], references: [id], onDelete: Cascade)
+  organizationId String?       @unique
+  organization   Organization? @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  userId         String?       @unique
+  user           User?         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  assignedById   String?
+  createdAt      DateTime      @default(now())
+  updatedAt      DateTime      @updatedAt
+
+  @@index([rateCardId], map: "RateCardAssignment_rateCard_idx")
+}
+
+model RateCardRevision {
+  id          String   @id @default(uuid())
+  rateCardId  String
+  rateCard    RateCard @relation(fields: [rateCardId], references: [id], onDelete: Cascade)
+  version     Int
+  name        String
+  currency    String   @default("KWD")
+  pricingMode String   @default("SELLING_PRICE")
+  notes       String?  @db.Text
+  sections    Json
+  summary     String?  @db.Text
+  pushedById  String?
+  createdAt   DateTime @default(now())
+
+  @@unique([rateCardId, version])
+  @@index([rateCardId, createdAt], map: "RateCardRevision_card_created_idx")
 }

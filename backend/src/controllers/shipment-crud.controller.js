@@ -1373,7 +1373,7 @@ exports.updateShipment = async (req, res) => {
         let criticalChangesDetected = hasCriticalChanges(shipment, updates);
         const shipmentIsInternal = isInternalShipment(shipment);
         const shipmentCarrier = String(shipment.carrierCode || '').toUpperCase();
-        const shipmentAllowsInternalPricing = shipmentIsInternal || ['OTE', 'LOGESTECHS', 'MANUAL'].includes(shipmentCarrier);
+        const shipmentAllowsInternalPricing = shipmentIsInternal || ['OTE', 'OTE_KW', 'LOGESTECHS', 'LOGESTECHS_KW', 'MANUAL'].includes(shipmentCarrier);
         const canManageManualFields = shipmentAllowsInternalPricing && ['admin', 'staff', 'manager', 'accounting'].includes(user.role);
 
         if (updates.status && updates.status !== shipment.status) {

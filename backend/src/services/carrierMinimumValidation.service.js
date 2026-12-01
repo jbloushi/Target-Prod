@@ -11,7 +11,7 @@
 
 const NON_POSTAL_COUNTRIES = Object.freeze(['KW', 'AE', 'QA', 'BH', 'OM', 'HK', 'IE']);
 
-const SUPPORTED_CARRIERS = Object.freeze(['DGR', 'DGR2', 'SMSA', 'OTE', 'ARAMEX', 'INTERNAL']);
+const SUPPORTED_CARRIERS = Object.freeze(['DGR', 'DGR2', 'SMSA', 'OTE', 'OTE_KW', 'ARAMEX', 'INTERNAL']);
 
 const COUNTRY_NAME_TO_CODE = Object.freeze({
     'kuwait': 'KW',
@@ -35,6 +35,9 @@ const CARRIER_ALIASES = Object.freeze({
     DHL: 'DGR',
     DHL2: 'DGR2',
     LOGESTECHS: 'OTE',
+    OTE_UAE: 'OTE',
+    LOGESTECHS_KW: 'OTE_KW',
+    OTEKW: 'OTE_KW',
     ARM: 'ARAMEX',
     SMSAEXPRESS: 'SMSA',
     MANUAL: 'INTERNAL',

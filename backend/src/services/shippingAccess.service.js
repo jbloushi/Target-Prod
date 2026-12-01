@@ -77,7 +77,8 @@ const getAvailableCarrierCodes = () => CarrierFactory
 const normalizeCarrier = (carrierCode) => {
     const normalized = String(carrierCode || DEFAULT_CARRIER).toUpperCase();
     if (normalized === 'DHL' || normalized === 'DHLEXPRESS') return 'DGR';
-    if (normalized === 'LOGESTECHS') return 'OTE';
+    if (normalized === 'LOGESTECHS' || normalized === 'OTE_UAE') return 'OTE';
+    if (normalized === 'LOGESTECHS_KW' || normalized === 'OTEKW') return 'OTE_KW';
     if (normalized === 'SMSA' || normalized === 'SMSAEXPRESS' || normalized === 'SMSA_EXPRESS') return 'SMSA';
     return normalized;
 };

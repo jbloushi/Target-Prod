@@ -77,7 +77,24 @@ exports.getAllOrganizations = async (req, res) => {
         const organizations = await prisma.organization.findMany({
             include: {
                 members: {
-                    select: { id: true, name: true, email: true, role: true }
+                    select: {
+                        id: true,
+                        name: true,
+                        email: true,
+                        role: true,
+                        rateCardAssignment: {
+                            select: {
+                                rateCardId: true,
+                                rateCard: { select: { id: true, code: true, name: true, status: true } }
+                            }
+                        }
+                    }
+                },
+                rateCardAssignment: {
+                    select: {
+                        rateCardId: true,
+                        rateCard: { select: { id: true, code: true, name: true, status: true } }
+                    }
                 }
             },
             orderBy: { name: 'asc' }
@@ -164,10 +181,23 @@ exports.updateOrganization = async (req, res) => {
             updateData.creditLimit = parsedCredit;
         }
 
+        const { hasCapability, CAPABILITIES } = require('../middleware/rbac.policy');
+        const requestedRateCardId = updateData.rateCardId;
+        delete updateData.rateCardId;
+
         const organization = await prisma.organization.update({
             where: { id: req.params.id },
             data: updateData
         });
+
+        if (requestedRateCardId !== undefined && hasCapability(req.user?.role, CAPABILITIES.MANAGE_RATE_CARDS)) {
+            const RateCardService = require('../services/RateCardService');
+            await RateCardService.setSingleTargetAssignment({
+                organizationId: organization.id,
+                rateCardId: requestedRateCardId || null,
+                assignedById: req.user?.id || null
+            });
+        }
 
         res.status(200).json({
             success: true,

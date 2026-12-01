@@ -15,7 +15,7 @@ const EXTERNAL_CAPABILITIES = (code) => ({
     supportsCancellation: false,
     supportsLabelGeneration: true,
     supportsExternalApi: true,
-    supportsConversionTarget: ['DGR', 'DGR2', 'OTE', 'FEDEX', 'ARAMEX', 'SMSA'].includes(String(code || '').toUpperCase())
+    supportsConversionTarget: ['DGR', 'DGR2', 'OTE', 'OTE_KW', 'FEDEX', 'ARAMEX', 'SMSA'].includes(String(code || '').toUpperCase())
 });
 
 const CARRIER_REGISTRY = [
@@ -72,11 +72,19 @@ const CARRIER_REGISTRY = [
     },
     {
         code: 'OTE',
-        name: 'OTE',
+        name: 'OTE UAE',
         active: true,
         trackingPrefix: 'TRG',
         defaultServiceCode: 'STD',
         capabilities: EXTERNAL_CAPABILITIES('OTE')
+    },
+    {
+        code: 'OTE_KW',
+        name: 'OTE KW',
+        active: true,
+        trackingPrefix: 'TRG',
+        defaultServiceCode: 'STD',
+        capabilities: EXTERNAL_CAPABILITIES('OTE_KW')
     },
     {
         code: 'UPS',
@@ -103,7 +111,8 @@ const normalizeCarrierCode = (carrierCode) => {
     if (code === 'DHL2' || code === 'DHL_2' || code === 'DGR_2') return 'DGR2';
     if (code === 'FDX') return 'FEDEX';
     if (code === 'ARM') return 'ARAMEX';
-    if (code === 'LOGESTECHS') return 'OTE';
+    if (code === 'LOGESTECHS' || code === 'OTE_UAE') return 'OTE';
+    if (code === 'LOGESTECHS_KW' || code === 'OTEKW') return 'OTE_KW';
     if (code === 'SMSA' || code === 'SMSAEXPRESS' || code === 'SMSA_EXPRESS') return 'SMSA';
     if (code === 'MAN' || code === 'MANUAL') return 'INTERNAL';
     return code;
@@ -172,13 +181,15 @@ class CarrierFactory {
             try {
                 const { getSystemSettings } = require('./systemSettings.service');
                 const carrierEnvs = getSystemSettings()?.carrierEnvironments;
-                const envForCarrier = (code === 'OTE' || code === 'LOGESTECHS')
-                    ? carrierEnvs?.OTE
-                    : (code === 'SMSA'
-                        ? (carrierEnvs?.SMSA || carrierEnvs?.DHL)
-                        : (code === 'ARAMEX'
-                            ? (carrierEnvs?.ARAMEX || carrierEnvs?.DHL)
-                            : (code === 'DGR2' ? (carrierEnvs?.DGR2 || carrierEnvs?.DHL) : carrierEnvs?.DHL)));
+                const envForCarrier = code === 'OTE_KW'
+                    ? (carrierEnvs?.OTE_KW || 'production')
+                    : (code === 'OTE' || code === 'LOGESTECHS')
+                        ? carrierEnvs?.OTE
+                        : (code === 'SMSA'
+                            ? (carrierEnvs?.SMSA || carrierEnvs?.DHL)
+                            : (code === 'ARAMEX'
+                                ? (carrierEnvs?.ARAMEX || carrierEnvs?.DHL)
+                                : (code === 'DGR2' ? (carrierEnvs?.DGR2 || carrierEnvs?.DHL) : carrierEnvs?.DHL)));
                 if (envForCarrier) resolvedEnv = envForCarrier;
             } catch {
                 // fallback to production
@@ -224,7 +235,17 @@ class CarrierFactory {
                 return new SmsaAdapter(resolvedConfig);
 
             case 'OTE':
-                return new LogesTechsAdapter(resolvedConfig);
+                return new LogesTechsAdapter({ ...resolvedConfig, carrierCode: 'OTE', name: 'OTE UAE' });
+
+            case 'OTE_KW': {
+                const { logesTechsKwCompanyId } = require('../config/config');
+                return new LogesTechsAdapter({
+                    ...resolvedConfig,
+                    carrierCode: 'OTE_KW',
+                    name: 'OTE KW',
+                    companyId: resolvedConfig.companyId || logesTechsKwCompanyId
+                });
+            }
 
             case 'FEDEX':
                 return new FedexAdapter(resolvedConfig);

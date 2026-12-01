@@ -39,6 +39,7 @@ const ModuleHubV2Page = lazy(() => import('../pages/v2/ModuleHubV2Page'));
 const AdminUsersV2Page = lazy(() => import('../pages/v2/AdminUsersV2Page'));
 const AdminOrganizationsV2Page = lazy(() => import('../pages/v2/AdminOrganizationsV2Page'));
 const AdminRateCardsV2Page = lazy(() => import('../pages/v2/AdminRateCardsV2Page'));
+const AdminRateCardEditorV2Page = lazy(() => import('../pages/v2/AdminRateCardEditorV2Page'));
 const AdminWhatsAppLogsV2Page = lazy(() => import('../pages/v2/AdminWhatsAppLogsV2Page'));
 const PhenixAuditLogsV2Page = lazy(() => import('../pages/v2/PhenixAuditLogsV2Page'));
 const ShipmentDetailsV2Page = lazy(() => import('../pages/v2/ShipmentDetailsV2Page'));
@@ -221,8 +222,14 @@ const AppRoutes = () => {
           } />
 
           <Route path="admin/rate-cards-v2" element={
-            <ProtectedRoute allowedRoles={['admin', 'manager', 'accounting']}>
+            <ProtectedRoute allowedRoles={['admin', 'accounting']}>
               <AdminRateCardsV2Page />
+            </ProtectedRoute>
+          } />
+
+          <Route path="admin/rate-cards-v2/:id" element={
+            <ProtectedRoute allowedRoles={['admin', 'accounting']}>
+              <AdminRateCardEditorV2Page />
             </ProtectedRoute>
           } />
 

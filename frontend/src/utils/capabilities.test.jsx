@@ -41,4 +41,14 @@ describe('frontend RBAC capabilities', () => {
     expect(hasCapability('manager', CAPABILITIES.VIEW_INVOICES)).toBe(true);
     expect(hasCapability('manager', CAPABILITIES.VIEW_COST_DATA)).toBe(false);
   });
+
+  it('grants MANAGE_RATE_CARDS to admin and accounting, and DELETE_RATE_CARDS to admin only', () => {
+    expect(hasCapability('admin', CAPABILITIES.MANAGE_RATE_CARDS)).toBe(true);
+    expect(hasCapability('admin', CAPABILITIES.DELETE_RATE_CARDS)).toBe(true);
+    expect(hasCapability('accounting', CAPABILITIES.MANAGE_RATE_CARDS)).toBe(true);
+    expect(hasCapability('accounting', CAPABILITIES.DELETE_RATE_CARDS)).toBe(false);
+    expect(hasCapability('manager', CAPABILITIES.MANAGE_RATE_CARDS)).toBe(false);
+    expect(hasCapability('staff', CAPABILITIES.MANAGE_RATE_CARDS)).toBe(false);
+    expect(hasCapability('client', CAPABILITIES.MANAGE_RATE_CARDS)).toBe(false);
+  });
 });

@@ -2,10 +2,30 @@ const fs = require('fs');
 const path = require('path');
 const logger = require('../utils/logger');
 const dhlZones = require('../constants/dhlZones.json');
+const { prisma } = require('../config/database');
+const {
+    legacyCardToSection,
+    sectionToLegacyCard,
+    validateSections,
+    diffRateCardSections,
+} = require('./rateCardSchema');
+
+const SYSTEM_CARD_CODES = new Set([
+    '5535_AMANI',
+    'DHL_5535_AMANI',
+    'FALLBACK_ARAMEX_GCC',
+    'FALLBACK_DHL_EXPORT',
+    'FALLBACK_ECONOMY_GCC',
+]);
 
 class RateCardService {
     constructor() {
         this.rateCards = new Map();
+        this.v2CardsById = new Map();
+        this.v2CardsByCode = new Map();
+        this.userAssignments = new Map(); // userId -> rateCardId
+        this.orgAssignments = new Map();  // organizationId -> rateCardId
+        this._dbSynced = false;
         this.loadRateCards();
     }
 
@@ -326,13 +346,223 @@ class RateCardService {
     }
 
     /**
-     * Get a specific rate card by ID
+     * Get a specific rate card by ID/code, optionally matching a specific carrierCode section
      * @param {string} rateCardId
+     * @param {string} [carrierCode]
      * @returns {Object|null}
      */
-    getRateCard(rateCardId) {
+    getRateCard(rateCardId, carrierCode = null) {
         if (!rateCardId) return null;
-        return this.rateCards.get(String(rateCardId).trim().toUpperCase()) || null;
+        const key = String(rateCardId).trim();
+        const upperKey = key.toUpperCase();
+
+        // Check V2 cache first (by UUID or uppercase code)
+        const v2Card = this.v2CardsById.get(key) || this.v2CardsByCode.get(upperKey);
+        if (v2Card) {
+            const sections = Array.isArray(v2Card.sections) ? v2Card.sections : [];
+            if (carrierCode) {
+                const normCarrier = String(carrierCode).trim().toUpperCase();
+                const matched = sections.find((s) => String(s.carrierCode || '').toUpperCase() === normCarrier);
+                if (!matched) return null;
+                return sectionToLegacyCard(v2Card, matched);
+            }
+            if (sections.length > 0) {
+                return sectionToLegacyCard(v2Card, sections[0]);
+            }
+        }
+
+        const legacy = this.rateCards.get(upperKey) || null;
+        if (legacy && carrierCode) {
+            const normCarrier = String(carrierCode).trim().toUpperCase();
+            if (String(legacy.carrierCode || '').toUpperCase() !== normCarrier) {
+                return null;
+            }
+        }
+        return legacy;
+    }
+
+    /**
+     * Synchronous lookup of the V2 RateCard assigned to a user or their organization.
+     * User assignment completely overrides organization assignment.
+     * @param {string} userId
+     * @param {string} [organizationId]
+     * @returns {Object|null} V2 RateCard object (with sections) or null
+     */
+    getAssignedCardForUser(userId, organizationId) {
+        if (userId && this.userAssignments.has(userId)) {
+            const cardId = this.userAssignments.get(userId);
+            const card = this.v2CardsById.get(cardId);
+            if (card && card.status === 'PUBLISHED') return card;
+        }
+        if (organizationId && this.orgAssignments.has(organizationId)) {
+            const cardId = this.orgAssignments.get(organizationId);
+            const card = this.v2CardsById.get(cardId);
+            if (card && card.status === 'PUBLISHED') return card;
+        }
+        return null;
+    }
+
+    /**
+     * Load all RateCard and RateCardAssignment rows from DB into the in-memory cache.
+     */
+    async syncFromDb() {
+        if (!prisma?.rateCard) return;
+        const [cards, assignments] = await Promise.all([
+            prisma.rateCard.findMany({ orderBy: { createdAt: 'asc' } }),
+            prisma.rateCardAssignment.findMany(),
+        ]);
+
+        this.v2CardsById.clear();
+        this.v2CardsByCode.clear();
+        this.userAssignments.clear();
+        this.orgAssignments.clear();
+
+        for (const card of cards) {
+            this.v2CardsById.set(card.id, card);
+            this.v2CardsByCode.set(String(card.code).toUpperCase(), card);
+            const sections = Array.isArray(card.sections) ? card.sections : [];
+            if (sections.length > 0) {
+                this.rateCards.set(String(card.code).toUpperCase(), sectionToLegacyCard(card, sections[0]));
+            }
+        }
+
+        for (const a of assignments) {
+            if (a.userId) this.userAssignments.set(a.userId, a.rateCardId);
+            if (a.organizationId) this.orgAssignments.set(a.organizationId, a.rateCardId);
+        }
+
+        this._dbSynced = true;
+        logger.info(`Synced ${cards.length} rate cards and ${assignments.length} assignments from DB`);
+    }
+
+    /**
+     * Idempotent migration: imports JSON rate cards from constants/rateCards and
+     * per-user carrierConfig.pricingByCarrier.rateCardId assignments into DB.
+     */
+    async migrateLegacyToDb() {
+        if (!prisma?.rateCard) return { importedCards: 0, migratedAssignments: 0 };
+
+        let importedCards = 0;
+        const rateCardsDir = path.join(__dirname, '../constants/rateCards');
+        if (fs.existsSync(rateCardsDir)) {
+            const files = fs.readdirSync(rateCardsDir).filter((f) => f.endsWith('.json'));
+            for (const file of files) {
+                try {
+                    const content = JSON.parse(fs.readFileSync(path.join(rateCardsDir, file), 'utf-8'));
+                    if (!content?.id) continue;
+                    const code = String(content.id).trim().toUpperCase();
+                    const existing = await prisma.rateCard.findUnique({ where: { code } });
+                    if (!existing) {
+                        const sections = validateSections([legacyCardToSection(content)]);
+                        await prisma.rateCard.create({
+                            data: {
+                                code,
+                                name: content.name || code,
+                                currency: content.currency || 'KWD',
+                                pricingMode: content.pricingMode || 'SELLING_PRICE',
+                                status: 'PUBLISHED',
+                                isSystem: SYSTEM_CARD_CODES.has(code),
+                                version: 1,
+                                sections,
+                                publishedAt: new Date(),
+                                revisions: {
+                                    create: {
+                                        version: 1,
+                                        name: content.name || code,
+                                        currency: content.currency || 'KWD',
+                                        pricingMode: content.pricingMode || 'SELLING_PRICE',
+                                        sections,
+                                        summary: 'Initial import from legacy JSON rate card',
+                                    },
+                                },
+                            },
+                        });
+                        importedCards += 1;
+                    }
+                } catch (err) {
+                    logger.error(`Failed migrating legacy rate card ${file}:`, err.message);
+                }
+            }
+        }
+
+        let migratedAssignments = 0;
+        const users = await prisma.user.findMany({
+            select: { id: true, carrierConfig: true, agentPolicy: true },
+        });
+        for (const u of users) {
+            const byCarrier = {
+                ...(u.agentPolicy?.carrierPricing || {}),
+                ...(u.carrierConfig?.pricingByCarrier || {}),
+            };
+            const firstWithCard = Object.values(byCarrier).find((p) => p?.rateCardId);
+            if (!firstWithCard?.rateCardId) continue;
+
+            const code = String(firstWithCard.rateCardId).trim().toUpperCase();
+            const card = await prisma.rateCard.findUnique({ where: { code } });
+            if (!card) continue;
+
+            const existingAssign = await prisma.rateCardAssignment.findUnique({ where: { userId: u.id } });
+            if (!existingAssign) {
+                await prisma.rateCardAssignment.create({
+                    data: { rateCardId: card.id, userId: u.id },
+                });
+                migratedAssignments += 1;
+            }
+        }
+
+        await this.syncFromDb();
+        return { importedCards, migratedAssignments };
+    }
+
+    async ensureInitialized() {
+        try {
+            if (!prisma?.rateCard) return;
+            const count = await prisma.rateCard.count();
+            if (count === 0) {
+                await this.migrateLegacyToDb();
+            } else {
+                await this.syncFromDb();
+            }
+        } catch (err) {
+            logger.warn(`RateCardService DB initialization skipped: ${err.message}`);
+        }
+    }
+
+    /**
+     * Set or clear the single RateCardAssignment for an organization or user.
+     * Passing rateCardId = null/'' removes any existing assignment.
+     */
+    async setSingleTargetAssignment({ organizationId = null, userId = null, rateCardId = null, assignedById = null }) {
+        if (!prisma?.rateCardAssignment) return null;
+        const targetWhere = organizationId ? { organizationId } : { userId };
+        if (!organizationId && !userId) return null;
+
+        const cleanCardId = rateCardId ? String(rateCardId).trim() : '';
+        if (!cleanCardId) {
+            await prisma.rateCardAssignment.deleteMany({ where: targetWhere });
+            await this.syncFromDb();
+            return null;
+        }
+
+        const card = await prisma.rateCard.findFirst({
+            where: { OR: [{ id: cleanCardId }, { code: cleanCardId.toUpperCase() }] },
+        });
+        if (!card) {
+            throw new Error(`Rate card '${cleanCardId}' not found.`);
+        }
+
+        await prisma.$transaction(async (tx) => {
+            await tx.rateCardAssignment.deleteMany({ where: targetWhere });
+            await tx.rateCardAssignment.create({
+                data: {
+                    rateCardId: card.id,
+                    ...(organizationId ? { organizationId } : { userId }),
+                    assignedById,
+                },
+            });
+        });
+        await this.syncFromDb();
+        return card;
     }
 
     /**
@@ -553,7 +783,7 @@ class RateCardService {
      * @returns {Object} Pricing calculation result
      */
     calculateRate({ rateCardId, carrierCode = 'DGR', countryCode, weight, packages, volumetricDivisor, surcharges = {} }) {
-        const card = this.getRateCard(rateCardId);
+        const card = this.getRateCard(rateCardId, carrierCode) || this.getRateCard(rateCardId);
         if (!card) {
             throw new Error(`Rate card '${rateCardId}' not found.`);
         }
@@ -587,13 +817,13 @@ class RateCardService {
         let excessPerKgRate = 0;
 
         if (billable <= maxBracket) {
-            // Round up to nearest bracket with float epsilon tolerance (prevents float drift like 1.0000000000000002 -> 1.5)
             const EPSILON = 1e-6;
-            const normalizedRatio = (billable - EPSILON) / step;
-            const bracketWeight = Math.min(maxBracket, Math.max(step, Number((Math.ceil(normalizedRatio) * step).toFixed(2))));
-            // Find bracket
-            const matchedBracket = card.brackets.find(b => Math.abs(b.weight - bracketWeight) < 0.01);
+            const sortedBrackets = [...(card.brackets || [])].sort((a, b) => Number(a.weight) - Number(b.weight));
+            // Pick the first bracket with weight >= billable (handles cards starting at 1.0 kg as well as 0.5 kg steps)
+            const matchedBracket = sortedBrackets.find((b) => Number(b.weight) >= billable - EPSILON);
             if (!matchedBracket || matchedBracket.rates[String(zone)] === undefined) {
+                const normalizedRatio = (billable - EPSILON) / step;
+                const bracketWeight = Math.min(maxBracket, Math.max(step, Number((Math.ceil(normalizedRatio) * step).toFixed(2))));
                 throw new Error(`Rate tier not found for weight ${bracketWeight} kg in zone ${zone}.`);
             }
             baseRate = Number(matchedBracket.rates[String(zone)]);

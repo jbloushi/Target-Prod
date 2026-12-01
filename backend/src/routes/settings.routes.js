@@ -32,28 +32,28 @@ router.put(
 // Public/Authenticated reading of system settings (e.g. carrier display names)
 router.get('/system', authController.optionalProtect, settingsController.getSystemSettings);
 
-// Available rate cards for carrier assignment
-router.get('/rate-cards', authController.protect, authorizeAny('VIEW_SYSTEM_SETTINGS', 'MANAGE_SYSTEM_SETTINGS', 'VIEW_FINANCE', 'CREATE_SHIPMENTS'), settingsController.getRateCards);
+// Available rate cards for carrier assignment (Admin & Accounting only; clients must not list cards)
+router.get('/rate-cards', authController.protect, authorizeAny('MANAGE_RATE_CARDS', 'VIEW_SYSTEM_SETTINGS', 'MANAGE_SYSTEM_SETTINGS', 'VIEW_FINANCE'), settingsController.getRateCards);
 
 // Download sample rate card Excel template
-router.get('/rate-cards/sample-template', authController.protect, authorizeAny('VIEW_SYSTEM_SETTINGS', 'MANAGE_SYSTEM_SETTINGS'), settingsController.downloadSampleTemplate);
+router.get('/rate-cards/sample-template', authController.protect, authorizeAny('MANAGE_RATE_CARDS', 'VIEW_SYSTEM_SETTINGS', 'MANAGE_SYSTEM_SETTINGS'), settingsController.downloadSampleTemplate);
 
 // View specific rate card matrix details
-router.get('/rate-cards/:id', authController.protect, authorizeAny('VIEW_SYSTEM_SETTINGS', 'MANAGE_SYSTEM_SETTINGS', 'VIEW_FINANCE'), settingsController.getRateCardDetails);
+router.get('/rate-cards/:id', authController.protect, authorizeAny('MANAGE_RATE_CARDS', 'VIEW_SYSTEM_SETTINGS', 'MANAGE_SYSTEM_SETTINGS', 'VIEW_FINANCE'), settingsController.getRateCardDetails);
 
-// Upload new rate card from Excel (Superadmin only)
+// Upload new rate card from Excel (Admin & Accounting)
 router.post(
     '/rate-cards/upload',
     authController.protect,
-    authorize('MANAGE_SYSTEM_SETTINGS'),
+    authorize('MANAGE_RATE_CARDS'),
     settingsController.uploadRateCard
 );
 
-// Delete custom rate card (Superadmin only)
+// Delete custom rate card (Admin only)
 router.delete(
     '/rate-cards/:id',
     authController.protect,
-    authorize('MANAGE_SYSTEM_SETTINGS'),
+    authorize('DELETE_RATE_CARDS'),
     settingsController.deleteRateCard
 );
 

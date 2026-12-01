@@ -704,7 +704,7 @@ exports.generateCarrierDocuments = async (req, res) => {
 
         const carrierCode = normalizeCarrierCode(shipment.carrierCode || shipment.carrier || 'DGR');
         const isDhlCarrier = carrierCode === 'DGR' || carrierCode === 'DGR2';
-        const isOteCarrier = carrierCode === 'OTE';
+        const isOteCarrier = carrierCode === 'OTE' || carrierCode === 'OTE_KW';
         const isAramexCarrier = carrierCode === 'ARAMEX';
         const isSmsaCarrier = carrierCode === 'SMSA';
         const isStrictApiAwbCarrier = isDhlCarrier || isSmsaCarrier || isOteCarrier || isAramexCarrier;

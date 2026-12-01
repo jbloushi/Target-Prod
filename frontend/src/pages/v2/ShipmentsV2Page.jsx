@@ -72,7 +72,8 @@ const normalizeCarrierParam = (raw) => {
     if (['ARAMEX', 'ARM'].includes(val)) return 'ARAMEX';
     if (['FEDEX', 'FDX'].includes(val)) return 'FEDEX';
     if (['SMSA', 'SMSAEXPRESS'].includes(val)) return 'SMSA';
-    if (['OTE', 'LOGESTECHS'].includes(val)) return 'OTE';
+    if (['OTE', 'OTE_UAE', 'LOGESTECHS'].includes(val)) return 'OTE';
+    if (['OTE_KW', 'OTEKW', 'LOGESTECHS_KW'].includes(val)) return 'OTE_KW';
     if (['POSTA_PLUS', 'POSTAPLUS', 'PST'].includes(val)) return 'POSTA_PLUS';
     if (['INTERNAL', 'MAN', 'MANUAL'].includes(val)) return 'INTERNAL';
     if (['SEA_FREIGHT', 'SEA'].includes(val)) return 'SEA_FREIGHT';

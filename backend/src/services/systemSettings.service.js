@@ -27,9 +27,15 @@ const DEFAULT_SETTINGS = {
             active: true
         },
         OTE: {
-            name: 'Target GCC Express (OTE)',
-            description: 'Cross-border road & express distribution across GCC states',
-            badge: 'GCC Express',
+            name: 'Target GCC Express - UAE (OTE UAE)',
+            description: 'Cross-border road & express distribution across GCC states (UAE account)',
+            badge: 'OTE UAE',
+            active: true
+        },
+        OTE_KW: {
+            name: 'Target GCC Express - Kuwait (OTE KW)',
+            description: 'Cross-border road & express distribution across GCC states (Kuwait account)',
+            badge: 'OTE KW',
             active: true
         },
         SMSA: {
@@ -54,6 +60,7 @@ const DEFAULT_SETTINGS = {
         DHL: 'test', // 'test' | 'production'
         DGR2: 'test', // 'test' | 'production'
         OTE: 'test', // 'test' | 'production'
+        OTE_KW: 'production', // 'test' | 'production'
         SMSA: 'test', // 'test' | 'production'
         ARAMEX: 'test' // 'test' | 'production'
     },

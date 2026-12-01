@@ -245,10 +245,11 @@ exports.createShipment = async (req, res) => {
         normalized.serviceCode = resolvedServiceCode;
         const requestedCodAmount = Number(req.body.codAmount || 0);
         const hasRequestedCod = Number.isFinite(requestedCodAmount) && requestedCodAmount > 0;
-        const resolvedCodAmount = hasRequestedCod ? requestedCodAmount : (resolvedCarrierCode === 'OTE' ? 25 : null);
+        const isOteCarrier = resolvedCarrierCode === 'OTE' || resolvedCarrierCode === 'OTE_KW';
+        const resolvedCodAmount = hasRequestedCod ? requestedCodAmount : (isOteCarrier ? 25 : null);
         const resolvedCodCurrency = hasRequestedCod
             ? (req.body.codCurrency || normalized.currency || 'KWD')
-            : (resolvedCarrierCode === 'OTE' ? 'AED' : null);
+            : (isOteCarrier ? 'AED' : null);
         const resolvedCodStatus = resolvedCodAmount ? 'pending' : null;
         if (resolvedCodAmount) {
             normalized.shipmentType = 'COD';
@@ -284,10 +285,10 @@ exports.createShipment = async (req, res) => {
             logger.warn(`API Shipment pricing snapshot fallback: ${priceErr.message}`);
         }
 
-        const preBookingPrice = resolvedCarrierCode === 'OTE'
+        const preBookingPrice = isOteCarrier
             ? 25
             : Number(pricingSnapshot?.totalPrice || 0);
-        const preBookingCurrency = resolvedCarrierCode === 'OTE'
+        const preBookingCurrency = isOteCarrier
             ? 'AED'
             : (pricingSnapshot?.currency || 'KWD');
 
@@ -378,14 +379,14 @@ exports.createShipment = async (req, res) => {
             }
         }
 
-        const bookingPrice = resolvedCarrierCode === 'OTE'
+        const bookingPrice = isOteCarrier
             ? 25
             : Number(pricingSnapshot?.totalPrice || result.totalPrice || 0);
         const carrierCost = Number(pricingSnapshot?.carrierRate ?? result.costPrice ?? result.carrierRate ?? 0);
         const markupAmount = pricingSnapshot?.markup !== undefined && pricingSnapshot?.markup !== null
             ? Number(pricingSnapshot.markup)
             : (bookingPrice > 0 && carrierCost > 0 ? Number((bookingPrice - carrierCost).toFixed(3)) : null);
-        const billingCurrency = resolvedCarrierCode === 'OTE' ? 'AED' : (pricingSnapshot?.currency || 'KWD');
+        const billingCurrency = isOteCarrier ? 'AED' : (pricingSnapshot?.currency || 'KWD');
 
         // Post-rate verification for autoBook if preBookingPrice was zero
         if (req.body.autoBook === true) {

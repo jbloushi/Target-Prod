@@ -363,7 +363,7 @@ function normalizeCarrierStatus(statusText, carrierCode, checkpointCode) {
             if (SMSA_CHECKPOINT_MAP[rawCheckpoint]) return SMSA_CHECKPOINT_MAP[rawCheckpoint];
             const cleanCp = rawCheckpoint.replace(/_/g, ' ');
             if (SMSA_CHECKPOINT_MAP[cleanCp]) return SMSA_CHECKPOINT_MAP[cleanCp];
-        } else if (carrier === 'OTE' || carrier === 'LOGESTECHS') {
+        } else if (['OTE', 'OTE_KW', 'LOGESTECHS', 'LOGESTECHS_KW'].includes(carrier)) {
             if (OTE_STATUS_MAP[rawCheckpoint]) return OTE_STATUS_MAP[rawCheckpoint];
         }
     }

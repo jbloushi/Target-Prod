@@ -12,7 +12,8 @@ export const getCarrierDisplayName = (carrierCode, fallback = '', isTest = false
   if (code === 'FEDEX' || code === 'FDX') return `Target Express (FedEx Express)${testSuffix}`;
   if (code === 'ARAMEX' || code === 'ARM') return `Target Express (Aramex)${testSuffix}`;
   if (code === 'SMSA' || code === 'SMSAEXPRESS') return `SMSA Express${testSuffix}`;
-  if (code === 'OTE' || code === 'LOGESTECHS') return `Target GCC Express (OTE)${testSuffix}`;
+  if (code === 'OTE' || code === 'OTE_UAE' || code === 'LOGESTECHS') return `Target GCC Express - UAE (OTE UAE)${testSuffix}`;
+  if (code === 'OTE_KW' || code === 'OTEKW' || code === 'LOGESTECHS_KW') return `Target GCC Express - Kuwait (OTE KW)${testSuffix}`;
   return `${carrierCode || fallback || ''}${testSuffix}`;
 };
 

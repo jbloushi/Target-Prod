@@ -3,7 +3,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import { useSnackbar } from 'notistack';
 import { useAuth } from '../../context/AuthContext';
 import { useLanguage } from '../../context/LanguageContext';
-import { organizationService, userService } from '../../services/api';
+import { organizationService, rateCardService, userService } from '../../services/api';
 import { CAPABILITIES, hasCapability } from '../../utils/capabilities';
 import ErrorBannerV2 from './components/ErrorBannerV2';
 import EmptyStateV2 from './components/EmptyStateV2';
@@ -14,7 +14,9 @@ const CARRIERS_CONFIG = [
     { code: 'FEDEX', name: 'FedEx Express (FDX)' },
     { code: 'ARAMEX', name: 'Aramex Express' },
     { code: 'INTERNAL', name: 'Target Local Fleet' },
-    { code: 'SMSA', name: 'SMSA Express' }
+    { code: 'SMSA', name: 'SMSA Express' },
+    { code: 'OTE', name: 'OTE UAE (LogesTechs UAE)' },
+    { code: 'OTE_KW', name: 'OTE KW (LogesTechs Kuwait)' }
 ];
 
 export const AdminOrganizationsV2Page = () => {
@@ -27,10 +29,12 @@ export const AdminOrganizationsV2Page = () => {
     const hasPageAccess = ['admin', 'manager', 'accounting'].includes(role) && hasCapability(role, CAPABILITIES.MANAGE_ORGS);
     const canViewCostData = hasCapability(role, CAPABILITIES.VIEW_COST_DATA);
     const canViewFinance = hasCapability(role, CAPABILITIES.VIEW_FINANCE);
+    const canManageRateCards = hasCapability(role, CAPABILITIES.MANAGE_RATE_CARDS);
     const canDeleteOrg = role === 'admin';
 
     const [orgs, setOrgs] = useState([]);
     const [users, setUsers] = useState([]);
+    const [availableRateCards, setAvailableRateCards] = useState([]);
     const [loading, setLoading] = useState(false);
     const [fetchError, setFetchError] = useState(null);
 
@@ -63,12 +67,14 @@ export const AdminOrganizationsV2Page = () => {
         setLoading(true);
         setFetchError(null);
         try {
-            const [orgRes, userRes] = await Promise.all([
+            const [orgRes, userRes, cardsRes] = await Promise.all([
                 organizationService.getOrganizations(),
-                userService.getUsers()
+                userService.getUsers(),
+                canManageRateCards ? rateCardService.list().catch(() => ({ data: [] })) : Promise.resolve({ data: [] })
             ]);
             setOrgs(orgRes?.data || []);
             setUsers(userRes?.data || []);
+            setAvailableRateCards(cardsRes?.data || []);
         } catch (err) {
             setFetchError(err?.response?.data?.error || err?.message || (lang === 'ar' ? 'فشل تحميل قائمة المؤسسات' : 'Failed to load organizations'));
         } finally {
@@ -119,7 +125,8 @@ export const AdminOrganizationsV2Page = () => {
                 creditLimit: org.creditLimit || 0,
                 active: org.active ?? true,
                 markup: org.markup || { type: 'PERCENTAGE', percentageValue: 15, flatValue: 0 },
-                allowedCarriers: org.allowedCarriers || { allowed: ['DGR', 'FEDEX', 'ARAMEX', 'INTERNAL', 'SMSA'], defaultCarrier: 'DGR' }
+                allowedCarriers: org.allowedCarriers || { allowed: ['DGR', 'FEDEX', 'ARAMEX', 'INTERNAL', 'SMSA'], defaultCarrier: 'DGR' },
+                rateCardId: org.rateCardAssignment?.rateCardId || ''
             });
         } else {
             setEditingOrg(null);
@@ -130,7 +137,8 @@ export const AdminOrganizationsV2Page = () => {
                 creditLimit: 0,
                 active: true,
                 markup: { type: 'PERCENTAGE', percentageValue: 15, flatValue: 0 },
-                allowedCarriers: { allowed: ['DGR', 'FEDEX', 'ARAMEX', 'INTERNAL', 'SMSA'], defaultCarrier: 'DGR' }
+                allowedCarriers: { allowed: ['DGR', 'FEDEX', 'ARAMEX', 'INTERNAL', 'SMSA'], defaultCarrier: 'DGR' },
+                rateCardId: ''
             });
         }
         setOpenDialog(true);
@@ -158,6 +166,10 @@ export const AdminOrganizationsV2Page = () => {
                     percentageValue: Number(formData.markup?.percentageValue || 0),
                     flatValue: Number(formData.markup?.flatValue || 0)
                 };
+            }
+
+            if (canManageRateCards && editingOrg) {
+                payload.rateCardId = formData.rateCardId || null;
             }
 
             if (editingOrg) {
@@ -427,6 +439,15 @@ export const AdminOrganizationsV2Page = () => {
                                                     <td className="px-4 py-3">
                                                         <div className="font-bold text-slate-900 dark:text-slate-100">{org.name}</div>
                                                         {org.taxId && <div className="text-[11px] font-mono text-slate-500 dark:text-slate-400" dir="ltr">{org.taxId}</div>}
+                                                        {org.rateCardAssignment?.rateCard && (
+                                                            <Link
+                                                                to={`/admin/rate-cards-v2/${org.rateCardAssignment.rateCard.id}`}
+                                                                className="inline-flex items-center gap-1 mt-1 px-2 py-0.5 rounded-md bg-primary/10 text-primary text-[10px] font-mono font-bold hover:underline"
+                                                                dir="ltr"
+                                                            >
+                                                                {org.rateCardAssignment.rateCard.code}
+                                                            </Link>
+                                                        )}
                                                     </td>
                                                     <td className="px-4 py-3 font-bold text-slate-700 dark:text-slate-300">{org.type || 'BUSINESS'}</td>
                                                     <td className="px-4 py-3 text-center">
@@ -581,6 +602,24 @@ export const AdminOrganizationsV2Page = () => {
                                 </>
                             )}
 
+                            {canManageRateCards && editingOrg && (
+                                <div className="sm:col-span-2 pt-2 border-t border-slate-200 dark:border-slate-800">
+                                    <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+                                        {lang === 'ar' ? 'بطاقة الأسعار المخصصة للشركة' : 'Organization Rate Card'}
+                                    </label>
+                                    <select
+                                        value={formData.rateCardId || ''}
+                                        onChange={(e) => setFormData({ ...formData, rateCardId: e.target.value })}
+                                        className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-bold text-slate-900 dark:text-slate-100"
+                                    >
+                                        <option value="">{lang === 'ar' ? 'الافتراضي للنظام (بدون بطاقة مخصصة)' : 'System Default (no custom card)'}</option>
+                                        {availableRateCards.filter((c) => c.status !== 'ARCHIVED').map((c) => (
+                                            <option key={c.id} value={c.id}>{c.code} — {c.name}</option>
+                                        ))}
+                                    </select>
+                                </div>
+                            )}
+
                             {/* Allowed Carriers Policy */}
                             <div className="sm:col-span-2 pt-2 border-t border-slate-200 dark:border-slate-800 space-y-2">
                                 <label className="block text-xs font-bold text-slate-700 dark:text-slate-300">
@@ -677,7 +716,14 @@ export const AdminOrganizationsV2Page = () => {
                                 (editingOrg.members || []).map((m) => (
                                     <div key={m.id} className="py-2.5 flex items-center justify-between gap-2">
                                         <div className="min-w-0">
-                                            <div className="text-xs font-bold text-slate-900 dark:text-slate-100 truncate">{m.name}</div>
+                                            <div className="flex items-center gap-2 flex-wrap">
+                                                <span className="text-xs font-bold text-slate-900 dark:text-slate-100 truncate">{m.name}</span>
+                                                {m.rateCardAssignment?.rateCard && (
+                                                    <span className="px-1.5 py-0.5 rounded bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300 text-[10px] font-bold" dir="ltr">
+                                                        {lang === 'ar' ? `يتجاوز بطاقة الشركة: ${m.rateCardAssignment.rateCard.code}` : `Overrides org card: ${m.rateCardAssignment.rateCard.code}`}
+                                                    </span>
+                                                )}
+                                            </div>
                                             <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate" dir="ltr">{m.email}</div>
                                         </div>
                                         <button type="button" onClick={() => handleRemoveMember(m.id)} className="px-2.5 py-1 rounded-lg bg-rose-50 dark:bg-rose-950/40 text-rose-700 dark:text-rose-300 text-xs font-bold shrink-0 cursor-pointer">

@@ -230,7 +230,7 @@ class ShipmentDraftService {
                 throw new Error('Insufficient available credit to finalize booking.');
             }
         }
-        const isOteShipment = carrierCode === 'OTE' || carrierCode === 'LOGESTECHS';
+        const isOteShipment = ['OTE', 'OTE_KW', 'LOGESTECHS', 'LOGESTECHS_KW'].includes(carrierCode);
         const requestedCodAmount = Number(cleanData.codAmount ?? data.codAmount ?? 0);
         const hasRequestedCod = Number.isFinite(requestedCodAmount) && requestedCodAmount > 0;
         const codAmount = hasRequestedCod

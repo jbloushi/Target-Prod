@@ -199,6 +199,7 @@ const sallaRoutes = require('./routes/salla.routes');
 const shipmentPublicRoutes = require('./routes/shipment-public.routes');
 const shipmentPublicController = require('./controllers/shipment-public.controller');
 const settingsRoutes = require('./routes/settings.routes');
+const rateCardRoutes = require('./routes/rateCard.routes');
 const whatsappRoutes = require('./routes/whatsapp.routes');
 const fleetRoutes = require('./routes/fleet.routes');
 const supportChatRoutes = require('./routes/supportChat.routes');
@@ -218,6 +219,7 @@ app.post('/api/webhooks/trackingmore', integrationController.handleTrackingMoreW
 app.use('/api/public/shipments', shipmentPublicRoutes);
 app.use('/api/auth', authRoutes);
 app.use('/api/settings', settingsRoutes);
+app.use('/api/rate-cards', rateCardRoutes);
 app.use('/api/finance', financeRoutes);
 app.use('/api/users', userRoutes);
 app.use('/api/organizations', organizationRoutes);
@@ -243,6 +245,7 @@ app.post('/webhooks/trackingmore', integrationController.handleTrackingMoreWebho
 app.use('/public/shipments', shipmentPublicRoutes);
 app.use('/auth', authRoutes);
 app.use('/settings', settingsRoutes);
+app.use('/rate-cards', rateCardRoutes);
 app.use('/finance', financeRoutes);
 app.use('/users', userRoutes);
 app.use('/organizations', organizationRoutes);
@@ -311,6 +314,10 @@ const startServer = async () => {
 
     // Connect to MySQL via Prisma
     await connectDB();
+
+    // Hydrate DB-backed rate cards and assignments (non-fatal if migration hasn't run yet)
+    const RateCardService = require('./services/RateCardService');
+    await RateCardService.ensureInitialized();
 
     // In PM2 cluster mode, only start singleton background crons and queue workers on primary instance (0)
     const isPrimaryWorker = !process.env.NODE_APP_INSTANCE || process.env.NODE_APP_INSTANCE === '0';

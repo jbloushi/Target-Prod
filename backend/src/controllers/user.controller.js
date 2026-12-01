@@ -248,7 +248,19 @@ exports.getUsers = async (req, res) => {
                         name: true,
                         addresses: true,
                         markup: true,
-                        creditLimit: true
+                        creditLimit: true,
+                        rateCardAssignment: {
+                            select: {
+                                rateCardId: true,
+                                rateCard: { select: { id: true, code: true, name: true, status: true } }
+                            }
+                        }
+                    }
+                },
+                rateCardAssignment: {
+                    select: {
+                        rateCardId: true,
+                        rateCard: { select: { id: true, code: true, name: true, status: true } }
                     }
                 },
                 addresses: true,
@@ -430,7 +442,19 @@ exports.getUserById = async (req, res) => {
                         name: true,
                         addresses: true,
                         markup: true,
-                        creditLimit: true
+                        creditLimit: true,
+                        rateCardAssignment: {
+                            select: {
+                                rateCardId: true,
+                                rateCard: { select: { id: true, code: true, name: true, status: true } }
+                            }
+                        }
+                    }
+                },
+                rateCardAssignment: {
+                    select: {
+                        rateCardId: true,
+                        rateCard: { select: { id: true, code: true, name: true, status: true } }
                     }
                 },
                 addresses: true,
@@ -855,6 +879,18 @@ exports.updateUser = async (req, res) => {
             where: { id: userId },
             data: updateData
         });
+
+        if (req.body.rateCardId !== undefined) {
+            const { hasCapability, CAPABILITIES } = require('../middleware/rbac.policy');
+            if (hasCapability(req.user?.role, CAPABILITIES.MANAGE_RATE_CARDS)) {
+                const RateCardService = require('../services/RateCardService');
+                await RateCardService.setSingleTargetAssignment({
+                    userId: user.id,
+                    rateCardId: req.body.rateCardId || null,
+                    assignedById: req.user?.id || null
+                });
+            }
+        }
 
         if (creditLimit !== undefined && !isOrgUserManager(req.user)) {
             const activeOrgId = targetOrgId !== undefined ? targetOrgId : existingUser.organizationId;

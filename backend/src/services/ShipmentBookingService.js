@@ -263,7 +263,7 @@ class ShipmentBookingService {
         }
 
         const price = shipment.pricingSnapshot?.totalPrice ?? shipment.price ?? 0;
-        const shipmentCurrency = shipment.currency || shipment.pricingSnapshot?.currency || (carrierCode === 'OTE' ? 'AED' : 'KWD');
+        const shipmentCurrency = shipment.currency || shipment.pricingSnapshot?.currency || ((carrierCode === 'OTE' || carrierCode === 'OTE_KW') ? 'AED' : 'KWD');
 
         const isTest = shipment.pricingSnapshot?.isTest === true ||
                        shipment.pricingSnapshot?.environment === 'test' ||
@@ -482,7 +482,7 @@ class ShipmentBookingService {
                 }
             };
 
-            if (carrierCode === 'OTE' && (!carrierResult.labelUrl || !carrierResult.awbUrl) && carrierShipmentId && typeof carrierAdapter?.getLabel === 'function') {
+            if ((carrierCode === 'OTE' || carrierCode === 'OTE_KW') && (!carrierResult.labelUrl || !carrierResult.awbUrl) && carrierShipmentId && typeof carrierAdapter?.getLabel === 'function') {
                 try {
                     const pdfDocument = await carrierAdapter.getLabel([carrierShipmentId]);
                     carrierResult.labelUrl = carrierResult.labelUrl || pdfDocument;
@@ -500,7 +500,7 @@ class ShipmentBookingService {
 
                 // If carrier did not return a separate commercial invoice, generate compliant customs invoice fallback
                 // Skip for OTE / LogesTechs, SMSA, and document-only shipments (customs invoice not required)
-                const requiresInvoice = !['OTE', 'LOGESTECHS', 'SMSA', 'SMSAEXPRESS'].includes(carrierCode) && !freshShipment.isDocument && freshShipment.shipmentType !== 'documents';
+                const requiresInvoice = !['OTE', 'OTE_KW', 'LOGESTECHS', 'LOGESTECHS_KW', 'SMSA', 'SMSAEXPRESS'].includes(carrierCode) && !freshShipment.isDocument && freshShipment.shipmentType !== 'documents';
                 const { generateCarrierInvoicePdf } = require('../utils/carrierPdfMock');
                 const carrierName = carrierCode === 'DGR'
                     ? 'DGR'
@@ -512,7 +512,7 @@ class ShipmentBookingService {
                                 ? 'Aramex'
                                 : (carrierCode === 'SMSA'
                                     ? 'SMSA Express'
-                                    : (carrierCode === 'OTE' ? 'OTE / LogesTechs' : carrierCode)))));
+                                    : (carrierCode === 'OTE' ? 'OTE UAE' : (carrierCode === 'OTE_KW' ? 'OTE KW' : carrierCode))))));
 
                 if (!updateData.invoiceUrl && requiresInvoice) {
                     try {
@@ -627,7 +627,7 @@ class ShipmentBookingService {
                             carrierCode: updatedShipment.carrierCode,
                             costPrice: carrierCost,
                             currency: billingCurrency,
-                            fixedFeeApplied: updatedShipment.carrierCode === 'OTE'
+                            fixedFeeApplied: updatedShipment.carrierCode === 'OTE' || updatedShipment.carrierCode === 'OTE_KW'
                         }
                     }, tx);
 
@@ -1059,7 +1059,7 @@ class ShipmentBookingService {
     mapToCarrierPayload(shipment) {
         const origin = shipment.origin || {};
         const carrierCode = String(shipment.carrierCode || '').toUpperCase();
-        const isOteShipment = carrierCode === 'OTE' || carrierCode === 'LOGESTECHS';
+        const isOteShipment = ['OTE', 'OTE_KW', 'LOGESTECHS', 'LOGESTECHS_KW'].includes(carrierCode);
         const storedCodAmount = Number(shipment.codAmount ?? shipment.cod ?? 0);
         const codAmount = isOteShipment ? (storedCodAmount > 0 ? storedCodAmount : 25) : storedCodAmount;
 

@@ -12,6 +12,32 @@ const { evaluate } = require('mathjs');
 class PricingService {
     static resolveCarrierPricingPolicy(user, carrierCode, fallbackCurrency = 'KWD') {
         const normalizedCarrier = String(carrierCode || '').toUpperCase();
+
+        // 1 & 2. DB-backed RateCardAssignment (User assignment overrides Organization assignment completely)
+        try {
+            const RateCardService = require('./RateCardService');
+            const assignedCard = RateCardService.getAssignedCardForUser?.(user?.id, user?.organizationId);
+            if (assignedCard) {
+                const matchedSection = RateCardService.getRateCard(assignedCard.id, normalizedCarrier);
+                if (matchedSection) {
+                    return {
+                        fixedFee: null,
+                        currency: String(assignedCard.currency || fallbackCurrency || 'KWD').trim().toUpperCase().substring(0, 3),
+                        rateCardId: String(assignedCard.code || assignedCard.id).trim().toUpperCase(),
+                        pricingModel: 'RATE_CARD',
+                    };
+                }
+                // Chosen card lacks this carrier path -> do not fall back to org or legacy; use standard/fallback
+                const isOtePath = normalizedCarrier === 'OTE' || normalizedCarrier === 'OTE_KW';
+                return {
+                    fixedFee: isOtePath ? 25 : null,
+                    currency: String(fallbackCurrency || 'KWD').trim().toUpperCase().substring(0, 3),
+                    pricingModel: isOtePath ? 'FIXED_FEE' : 'STANDARD',
+                };
+            }
+        } catch (_) {}
+
+        // 3. Legacy per-user pricingByCarrier / agentPolicy.carrierPricing
         const carrierConfigPricing = user?.carrierConfig?.pricingByCarrier || {};
         const agentPolicyPricing = user?.agentPolicy?.carrierPricing || {};
         const byCarrier = {
@@ -20,7 +46,7 @@ class PricingService {
         };
         const carrierPolicy = byCarrier?.[normalizedCarrier] || {};
 
-        const defaultPolicy = normalizedCarrier === 'OTE'
+        const defaultPolicy = (normalizedCarrier === 'OTE' || normalizedCarrier === 'OTE_KW')
             ? { pricingModel: 'FIXED_FEE', fixedFee: 25, currency: 'AED' }
             : { pricingModel: 'STANDARD', fixedFee: null, currency: fallbackCurrency || 'KWD' };
 
@@ -92,7 +118,7 @@ class PricingService {
             }
         }
 
-        if (normalizedCarrier === 'OTE') {
+        if (normalizedCarrier === 'OTE' || normalizedCarrier === 'OTE_KW') {
             if (policy.fixedFee !== null && policy.fixedFee !== undefined) {
                 return Number(policy.fixedFee);
             }
@@ -152,7 +178,7 @@ class PricingService {
                 targetCardId = fallbackCfg.smsaRateCardId || fallbackCfg.economyRateCardId || 'FALLBACK_ECONOMY_GCC';
                 serviceName = 'SMSA Express (GCC & Saudi)';
                 resolvedServiceCode = resolvedServiceCode || 'DLV';
-            } else if (normalizedCarrier === 'OTE' || normalizedService === 'STD' || normalizedCarrier === 'ECONOMY') {
+            } else if (normalizedCarrier === 'OTE' || normalizedCarrier === 'OTE_KW' || normalizedService === 'STD' || normalizedCarrier === 'ECONOMY') {
                 targetCardId = fallbackCfg.economyRateCardId || 'FALLBACK_ECONOMY_GCC';
                 serviceName = 'Economy Shipping (Gulf GCC)';
                 resolvedServiceCode = resolvedServiceCode || 'STD';
@@ -354,9 +380,8 @@ class PricingService {
         }
 
         // 0. Contract Rate Card Override (If selling price rate card is active, markup is 0)
-        const carrierPricing = user?.carrierConfig?.pricingByCarrier?.[normalizedCarrier]
-            || user?.agentPolicy?.carrierPricing?.[normalizedCarrier]
-            || organization?.markup?.carrierPricing?.[normalizedCarrier];
+        // Use the same carrier pricing resolver so markup and base-rate resolution never diverge.
+        const carrierPricing = this.resolveCarrierPricingPolicy(user, normalizedCarrier);
 
         if (carrierPricing?.rateCardId || carrierPricing?.pricingModel === 'RATE_CARD') {
             try {

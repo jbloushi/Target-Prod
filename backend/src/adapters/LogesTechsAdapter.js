@@ -46,8 +46,8 @@ class LogesTechsAdapter extends CarrierAdapter {
             environment: isTest ? 'test' : 'production'
         });
 
-        this.code = 'OTE';
-        this.name = 'OTE';
+        this.code = String(configOverrides.carrierCode || 'OTE').trim().toUpperCase();
+        this.name = configOverrides.name || (this.code === 'OTE_KW' ? 'OTE KW' : 'OTE UAE');
         this.shipmentClient = axios.create({ baseURL: shipmentBaseUrl, timeout: 30000, proxy: false });
         this.fulfillmentClient = axios.create({ baseURL: fulfillmentBaseUrl, timeout: 30000, proxy: false });
     }
