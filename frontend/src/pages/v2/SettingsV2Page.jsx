@@ -37,6 +37,8 @@ export const SettingsV2Page = () => {
     const userRole = user?.role || 'client';
     const canGenerateApiKey = hasCapability(userRole, CAPABILITIES.GENERATE_API_KEY);
     const canManageSystem = hasCapability(userRole, CAPABILITIES.MANAGE_SYSTEM_SETTINGS);
+    const canManageRateCards = hasCapability(userRole, CAPABILITIES.MANAGE_RATE_CARDS);
+    const canAccessFallback = canManageSystem || canManageRateCards;
     const canManageAddresses =
         hasCapability(userRole, CAPABILITIES.CREATE_SHIPMENTS) ||
         hasCapability(userRole, CAPABILITIES.MANAGE_USERS);
@@ -51,10 +53,16 @@ export const SettingsV2Page = () => {
                 ? [{ id: 'api', labelEn: 'API & Webhooks', labelAr: 'واجهة API والويب هوك', icon: 'key' }]
                 : []),
             ...(canManageSystem
+                ? [{ id: 'fleet', labelEn: 'Fleet & Paywall Controls', labelAr: 'الأسطول والاشتراكات', icon: 'local_shipping' }]
+                : []),
+            ...(canAccessFallback
                 ? [
-                      { id: 'fleet', labelEn: 'Fleet & Paywall Controls', labelAr: 'الأسطول والاشتراكات', icon: 'local_shipping' },
                       { id: 'ratecards', labelEn: 'Rate Cards & Tariffs', labelAr: 'بطاقات الأسعار', icon: 'table_chart' },
-                      { id: 'fallback', labelEn: 'Fallback Pricing', labelAr: 'تسعير الطوارئ', icon: 'shield' },
+                      { id: 'fallback', labelEn: 'Fallback Pricing', labelAr: 'تسعير الطوارئ', icon: 'shield' }
+                  ]
+                : []),
+            ...(canManageSystem
+                ? [
                       { id: 'phenix', labelEn: 'Phenix ERP Sync', labelAr: 'مزامنة فينيكس ERP', icon: 'sync_alt' },
                       { id: 'whatsapp', labelEn: 'Meta WhatsApp Alerts', labelAr: 'إشعارات واتساب وميتا', icon: 'chat' },
                       { id: 'notifications', labelEn: 'Event Triggers', labelAr: 'قنوات الإشعار', icon: 'notifications' },
@@ -63,7 +71,7 @@ export const SettingsV2Page = () => {
                 : []),
             { id: 'security', labelEn: 'Security & Password', labelAr: 'الأمان وكلمة المرور', icon: 'lock' }
         ];
-    }, [canGenerateApiKey, canManageAddresses, canManageSystem]);
+    }, [canAccessFallback, canGenerateApiKey, canManageAddresses, canManageSystem]);
 
     const allowedTabIds = useMemo(() => new Set(tabs.map((t) => t.id)), [tabs]);
     const requestedTab = searchParams.get('tab') || 'profile';
@@ -519,7 +527,7 @@ export const SettingsV2Page = () => {
                             />
                         )}
 
-                        {activeTab === 'ratecards' && canManageSystem && (
+                        {activeTab === 'ratecards' && canAccessFallback && (
                             <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-800 p-6 shadow-2xs flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                                 <div className="space-y-1">
                                     <h3 className="text-base font-black text-slate-900 dark:text-slate-100">
@@ -541,7 +549,7 @@ export const SettingsV2Page = () => {
                             </div>
                         )}
 
-                        {activeTab === 'fallback' && canManageSystem && (
+                        {activeTab === 'fallback' && canAccessFallback && (
                             <FallbackPricingManager />
                         )}
 

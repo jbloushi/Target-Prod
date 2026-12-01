@@ -58,8 +58,15 @@ export const AdminOrganizationsV2Page = () => {
         type: 'BUSINESS',
         creditLimit: 0,
         active: true,
-        markup: { type: 'PERCENTAGE', percentageValue: 15, flatValue: 0 },
-        allowedCarriers: { allowed: ['DGR', 'FEDEX', 'ARAMEX', 'INTERNAL', 'SMSA'], defaultCarrier: 'DGR' }
+        markup: {
+            type: 'PERCENTAGE',
+            percentageValue: 15,
+            flatValue: 0,
+            rateCardMarkup: { type: 'PERCENTAGE', percentageValue: 15, flatValue: 0 },
+            carrierMarkup: { type: 'PERCENTAGE', percentageValue: 15, flatValue: 0 },
+        },
+        allowedCarriers: { allowed: ['DGR', 'FEDEX', 'ARAMEX', 'INTERNAL', 'SMSA'], defaultCarrier: 'DGR' },
+        rateCardId: ''
     });
 
     const fetchOrgs = useCallback(async () => {
@@ -118,13 +125,16 @@ export const AdminOrganizationsV2Page = () => {
     const handleOpenDialog = (org = null) => {
         if (org) {
             setEditingOrg(org);
+            const baseM = org.markup || { type: 'PERCENTAGE', percentageValue: 15, flatValue: 0 };
+            const rcM = baseM.rateCardMarkup || { type: baseM.type || 'PERCENTAGE', percentageValue: baseM.percentageValue ?? 15, flatValue: baseM.flatValue ?? 0 };
+            const caM = baseM.carrierMarkup || { type: baseM.type || 'PERCENTAGE', percentageValue: baseM.percentageValue ?? 15, flatValue: baseM.flatValue ?? 0 };
             setFormData({
                 name: org.name || '',
                 taxId: org.taxId || '',
                 type: org.type || 'BUSINESS',
                 creditLimit: org.creditLimit || 0,
                 active: org.active ?? true,
-                markup: org.markup || { type: 'PERCENTAGE', percentageValue: 15, flatValue: 0 },
+                markup: { ...baseM, rateCardMarkup: rcM, carrierMarkup: caM },
                 allowedCarriers: org.allowedCarriers || { allowed: ['DGR', 'FEDEX', 'ARAMEX', 'INTERNAL', 'SMSA'], defaultCarrier: 'DGR' },
                 rateCardId: org.rateCardAssignment?.rateCardId || ''
             });
@@ -136,7 +146,13 @@ export const AdminOrganizationsV2Page = () => {
                 type: 'BUSINESS',
                 creditLimit: 0,
                 active: true,
-                markup: { type: 'PERCENTAGE', percentageValue: 15, flatValue: 0 },
+                markup: {
+                    type: 'PERCENTAGE',
+                    percentageValue: 15,
+                    flatValue: 0,
+                    rateCardMarkup: { type: 'PERCENTAGE', percentageValue: 15, flatValue: 0 },
+                    carrierMarkup: { type: 'PERCENTAGE', percentageValue: 15, flatValue: 0 },
+                },
                 allowedCarriers: { allowed: ['DGR', 'FEDEX', 'ARAMEX', 'INTERNAL', 'SMSA'], defaultCarrier: 'DGR' },
                 rateCardId: ''
             });
@@ -161,10 +177,22 @@ export const AdminOrganizationsV2Page = () => {
                 allowedCarriers: formData.allowedCarriers
             };
             if (canViewCostData) {
+                const rcM = formData.markup?.rateCardMarkup || formData.markup || {};
+                const caM = formData.markup?.carrierMarkup || formData.markup || {};
                 payload.markup = {
-                    type: formData.markup?.type || 'PERCENTAGE',
-                    percentageValue: Number(formData.markup?.percentageValue || 0),
-                    flatValue: Number(formData.markup?.flatValue || 0)
+                    type: caM.type || 'PERCENTAGE',
+                    percentageValue: Number(caM.percentageValue || 0),
+                    flatValue: Number(caM.flatValue || 0),
+                    rateCardMarkup: {
+                        type: rcM.type || 'PERCENTAGE',
+                        percentageValue: Number(rcM.percentageValue || 0),
+                        flatValue: Number(rcM.flatValue || 0)
+                    },
+                    carrierMarkup: {
+                        type: caM.type || 'PERCENTAGE',
+                        percentageValue: Number(caM.percentageValue || 0),
+                        flatValue: Number(caM.flatValue || 0)
+                    }
                 };
             }
 
@@ -176,7 +204,10 @@ export const AdminOrganizationsV2Page = () => {
                 await organizationService.updateOrganization(editingOrg.id, payload);
                 enqueueSnackbar(lang === 'ar' ? `تم تحديث مؤسسة ${payload.name}` : `Organization ${payload.name} updated`, { variant: 'success' });
             } else {
-                await organizationService.createOrganization(payload);
+                const createdRes = await organizationService.createOrganization(payload);
+                if (canManageRateCards && formData.rateCardId && createdRes?.data?.id) {
+                    await organizationService.updateOrganization(createdRes.data.id, { rateCardId: formData.rateCardId });
+                }
                 enqueueSnackbar(lang === 'ar' ? `تم إنشاء مؤسسة ${payload.name}` : `Organization ${payload.name} created`, { variant: 'success' });
             }
             setOpenDialog(false);
@@ -465,11 +496,25 @@ export const AdminOrganizationsV2Page = () => {
                                                     <td className="px-4 py-3 text-end font-mono tabular-nums text-slate-600 dark:text-slate-400" dir="ltr">
                                                         {creditLimit.toFixed(3)} KWD
                                                     </td>
-                                                    {canViewCostData && (
-                                                        <td className="px-4 py-3 text-end font-mono font-bold tabular-nums text-slate-800 dark:text-slate-200" dir="ltr">
-                                                            {org.markup?.type === 'FLAT' ? `${org.markup?.flatValue || 0} KWD` : `${org.markup?.percentageValue ?? 15}%`}
-                                                        </td>
-                                                    )}
+                                                    {canViewCostData && (() => {
+                                                        const assignedCard = org.rateCardAssignment?.rateCard;
+                                                        const isSellingCard = assignedCard && (assignedCard.pricingMode || 'SELLING_PRICE') === 'SELLING_PRICE';
+                                                        const rcM = org.markup?.rateCardMarkup || org.markup;
+                                                        const caM = org.markup?.carrierMarkup || org.markup;
+                                                        const fmt = (m) => (m?.type === 'FLAT' ? `${m?.flatValue || 0} KWD` : `${m?.percentageValue ?? 15}%`);
+                                                        return (
+                                                            <td className="px-4 py-3 text-end font-mono font-bold tabular-nums text-slate-800 dark:text-slate-200" dir="ltr">
+                                                                {isSellingCard ? (
+                                                                    <span className="text-[11px] text-sky-600 dark:text-sky-400">0% (Selling Card)</span>
+                                                                ) : (
+                                                                    <div className="space-y-0.5 text-[11px]">
+                                                                        <div>RC: {fmt(rcM)}</div>
+                                                                        <div className="text-slate-500">API: {fmt(caM)}</div>
+                                                                    </div>
+                                                                )}
+                                                            </td>
+                                                        );
+                                                    })()}
                                                     <td className="px-4 py-3 text-center">
                                                         <span className={`inline-flex px-2 py-0.5 rounded-lg text-[11px] font-bold ${org.active ? 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300' : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400'}`}>
                                                             {org.active ? (lang === 'ar' ? 'نشط' : 'Active') : (lang === 'ar' ? 'معطل' : 'Disabled')}
@@ -581,28 +626,70 @@ export const AdminOrganizationsV2Page = () => {
                                 </div>
                             </div>
 
-                            {canViewCostData && (
-                                <>
-                                    <div>
-                                        <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">{lang === 'ar' ? 'نموذج الهامش' : 'Markup Model'}</label>
-                                        <select value={formData.markup?.type || 'PERCENTAGE'} onChange={(e) => setFormData({ ...formData, markup: { ...(formData.markup || {}), type: e.target.value } })} className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-bold text-slate-900 dark:text-slate-100">
-                                            <option value="PERCENTAGE">Percentage (%)</option>
-                                            <option value="FLAT">Flat (KWD)</option>
-                                            <option value="COMBINED">Combined (% + Flat)</option>
-                                        </select>
+                            {canViewCostData && (() => {
+                                const selectedCard = availableRateCards.find((c) => c.id === formData.rateCardId);
+                                const cardMode = selectedCard ? (selectedCard.pricingMode || 'SELLING_PRICE') : null;
+                                const isCostCard = cardMode === 'RATE_CARD_COST' || cardMode === 'BASE_COST';
+                                const rcM = formData.markup?.rateCardMarkup || { type: 'PERCENTAGE', percentageValue: 15, flatValue: 0 };
+                                const caM = formData.markup?.carrierMarkup || { type: 'PERCENTAGE', percentageValue: 15, flatValue: 0 };
+                                const updateScopedMarkup = (key, patch) => {
+                                    setFormData({
+                                        ...formData,
+                                        markup: {
+                                            ...(formData.markup || {}),
+                                            [key]: { ...((formData.markup || {})[key] || {}), ...patch },
+                                        },
+                                    });
+                                };
+                                return (
+                                    <div className="sm:col-span-2 p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 space-y-3">
+                                        <div className="flex items-center justify-between gap-2">
+                                            <span className="text-xs font-bold text-slate-800 dark:text-slate-100">
+                                                {lang === 'ar' ? 'هوامش الربح المزدوجة' : 'Dual Markup Rules'}
+                                            </span>
+                                            <span className={`px-2 py-0.5 rounded-md text-[10px] font-bold ${
+                                                !selectedCard
+                                                    ? 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300'
+                                                    : isCostCard
+                                                        ? 'bg-violet-50 dark:bg-violet-950/40 text-violet-700 dark:text-violet-300'
+                                                        : 'bg-sky-50 dark:bg-sky-950/40 text-sky-700 dark:text-sky-300'
+                                            }`}>
+                                                {!selectedCard
+                                                    ? (lang === 'ar' ? 'المفعل: هامش الناقل المباشر' : 'Active: Live Carrier Rate Markup')
+                                                    : isCostCard
+                                                        ? (lang === 'ar' ? `المفعل: هامش بطاقة التكلفة (${selectedCard.code})` : `Active: Rate-Card Cost Markup (${selectedCard.code})`)
+                                                        : (lang === 'ar' ? `بطاقة بيع مباشر (${selectedCard.code}) — 0% هامش` : `Bypassed: ${selectedCard.code} is Selling Price (0% markup)`)}
+                                            </span>
+                                        </div>
+                                        {[
+                                            { key: 'rateCardMarkup', val: rcM, title: lang === 'ar' ? 'هامش بطاقة التكلفة (Rate-Card Cost)' : 'Rate-Card Cost Markup' },
+                                            { key: 'carrierMarkup', val: caM, title: lang === 'ar' ? 'هامش سعر الناقل المباشر (Live Carrier API)' : 'Live Carrier Rate Markup' },
+                                        ].map(({ key, val, title }) => (
+                                            <div key={key} className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-2 border-t border-slate-200/70 dark:border-slate-700/70">
+                                                <div className="sm:col-span-3 text-[11px] font-bold text-slate-600 dark:text-slate-300">{title}</div>
+                                                <div>
+                                                    <label className="block text-[10px] font-bold text-slate-500 mb-1">{lang === 'ar' ? 'النموذج' : 'Model'}</label>
+                                                    <select value={val.type || 'PERCENTAGE'} onChange={(e) => updateScopedMarkup(key, { type: e.target.value })} className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-bold text-slate-900 dark:text-slate-100">
+                                                        <option value="PERCENTAGE">Percentage (%)</option>
+                                                        <option value="FLAT">Flat (KWD)</option>
+                                                        <option value="COMBINED">Combined (% + Flat)</option>
+                                                    </select>
+                                                </div>
+                                                <div>
+                                                    <label className="block text-[10px] font-bold text-slate-500 mb-1">{lang === 'ar' ? 'النسبة (%)' : 'Percentage (%)'}</label>
+                                                    <input type="number" step="0.1" dir="ltr" value={val.percentageValue ?? 15} onChange={(e) => updateScopedMarkup(key, { percentageValue: e.target.value })} className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-mono text-slate-900 dark:text-slate-100" />
+                                                </div>
+                                                <div>
+                                                    <label className="block text-[10px] font-bold text-slate-500 mb-1">{lang === 'ar' ? 'ثابت (KWD)' : 'Flat (KWD)'}</label>
+                                                    <input type="number" step="0.001" dir="ltr" value={val.flatValue ?? 0} onChange={(e) => updateScopedMarkup(key, { flatValue: e.target.value })} className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-mono text-slate-900 dark:text-slate-100" />
+                                                </div>
+                                            </div>
+                                        ))}
                                     </div>
-                                    <div>
-                                        <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">{lang === 'ar' ? 'نسبة الهامش (%)' : 'Percentage Markup (%)'}</label>
-                                        <input type="number" step="0.1" dir="ltr" value={formData.markup?.percentageValue ?? 15} onChange={(e) => setFormData({ ...formData, markup: { ...(formData.markup || {}), percentageValue: e.target.value } })} className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-mono text-slate-900 dark:text-slate-100" />
-                                    </div>
-                                    <div>
-                                        <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">{lang === 'ar' ? 'رسوم ثابتة (KWD)' : 'Flat Markup (KWD)'}</label>
-                                        <input type="number" step="0.001" dir="ltr" value={formData.markup?.flatValue ?? 0} onChange={(e) => setFormData({ ...formData, markup: { ...(formData.markup || {}), flatValue: e.target.value } })} className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-mono text-slate-900 dark:text-slate-100" />
-                                    </div>
-                                </>
-                            )}
+                                );
+                            })()}
 
-                            {canManageRateCards && editingOrg && (
+                            {canManageRateCards && (
                                 <div className="sm:col-span-2 pt-2 border-t border-slate-200 dark:border-slate-800">
                                     <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
                                         {lang === 'ar' ? 'بطاقة الأسعار المخصصة للشركة' : 'Organization Rate Card'}
@@ -614,7 +701,9 @@ export const AdminOrganizationsV2Page = () => {
                                     >
                                         <option value="">{lang === 'ar' ? 'الافتراضي للنظام (بدون بطاقة مخصصة)' : 'System Default (no custom card)'}</option>
                                         {availableRateCards.filter((c) => c.status !== 'ARCHIVED').map((c) => (
-                                            <option key={c.id} value={c.id}>{c.code} — {c.name}</option>
+                                            <option key={c.id} value={c.id}>
+                                                {c.code} — {c.name} ({c.pricingMode === 'RATE_CARD_COST' || c.pricingMode === 'BASE_COST' ? 'Cost' : 'Selling'})
+                                            </option>
                                         ))}
                                     </select>
                                 </div>

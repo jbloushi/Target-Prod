@@ -331,6 +331,20 @@ export const AdminRateCardsV2Page = () => {
                                                     {card.code}
                                                 </Link>
                                                 <div className="font-semibold text-slate-900 dark:text-slate-100">{card.name}</div>
+                                                {canViewCostData && (
+                                                    <div className="mt-1 flex items-center gap-1.5" dir="ltr">
+                                                        <span className={`inline-flex px-1.5 py-0.5 rounded text-[10px] font-bold ${
+                                                            card.pricingMode === 'RATE_CARD_COST' || card.pricingMode === 'BASE_COST'
+                                                                ? 'bg-violet-50 dark:bg-violet-950/40 text-violet-700 dark:text-violet-300 border border-violet-200 dark:border-violet-800'
+                                                                : 'bg-sky-50 dark:bg-sky-950/40 text-sky-700 dark:text-sky-300 border border-sky-200 dark:border-sky-800'
+                                                        }`}>
+                                                            {card.pricingMode === 'RATE_CARD_COST' || card.pricingMode === 'BASE_COST'
+                                                                ? 'RATE CARD COST'
+                                                                : 'SELLING PRICE'}
+                                                        </span>
+                                                        <span className="text-[10px] font-mono text-slate-400">{card.currency || 'KWD'}</span>
+                                                    </div>
+                                                )}
                                             </td>
                                             <td className="px-4 py-3">
                                                 <div className="flex flex-wrap gap-1" dir="ltr">
@@ -474,6 +488,26 @@ export const AdminRateCardsV2Page = () => {
                                 />
                             </div>
                         </div>
+
+                        {canViewCostData && createMode !== 'duplicate' && (
+                            <div>
+                                <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+                                    {lang === 'ar' ? 'وضع التسعير (Pricing Mode)' : 'Pricing Mode'}
+                                </label>
+                                <select
+                                    value={createForm.pricingMode}
+                                    onChange={(e) => setCreateForm((p) => ({ ...p, pricingMode: e.target.value }))}
+                                    className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-bold text-slate-900 dark:text-slate-100"
+                                >
+                                    <option value="SELLING_PRICE">
+                                        {lang === 'ar' ? 'سعر البيع (Selling Price — بدون هامش إضافي)' : 'Selling Price (Final Customer Rate, 0% Markup)'}
+                                    </option>
+                                    <option value="RATE_CARD_COST">
+                                        {lang === 'ar' ? 'تكلفة بطاقة الأسعار (Rate Card Cost + هامش)' : 'Rate Card Cost (Tariff Cost + Rate-Card Markup)'}
+                                    </option>
+                                </select>
+                            </div>
+                        )}
 
                         {createMode === 'import' && (
                             <div className="space-y-3">
