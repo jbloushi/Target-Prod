@@ -12,6 +12,7 @@ const { Decimal } = require('decimal.js');
 const logger = require('../utils/logger');
 const { handleControllerError } = require('../utils/controllerError');
 const documentStorage = require('../utils/documentStorage');
+const { isUserRateSuppressed } = require('../middleware/rbac.policy');
 const {
     getAssignedShippingAccess,
     assertRequestedAccessAllowed,
@@ -19,18 +20,18 @@ const {
     shouldEnforceAssignedAccess
 } = require('../services/shippingAccess.service');
 
-const dispatchShipmentCreatedWebhook = (shipment, fallbackOrganizationId) => {
+const dispatchShipmentCreatedWebhook = (shipment, fallbackOrganizationId, suppressRates = false) => {
     const organizationId = shipment?.organizationId || fallbackOrganizationId;
     if (!organizationId || !shipment) return;
-    Promise.resolve(WebhookDispatcher.dispatch('shipment.created', organizationId, {
+    const payload = {
         trackingNumber: shipment.trackingNumber,
         carrier: shipment.carrierCode,
         serviceCode: shipment.serviceCode,
         status: shipment.status,
-        price: shipment.price,
-        currency: shipment.currency,
+        ...(suppressRates ? {} : { price: shipment.price, currency: shipment.currency }),
         createdAt: shipment.createdAt || new Date().toISOString()
-    })).catch((err) => {
+    };
+    Promise.resolve(WebhookDispatcher.dispatch('shipment.created', organizationId, payload)).catch((err) => {
         logger.warn(`[API] Failed to dispatch shipment.created webhook for ${shipment.trackingNumber}: ${err.message}`);
     });
 };
@@ -86,6 +87,7 @@ exports.createShipment = async (req, res) => {
         });
         if (!apiUser) return res.status(404).json({ success: false, error: 'User not found' });
 
+        const suppressRates = isUserRateSuppressed(apiUser, apiUser.organization) || isUserRateSuppressed(req.user);
         const assignedAccess = getAssignedShippingAccess(apiUser);
         const enforceAssignedAccess = shouldEnforceAssignedAccess(apiUser);
 
@@ -108,7 +110,7 @@ exports.createShipment = async (req, res) => {
                 price: 0
             }, apiUser);
 
-            dispatchShipmentCreatedWebhook(shipment, req.user?.organizationId);
+            dispatchShipmentCreatedWebhook(shipment, req.user?.organizationId, suppressRates);
 
             return res.status(201).json({
                 success: true,
@@ -117,8 +119,7 @@ exports.createShipment = async (req, res) => {
                     carrier: 'MANUAL',
                     serviceCode: null,
                     status: 'draft',
-                    price: '0',
-                    currency: shipment.currency || 'KWD'
+                    ...(suppressRates ? {} : { price: '0', currency: shipment.currency || 'KWD' })
                 }
             });
         }
@@ -145,7 +146,7 @@ exports.createShipment = async (req, res) => {
                 }
             }
 
-            dispatchShipmentCreatedWebhook(shipment, req.user?.organizationId);
+            dispatchShipmentCreatedWebhook(shipment, req.user?.organizationId, suppressRates);
 
             return res.status(201).json({
                 success: true,
@@ -155,8 +156,7 @@ exports.createShipment = async (req, res) => {
                     serviceCode: shipment.serviceCode,
                     status: shipment.status,
                     labelUrl: labelUrl,
-                    price: shipment.price,
-                    currency: shipment.currency,
+                    ...(suppressRates ? {} : { price: shipment.price, currency: shipment.currency }),
                     codAmount: shipment.codAmount || null,
                     codCurrency: shipment.codCurrency || null,
                     codStatus: shipment.codStatus || null
@@ -183,7 +183,7 @@ exports.createShipment = async (req, res) => {
                 serviceCode: resolvedServiceCode
             }, apiUser);
 
-            dispatchShipmentCreatedWebhook(shipment, req.user?.organizationId);
+            dispatchShipmentCreatedWebhook(shipment, req.user?.organizationId, suppressRates);
 
             return res.status(201).json({
                 success: true,
@@ -192,12 +192,11 @@ exports.createShipment = async (req, res) => {
                     carrier: shipment.carrierCode,
                     serviceCode: shipment.serviceCode,
                     status: shipment.status,
-                    price: shipment.price,
-                    currency: shipment.currency,
+                    ...(suppressRates ? {} : { price: shipment.price, currency: shipment.currency }),
                     codAmount: shipment.codAmount || null,
                     codCurrency: shipment.codCurrency || null,
                     codStatus: shipment.codStatus || null,
-                    requiresManualPricing: shipment.pricingSnapshot?.requiresManualPricing === true
+                    ...(suppressRates ? {} : { requiresManualPricing: shipment.pricingSnapshot?.requiresManualPricing === true })
                 }
             });
         }
@@ -223,7 +222,7 @@ exports.createShipment = async (req, res) => {
                 status: 'ready_for_pickup'
             }, apiUser);
 
-            dispatchShipmentCreatedWebhook(shipment, req.user?.organizationId);
+            dispatchShipmentCreatedWebhook(shipment, req.user?.organizationId, suppressRates);
 
             return res.status(201).json({
                 success: true,
@@ -232,8 +231,7 @@ exports.createShipment = async (req, res) => {
                     carrier: shipment.carrierCode,
                     serviceCode: shipment.serviceCode,
                     status: shipment.status,
-                    price: shipment.price,
-                    currency: shipment.currency,
+                    ...(suppressRates ? {} : { price: shipment.price, currency: shipment.currency }),
                     codAmount: shipment.codAmount || null,
                     codCurrency: shipment.codCurrency || null,
                     codStatus: shipment.codStatus || null
@@ -296,7 +294,7 @@ exports.createShipment = async (req, res) => {
         // Enforce unified credit limit check on autoBook: true API bookings before booking
         if (req.body.autoBook === true) {
             const org = apiUser.organization;
-            const isBypassRole = ['admin', 'staff', 'accounting'].includes(apiUser.role);
+            const isBypassRole = ['admin', 'staff', 'accounting', 'gov_client'].includes(apiUser.role) || suppressRates;
             if (!isBypassRole && org) {
                 const currencyRateService = require('../services/currencyRate.service');
                 const orgCurrency = org.currency || 'KWD';
@@ -392,7 +390,7 @@ exports.createShipment = async (req, res) => {
         // Post-rate verification for autoBook if preBookingPrice was zero
         if (req.body.autoBook === true) {
             const org = apiUser.organization;
-            const isBypassRole = ['admin', 'staff', 'accounting'].includes(apiUser.role);
+            const isBypassRole = ['admin', 'staff', 'accounting', 'gov_client'].includes(apiUser.role) || suppressRates;
             if (!isBypassRole && org) {
                 const currencyRateService = require('../services/currencyRate.service');
                 const orgCurrency = org.currency || 'KWD';
@@ -635,12 +633,17 @@ exports.createShipment = async (req, res) => {
             }
         }
 
-        try {
-            const { generateAndAttachTargetShipmentReceipt } = require('../services/targetShipmentReceipt.service');
-            const targetCarrierName = resolvedCarrierCode === 'DGR' ? 'DHL Express' : resolvedCarrierCode;
-            newShipment = await generateAndAttachTargetShipmentReceipt(newShipment, targetCarrierName);
-        } catch (receiptError) {
-            logger.warn(`Target shipment receipt generation skipped for ${result.trackingNumber}: ${receiptError.message}`);
+        if (!suppressRates) {
+            try {
+                const { generateAndAttachTargetShipmentReceipt } = require('../services/targetShipmentReceipt.service');
+                const targetCarrierName = resolvedCarrierCode === 'DGR' ? 'DHL Express' : resolvedCarrierCode;
+                const updatedWithReceipt = await generateAndAttachTargetShipmentReceipt(newShipment, targetCarrierName);
+                if (updatedWithReceipt) {
+                    newShipment = updatedWithReceipt;
+                }
+            } catch (receiptError) {
+                logger.warn(`Target shipment receipt generation skipped for ${result.trackingNumber}: ${receiptError.message}`);
+            }
         }
 
         // API bookings bypass ShipmentBookingService; create the restricted accounting copy here too.
@@ -657,8 +660,7 @@ exports.createShipment = async (req, res) => {
             carrier: resolvedCarrierCode,
             serviceCode: newShipment.serviceCode,
             status: newShipment.status,
-            price: newShipment.price,
-            currency: newShipment.currency,
+            ...(suppressRates ? {} : { price: newShipment.price, currency: newShipment.currency }),
             labelUrl: newShipment.labelUrl || null,
             bookedAt: new Date().toISOString()
         });
@@ -672,8 +674,7 @@ exports.createShipment = async (req, res) => {
                 carrier: resolvedCarrierCode,
                 serviceCode: newShipment.serviceCode,
                 status: newShipment.status,
-                price: newShipment.price,
-                currency: newShipment.currency,
+                ...(suppressRates ? {} : { price: newShipment.price, currency: newShipment.currency }),
                 codAmount: newShipment.codAmount || null,
                 codCurrency: newShipment.codCurrency || null,
                 codStatus: newShipment.codStatus || null
@@ -834,6 +835,7 @@ exports.updateShipment = async (req, res) => {
         });
 
         // Safely append to MySQL JSON history array
+        const suppressRates = isUserRateSuppressed(req.user, shipment.user?.organization) || isUserRateSuppressed(shipment.user, shipment.user?.organization);
         const currentHistory = Array.isArray(shipment.history)
             ? shipment.history
             : (typeof shipment.history === 'string' ? JSON.parse(shipment.history) : []);
@@ -841,7 +843,7 @@ exports.updateShipment = async (req, res) => {
             ...currentHistory,
             {
                 status: 'updated',
-                description: `API Update. New price: ${finalPrice}`,
+                description: suppressRates ? 'API Update' : `API Update. New price: ${finalPrice}`,
                 timestamp: new Date().toISOString()
             }
         ];
@@ -863,8 +865,7 @@ exports.updateShipment = async (req, res) => {
             data: {
                 trackingNumber: updated.trackingNumber,
                 status: updated.status,
-                price: updated.price,
-                currency: updated.currency,
+                ...(suppressRates ? {} : { price: updated.price, currency: updated.currency }),
                 updatedAt: updated.updatedAt
             }
         });
@@ -884,6 +885,13 @@ exports.getQuotation = async (req, res) => {
             include: { organization: true }
         });
         if (!user) return res.status(404).json({ success: false, error: 'User not found' });
+
+        if (isUserRateSuppressed(user, user.organization) || isUserRateSuppressed(req.user)) {
+            return res.status(403).json({
+                success: false,
+                error: 'Shipment rate visibility is disabled for this account'
+            });
+        }
 
         const assignedAccess = getAssignedShippingAccess(user);
         const enforceAssignedAccess = shouldEnforceAssignedAccess(user);

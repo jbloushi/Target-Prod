@@ -42,6 +42,13 @@ exports.validateApiKey = async (req, res, next) => {
                 organizationId: true,
                 apiKeyHash: true,
                 active: true,
+                organization: {
+                    select: {
+                        id: true,
+                        name: true,
+                        type: true
+                    }
+                },
                 accessScopes: {
                     where: { active: true },
                     select: {

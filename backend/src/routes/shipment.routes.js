@@ -196,6 +196,7 @@ router.get(
 // Generate Shipment Label (Internal/HTML)
 router.get(
   '/:trackingNumber/label',
+  authorize('VIEW_DOCUMENTS'),
   [
     param('trackingNumber').isString().notEmpty().withMessage('Valid tracking number is required'),
     validate
@@ -206,6 +207,7 @@ router.get(
 // View Shipment Commercial / Customs Invoice (Official Carrier PDF)
 router.get(
   '/:trackingNumber/invoice',
+  authorize('VIEW_DOCUMENTS'),
   [
     param('trackingNumber').isString().notEmpty().withMessage('Valid tracking number is required'),
     validate
@@ -216,6 +218,7 @@ router.get(
 // Serve Shipment Document (Secure/Hosted PDF)
 router.get(
   '/:trackingNumber/documents/:filename',
+  authorize('VIEW_DOCUMENTS'),
   [
     param('trackingNumber').isString().notEmpty().withMessage('Valid tracking number is required'),
     param('filename').isString().notEmpty().withMessage('Valid filename is required'),
@@ -346,7 +349,7 @@ router.post(
 
 router.post(
   '/:trackingNumber/target-receipt/generate',
-  authorizeAny('VIEW_DOCUMENTS', 'VIEW_OWN_SHIPMENTS'),
+  authorize('VIEW_DOCUMENTS'),
   [
     param('trackingNumber').isString().notEmpty().withMessage('Valid tracking number is required'),
     validate

@@ -4,7 +4,7 @@ import { useSnackbar } from 'notistack';
 import { useAuth } from '../../context/AuthContext';
 import { useLanguage } from '../../context/LanguageContext';
 import { shipmentService, userService, organizationService } from '../../services/api';
-import { CAPABILITIES, hasCapability, isPlatformRole } from '../../utils/capabilities';
+import { CAPABILITIES, hasCapability, isPlatformRole, isUserRateSuppressed } from '../../utils/capabilities';
 import {
     canViewCarrier,
     sanitizeCarrierTextForRole,
@@ -88,7 +88,8 @@ export const ShipmentWizardV2Cockpit = () => {
     // Role & Capability Gates (Strict RBAC)
     const userRole = String(user?.role || 'client').toLowerCase();
     const isPlatformOperator = isPlatformRole(userRole);
-    const canViewCostData = hasCapability(userRole, CAPABILITIES.VIEW_COST_DATA);
+    const isRateSuppressed = isUserRateSuppressed(user);
+    const canViewCostData = hasCapability(userRole, CAPABILITIES.VIEW_COST_DATA) && !isRateSuppressed;
     const canSeeCarrier = canViewCarrier(user?.role);
 
     // Client Assigned Carrier Policy Detection
@@ -99,7 +100,7 @@ export const ShipmentWizardV2Cockpit = () => {
             policyAccess?.carrierCode ||
             user?.carrierConfig?.preferredCarrier ||
             user?.organization?.allowedCarriers?.defaultCarrier ||
-            null;
+            (isRateSuppressed ? 'DGR' : null);
         const prefService =
             policyAccess?.serviceCode ||
             user?.carrierConfig?.serviceCode ||
@@ -110,8 +111,8 @@ export const ShipmentWizardV2Cockpit = () => {
             user?.organization?.allowedCarriers?.allowed ||
             [];
 
-        if (prefCarrier && (!Array.isArray(allowedList) || allowedList.length <= 1)) {
-            const normCode = String(prefCarrier).toUpperCase() === 'DHL' ? 'DGR' : String(prefCarrier).toUpperCase();
+        if (isRateSuppressed || (prefCarrier && (!Array.isArray(allowedList) || allowedList.length <= 1))) {
+            const normCode = String(prefCarrier || 'DGR').toUpperCase() === 'DHL' ? 'DGR' : String(prefCarrier || 'DGR').toUpperCase();
             return {
                 locked: true,
                 carrierCode: normCode,
@@ -119,7 +120,7 @@ export const ShipmentWizardV2Cockpit = () => {
             };
         }
         return null;
-    }, [isPlatformOperator, user]);
+    }, [isPlatformOperator, isRateSuppressed, user]);
 
     const containerTypes = useMemo(() => getContainerTypes(), []);
 
@@ -133,8 +134,8 @@ export const ShipmentWizardV2Cockpit = () => {
     const [loadedShipment, setLoadedShipment] = useState(null);
     const [bookedWaybill, setBookedWaybill] = useState(null);
 
-    // Sandbox-Safe Mode (Default ON in local/test environment)
-    const [sandboxSafeMode, setSandboxSafeMode] = useState(true);
+    // Sandbox-Safe Mode (Default OFF; only marked isTest when explicitly toggled on)
+    const [sandboxSafeMode, setSandboxSafeMode] = useState(false);
     const [agreedToPolicy, setAgreedToPolicy] = useState(false);
 
     // Optional Google Map Assist Drawers (Progressive disclosure; structured fields always visible)
@@ -505,6 +506,7 @@ export const ShipmentWizardV2Cockpit = () => {
     // Live Quote Fetching using TRUE Chargeable Weight
     useEffect(() => {
         let isCancelled = false;
+        if (isRateSuppressed) return undefined;
         if (!receiver.countryCode && !receiver.country) return undefined;
 
         const timer = setTimeout(async () => {
@@ -737,6 +739,13 @@ export const ShipmentWizardV2Cockpit = () => {
         return () => clearTimeout(timer);
     }, [step]);
 
+    // Auto-bypass carrier selection step for rate-suppressed roles (gov_client)
+    useEffect(() => {
+        if (isRateSuppressed && step === 4) {
+            setStep(5);
+        }
+    }, [isRateSuppressed, step]);
+
     const handleNextStep = () => {
         const validation = validateCockpitStep(
             step,
@@ -756,7 +765,10 @@ export const ShipmentWizardV2Cockpit = () => {
             return;
         }
         setErrors({});
-        const next = Math.min(6, step + 1);
+        let next = Math.min(6, step + 1);
+        if (isRateSuppressed && next === 4) {
+            next = 5;
+        }
         setStep(next);
         setMaxUnlockedStep((prev) => Math.max(prev, next));
         scrollToTop();
@@ -764,15 +776,25 @@ export const ShipmentWizardV2Cockpit = () => {
 
     const handlePrevStep = () => {
         setErrors({});
-        setStep((s) => Math.max(1, s - 1));
+        setStep((s) => {
+            let prev = Math.max(1, s - 1);
+            if (isRateSuppressed && prev === 4) {
+                prev = 3;
+            }
+            return prev;
+        });
         scrollToTop();
     };
 
     const handleJumpToStep = (targetStep) => {
-        if (targetStep === step) return;
-        if (targetStep < step || targetStep <= maxUnlockedStep) {
+        let actualTarget = targetStep;
+        if (isRateSuppressed && actualTarget === 4) {
+            actualTarget = 5;
+        }
+        if (actualTarget === step) return;
+        if (actualTarget < step || actualTarget <= maxUnlockedStep) {
             setErrors({});
-            setStep(targetStep);
+            setStep(actualTarget);
             scrollToTop();
             return;
         }
@@ -794,8 +816,8 @@ export const ShipmentWizardV2Cockpit = () => {
             return;
         }
         setErrors({});
-        setStep(targetStep);
-        setMaxUnlockedStep((prev) => Math.max(prev, targetStep));
+        setStep(actualTarget);
+        setMaxUnlockedStep((prev) => Math.max(prev, actualTarget));
         scrollToTop();
     };
 
@@ -1113,7 +1135,8 @@ export const ShipmentWizardV2Cockpit = () => {
         if (!isDraft) {
             const validation = validateAllCockpitSteps(
                 { sender, receiver, pkg, customs, service, agreedToPolicy },
-                isRTL
+                isRTL,
+                isRateSuppressed
             );
             if (!validation.isValid) {
                 setErrors(validation.errors);
@@ -1164,15 +1187,20 @@ export const ShipmentWizardV2Cockpit = () => {
                 sender.countryCode ||
                 'KW';
 
-            const finalItems = (pkg.packagesList || []).map((p) => ({
-                description: p.description || 'Commercial Cargo',
-                quantity: Number(p.qty) || 1,
-                price: Number(p.value) || 0,
-                value: Number(p.value) || 0,
-                currency: customs.currency || p.currency || 'KWD',
-                hsCode: p.hsCode || customs.hsCode || '8517.12.00',
-                countryOfOrigin: originCountryCode
-            }));
+            const finalItems = (pkg.packagesList || []).map((p) => {
+                const resolvedHsCode = (p.hsCode && p.hsCode !== '8517.12.00' ? p.hsCode : customs.hsCode) || p.hsCode || '8517.12.00';
+                return {
+                    description: p.description || 'Commercial Cargo',
+                    quantity: Number(p.qty) || 1,
+                    price: Number(p.value) || 0,
+                    value: Number(p.value) || 0,
+                    currency: customs.currency || p.currency || 'KWD',
+                    hsCode: resolvedHsCode,
+                    inboundHsCode: p.inboundHsCode || customs.inboundHsCode || resolvedHsCode,
+                    outboundHsCode: p.outboundHsCode || customs.outboundHsCode || resolvedHsCode,
+                    countryOfOrigin: originCountryCode
+                };
+            });
 
             const isDgActive = Boolean(pkg.dangerousGoods && pkg.unCode?.trim());
             const cleanUnCode = (pkg.unCode || '').trim();
@@ -1249,10 +1277,17 @@ export const ShipmentWizardV2Cockpit = () => {
                     customDescription: isDgActive ? pkg.dgMarks || pkg.properShippingName || '' : ''
                 },
                 valueAddedServices: (service.selectedAddons || []).map((a) => a.serviceCode),
+                hsCodeType: 'both',
+                hsCode: customs.hsCode || '8517.12.00',
+                inboundHsCode: customs.inboundHsCode || customs.hsCode || '8517.12.00',
+                outboundHsCode: customs.outboundHsCode || customs.hsCode || '8517.12.00',
                 customsInvoice: {
                     invoiceNumber: customs.invoiceNum || `INV-${Date.now().toString().slice(-6)}`,
                     declaredValue: Number(customs.invoiceVal || weightMetrics.totalDeclaredValue || 0),
                     currency: customs.currency || 'KWD',
+                    hsCode: customs.hsCode || '8517.12.00',
+                    inboundHsCode: customs.inboundHsCode || customs.hsCode || '8517.12.00',
+                    outboundHsCode: customs.outboundHsCode || customs.hsCode || '8517.12.00',
                     countryOfOrigin: customs.origin || sender.country || 'Kuwait',
                     notes: customs.notes || '',
                     paperlessTrade: Boolean(customs.paperlessTrade)
@@ -1411,14 +1446,21 @@ export const ShipmentWizardV2Cockpit = () => {
         }
     };
 
-    const stepsList = [
-        { num: 1, title: isRTL ? '١. المرسل' : '1. Origin (Shipper)', sub: isRTL ? 'العنوان والاتصال' : 'Shipper & pickup', icon: 'flight_takeoff' },
-        { num: 2, title: isRTL ? '٢. المستلم' : '2. Consignee (Receiver)', sub: isRTL ? 'وجهة التسليم' : 'Delivery & Tax ID', icon: 'flight_land' },
-        { num: 3, title: isRTL ? '٣. الطرود والوزن' : '3. Package & Cargo', sub: isRTL ? 'الحجمي ÷5000 و DGR' : 'Volumetric & DGR', icon: 'inventory_2' },
-        { num: 4, title: isRTL ? '٤. الناقل والأسعار' : '4. Carrier & Rates', sub: isRTL ? 'المقارنة والجدولة' : 'Quotes & pickup', icon: 'local_shipping' },
-        { num: 5, title: isRTL ? '٥. الجمارك و HS' : '5. Customs & PLT', sub: isRTL ? 'الفاتورة و Incoterms' : 'HS code & invoice', icon: 'receipt_long' },
-        { num: 6, title: isRTL ? '٦. المراجعة والإصدار' : '6. Review & Dispatch', sub: isRTL ? 'التدقيق والتأكيد' : 'Verify & book', icon: 'verified' }
-    ];
+    const stepsList = useMemo(() => {
+        return [
+            { num: 1, displayNum: 1, title: isRTL ? '١. المرسل' : '1. Origin (Shipper)', sub: isRTL ? 'العنوان والاتصال' : 'Shipper & pickup', icon: 'flight_takeoff' },
+            { num: 2, displayNum: 2, title: isRTL ? '٢. المستلم' : '2. Consignee (Receiver)', sub: isRTL ? 'وجهة التسليم' : 'Delivery & Tax ID', icon: 'flight_land' },
+            { num: 3, displayNum: 3, title: isRTL ? '٣. الطرود والوزن' : '3. Package & Cargo', sub: isRTL ? 'الحجمي ÷5000 و DGR' : 'Volumetric & DGR', icon: 'inventory_2' },
+            ...(!isRateSuppressed ? [
+                { num: 4, displayNum: 4, title: isRTL ? '٤. الناقل والأسعار' : '4. Carrier & Rates', sub: isRTL ? 'المقارنة والجدولة' : 'Quotes & pickup', icon: 'local_shipping' }
+            ] : []),
+            { num: 5, displayNum: isRateSuppressed ? 4 : 5, title: isRTL ? (isRateSuppressed ? '٤. الجمارك و HS' : '٥. الجمارك و HS') : (isRateSuppressed ? '4. Customs & PLT' : '5. Customs & PLT'), sub: isRTL ? 'الفاتورة و Incoterms' : 'HS code & invoice', icon: 'receipt_long' },
+            { num: 6, displayNum: isRateSuppressed ? 5 : 6, title: isRTL ? (isRateSuppressed ? '٥. المراجعة والإصدار' : '٦. المراجعة والإصدار') : (isRateSuppressed ? '5. Review & Dispatch' : '6. Review & Dispatch'), sub: isRTL ? 'التدقيق والتأكيد' : 'Verify & book', icon: 'verified' }
+        ];
+    }, [isRateSuppressed, isRTL]);
+
+    const totalSteps = isRateSuppressed ? 5 : 6;
+    const displayStep = isRateSuppressed ? (step >= 5 ? step - 1 : step) : step;
 
     return (
         <div
@@ -1506,12 +1548,20 @@ export const ShipmentWizardV2Cockpit = () => {
                                             ? isRTL
                                                 ? 'تم حفظ مسودة الشحنة بنجاح'
                                                 : 'Consignment Saved as Draft'
+                                            : isRateSuppressed
+                                            ? isRTL
+                                                ? 'تم إنشاء الشحنة (جاهزة للحجز مع الناقل)'
+                                                : 'Consignment Created — Ready to Book with Carrier'
                                             : isRTL
                                             ? 'تم إصدار وحجز البوليصة بنجاح'
                                             : 'Consignment Booked & Waybill Issued'}
                                     </h1>
                                     <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                                        {isRTL
+                                        {isRateSuppressed
+                                            ? isRTL
+                                                ? 'انتقل إلى ملف الشحنة لمراجعة الطرود والضغط على "الحجز مع الناقل وإصدار البوليصة والفاتورة".'
+                                                : 'Open the shipment dossier to review details and click "Book with Carrier & Generate AWB".'
+                                            : isRTL
                                             ? 'تم تسجيل الشحنة في النظام مع تفعيل حماية البيئة التجريبية (Sandbox).'
                                             : 'Registered in Target Logistics with sandbox-safe carrier protection active.'}
                                     </p>
@@ -1553,20 +1603,22 @@ export const ShipmentWizardV2Cockpit = () => {
                             </div>
                         </div>
 
-                        <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200/80 dark:border-slate-700/80">
-                            <div className="text-[11px] font-bold text-slate-500 dark:text-slate-400">
-                                {isRTL ? 'إجمالي التسعيرة المعتمدة' : 'Total Retail Rate'}
-                            </div>
-                            <div dir="ltr" className="text-base font-black font-mono text-primary dark:text-sky-400 mt-1">
-                                {Number(bookedWaybill.finalCost || 0).toFixed(3)} KWD
-                            </div>
-                            {canViewCostData && bookedWaybill.wholesaleCost !== null && (
-                                <div dir="ltr" className="text-[11px] font-mono text-emerald-600 dark:text-emerald-400 mt-0.5">
-                                    Cost: {Number(bookedWaybill.wholesaleCost).toFixed(3)} KWD • Margin: +
-                                    {Number(bookedWaybill.grossMargin).toFixed(3)} KWD
+                        {!isRateSuppressed && (
+                            <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200/80 dark:border-slate-700/80">
+                                <div className="text-[11px] font-bold text-slate-500 dark:text-slate-400">
+                                    {isRTL ? 'إجمالي التسعيرة المعتمدة' : 'Total Retail Rate'}
                                 </div>
-                            )}
-                        </div>
+                                <div dir="ltr" className="text-base font-black font-mono text-primary dark:text-sky-400 mt-1">
+                                    {Number(bookedWaybill.finalCost || 0).toFixed(3)} KWD
+                                </div>
+                                {canViewCostData && bookedWaybill.wholesaleCost !== null && (
+                                    <div dir="ltr" className="text-[11px] font-mono text-emerald-600 dark:text-emerald-400 mt-0.5">
+                                        Cost: {Number(bookedWaybill.wholesaleCost).toFixed(3)} KWD • Margin: +
+                                        {Number(bookedWaybill.grossMargin).toFixed(3)} KWD
+                                    </div>
+                                )}
+                            </div>
+                        )}
 
                         <div className="flex flex-wrap items-center gap-3 pt-2">
                             <button
@@ -1575,9 +1627,17 @@ export const ShipmentWizardV2Cockpit = () => {
                                 className="px-4 py-2.5 rounded-xl bg-primary hover:bg-primary/90 text-white text-xs font-extrabold flex items-center gap-1.5 cursor-pointer"
                             >
                                 <span className="material-symbols-outlined text-base" aria-hidden="true">
-                                    visibility
+                                    {isRateSuppressed ? 'bolt' : 'visibility'}
                                 </span>
-                                <span>{isRTL ? 'معاينة تفاصيل البوليصة' : 'View Shipment Dossier'}</span>
+                                <span>
+                                    {isRateSuppressed
+                                        ? isRTL
+                                            ? 'فتح ملف الشحنة للحجز وإصدار البوليصة'
+                                            : 'Open Shipment to Book & Generate AWB'
+                                        : isRTL
+                                        ? 'معاينة تفاصيل البوليصة'
+                                        : 'View Shipment Dossier'}
+                                </span>
                             </button>
                             <button
                                 type="button"
@@ -1643,7 +1703,7 @@ export const ShipmentWizardV2Cockpit = () => {
                                                         check
                                                     </span>
                                                 ) : (
-                                                    st.num
+                                                    st.displayNum || st.num
                                                 )}
                                             </span>
                                             <span
@@ -1653,7 +1713,7 @@ export const ShipmentWizardV2Cockpit = () => {
                                                         : 'text-slate-800 dark:text-slate-200'
                                                 }`}
                                             >
-                                                {st.title.replace(/^\d+\.\s*/, '')}
+                                                {st.title.replace(/^[١-٦\d]+\.\s*/, '')}
                                             </span>
                                         </button>
                                     );
@@ -1663,7 +1723,7 @@ export const ShipmentWizardV2Cockpit = () => {
                             <div className="h-1.5 w-full bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden">
                                 <div
                                     className="h-full bg-primary transition-all duration-300 rounded-full"
-                                    style={{ width: `${(step / 6) * 100}%` }}
+                                    style={{ width: `${(displayStep / totalSteps) * 100}%` }}
                                 />
                             </div>
                         </nav>
@@ -1678,10 +1738,10 @@ export const ShipmentWizardV2Cockpit = () => {
                                 <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-800 p-4 shadow-2xs space-y-3">
                                     <div className="flex items-center justify-between pb-2.5 border-b border-slate-200 dark:border-slate-800">
                                         <span className="text-xs font-black text-slate-900 dark:text-slate-100 uppercase tracking-wider">
-                                            {isRTL ? `الخطوة ${step} من 6` : `Step ${step} of 6`}
+                                            {isRTL ? `الخطوة ${displayStep} من ${totalSteps}` : `Step ${displayStep} of ${totalSteps}`}
                                         </span>
                                         <span className="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-primary/10 dark:bg-sky-500/20 text-primary dark:text-sky-300">
-                                            {Math.round((step / 6) * 100)}%
+                                            {Math.round((displayStep / totalSteps) * 100)}%
                                         </span>
                                     </div>
 
@@ -1717,7 +1777,7 @@ export const ShipmentWizardV2Cockpit = () => {
                                                                 check
                                                             </span>
                                                         ) : (
-                                                            st.num
+                                                            st.displayNum || st.num
                                                         )}
                                                     </span>
                                                     <div className="min-w-0 flex-1">
@@ -1728,7 +1788,7 @@ export const ShipmentWizardV2Cockpit = () => {
                                                                     : 'text-slate-900 dark:text-slate-100'
                                                             }`}
                                                         >
-                                                            {st.title.replace(/^\d+\.\s*/, '')}
+                                                            {st.title.replace(/^[١-٦\d]+\.\s*/, '')}
                                                         </div>
                                                         <div className="text-[10.5px] text-slate-500 dark:text-slate-400 truncate">
                                                             {st.sub}
@@ -1762,25 +1822,38 @@ export const ShipmentWizardV2Cockpit = () => {
                                     <div className="flex items-center justify-between text-slate-600 dark:text-slate-300">
                                         <span>{isRTL ? 'الناقل:' : 'Carrier:'}</span>
                                         <span dir="ltr" className="font-mono font-bold text-slate-900 dark:text-slate-100">
-                                            {selectedCarrier.emblem || 'DHL'} ({selectedCarrier.slaPct || 97}%)
+                                            {canSeeCarrier ? (selectedCarrier.emblem || 'DHL') : MASKED_CARRIER_LABEL} {!isRateSuppressed && `(${selectedCarrier.slaPct || 97}%)`}
                                         </span>
                                     </div>
-                                    <div className="pt-2 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between">
-                                        <span className="font-bold text-slate-700 dark:text-slate-300">
-                                            {isRTL ? 'الإجمالي:' : 'Retail Total:'}
-                                        </span>
-                                        <span dir="ltr" className="text-sm font-black font-mono text-primary dark:text-sky-400">
-                                            {Number(activeQuoteBreakdown.finalCost || 0).toFixed(3)} KWD
-                                        </span>
-                                    </div>
-                                    {canViewCostData && activeQuoteBreakdown.wholesaleCost !== null && (
-                                        <div
-                                            dir="ltr"
-                                            className="p-2 rounded-lg bg-indigo-50/70 dark:bg-indigo-950/40 border border-indigo-200/80 dark:border-indigo-800/50 text-[10.5px] font-mono font-bold text-indigo-800 dark:text-indigo-200 flex justify-between"
-                                        >
-                                            <span>Cost: {Number(activeQuoteBreakdown.wholesaleCost).toFixed(3)}</span>
-                                            <span className="text-emerald-700 dark:text-emerald-300">
-                                                +{activeQuoteBreakdown.marginPct}%
+                                    {!isRateSuppressed ? (
+                                        <>
+                                            <div className="pt-2 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between">
+                                                <span className="font-bold text-slate-700 dark:text-slate-300">
+                                                    {isRTL ? 'الإجمالي:' : 'Retail Total:'}
+                                                </span>
+                                                <span dir="ltr" className="text-sm font-black font-mono text-primary dark:text-sky-400">
+                                                    {Number(activeQuoteBreakdown.finalCost || 0).toFixed(3)} KWD
+                                                </span>
+                                            </div>
+                                            {canViewCostData && activeQuoteBreakdown.wholesaleCost !== null && (
+                                                <div
+                                                    dir="ltr"
+                                                    className="p-2 rounded-lg bg-indigo-50/70 dark:bg-indigo-950/40 border border-indigo-200/80 dark:border-indigo-800/50 text-[10.5px] font-mono font-bold text-indigo-800 dark:text-indigo-200 flex justify-between"
+                                                >
+                                                    <span>Cost: {Number(activeQuoteBreakdown.wholesaleCost).toFixed(3)}</span>
+                                                    <span className="text-emerald-700 dark:text-emerald-300">
+                                                        +{activeQuoteBreakdown.marginPct}%
+                                                    </span>
+                                                </div>
+                                            )}
+                                        </>
+                                    ) : (
+                                        <div className="pt-2 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between">
+                                            <span className="font-bold text-slate-700 dark:text-slate-300">
+                                                {isRTL ? 'الخدمة:' : 'Service:'}
+                                            </span>
+                                            <span className="text-xs font-extrabold text-emerald-700 dark:text-emerald-400">
+                                                {isRTL ? 'خدمة حكومية معتمدة' : 'Contracted Service'}
                                             </span>
                                         </div>
                                     )}
@@ -3158,7 +3231,7 @@ export const ShipmentWizardV2Cockpit = () => {
                                     {/* ══════════════════════════════════════════════════════════════
                                         STEP 4: CARRIER & SERVICES (Quotes + SLA + Add-ons + Pickup)
                                        ══════════════════════════════════════════════════════════════ */}
-                                    {step === 4 && (
+                                    {step === 4 && !isRateSuppressed && (
                                         <div className="space-y-5">
                                             {(assignedCarrierPolicy?.locked || isCarrierLocked) && (
                                                 <div className="p-4 rounded-2xl bg-sky-50 dark:bg-sky-950/40 border border-sky-200 dark:border-sky-800/60 flex items-center gap-3">
@@ -3276,20 +3349,22 @@ export const ShipmentWizardV2Cockpit = () => {
                                                                     </div>
                                                                 </div>
 
-                                                                <div className="flex sm:flex-col items-center sm:items-end justify-between gap-1 shrink-0 pt-2 sm:pt-0 border-t sm:border-t-0 border-slate-200/70 dark:border-slate-700/70">
-                                                                    <div dir="ltr" className="text-sm sm:text-base font-black font-mono tabular-nums text-primary dark:text-sky-400 whitespace-nowrap">
-                                                                        {c.finalCost.toFixed(3)} KWD
+                                                                {!isRateSuppressed && (
+                                                                    <div className="flex sm:flex-col items-center sm:items-end justify-between gap-1 shrink-0 pt-2 sm:pt-0 border-t sm:border-t-0 border-slate-200/70 dark:border-slate-700/70">
+                                                                        <div dir="ltr" className="text-sm sm:text-base font-black font-mono tabular-nums text-primary dark:text-sky-400 whitespace-nowrap">
+                                                                            {c.finalCost.toFixed(3)} KWD
+                                                                        </div>
+                                                                        {canViewCostData && c.wholesaleCost !== null ? (
+                                                                            <div dir="ltr" className="text-[10.5px] font-mono font-bold text-indigo-600 dark:text-indigo-300 whitespace-nowrap">
+                                                                                Cost: {c.wholesaleCost.toFixed(3)} • Margin: +{c.grossMargin.toFixed(3)} ({c.marginPct}%)
+                                                                            </div>
+                                                                        ) : (
+                                                                            <div className="text-[10px] font-semibold text-slate-500 dark:text-slate-400">
+                                                                                {isRTL ? 'شامل رسوم الوقود' : 'Incl. fuel & surcharges'}
+                                                                            </div>
+                                                                        )}
                                                                     </div>
-                                                                    {canViewCostData && c.wholesaleCost !== null ? (
-                                                                        <div dir="ltr" className="text-[10.5px] font-mono font-bold text-indigo-600 dark:text-indigo-300 whitespace-nowrap">
-                                                                            Cost: {c.wholesaleCost.toFixed(3)} • Margin: +{c.grossMargin.toFixed(3)} ({c.marginPct}%)
-                                                                        </div>
-                                                                    ) : (
-                                                                        <div className="text-[10px] font-semibold text-slate-500 dark:text-slate-400">
-                                                                            {isRTL ? 'شامل رسوم الوقود' : 'Incl. fuel & surcharges'}
-                                                                        </div>
-                                                                    )}
-                                                                </div>
+                                                                )}
                                                             </div>
                                                         );
                                                     })}
@@ -3334,9 +3409,11 @@ export const ShipmentWizardV2Cockpit = () => {
                                                                         {isRTL ? addon.descAr : addon.descEn}
                                                                     </div>
                                                                 </div>
-                                                                <span dir="ltr" className="text-xs font-mono font-black text-primary dark:text-sky-400 shrink-0">
-                                                                    +{addon.rate.toFixed(3)} KWD
-                                                                </span>
+                                                                {!isRateSuppressed && (
+                                                                    <span dir="ltr" className="text-xs font-mono font-black text-primary dark:text-sky-400 shrink-0">
+                                                                        +{addon.rate.toFixed(3)} KWD
+                                                                    </span>
+                                                                )}
                                                             </button>
                                                         );
                                                     })}
@@ -3589,19 +3666,33 @@ export const ShipmentWizardV2Cockpit = () => {
                                             )}
 
                                             {/* Sandbox-Safe Booking Control */}
-                                            <section className="p-4 rounded-2xl bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800/60 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                                            <section className={`p-4 rounded-2xl border flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
+                                                sandboxSafeMode
+                                                    ? 'bg-emerald-50/70 dark:bg-emerald-950/30 border-emerald-200 dark:border-emerald-800/60'
+                                                    : 'bg-slate-50/80 dark:bg-slate-900/60 border-slate-200 dark:border-slate-800'
+                                            }`}>
                                                 <div className="flex items-center gap-3">
-                                                    <span className="material-symbols-outlined text-2xl text-emerald-600 dark:text-emerald-400 shrink-0" aria-hidden="true">
-                                                        shield_lock
+                                                    <span className={`material-symbols-outlined text-2xl shrink-0 ${
+                                                        sandboxSafeMode
+                                                            ? 'text-emerald-600 dark:text-emerald-400'
+                                                            : 'text-slate-500 dark:text-slate-400'
+                                                    }`} aria-hidden="true">
+                                                        {sandboxSafeMode ? 'shield_lock' : 'verified'}
                                                     </span>
                                                     <div>
-                                                        <h2 className="text-xs sm:text-sm font-black text-emerald-950 dark:text-emerald-100">
-                                                            {isRTL ? 'وضع الحماية التجريبية مفعل (Sandbox-Safe Booking)' : 'Sandbox-Safe Booking Mode Active'}
+                                                        <h2 className="text-xs sm:text-sm font-black text-slate-900 dark:text-slate-100">
+                                                            {sandboxSafeMode
+                                                                ? (isRTL ? 'وضع الحماية التجريبية مفعل (Sandbox-Safe Booking)' : 'Sandbox-Safe Test Mode Active')
+                                                                : (isRTL ? 'وضع الإصدار الفعلي القياسي (Standard Live Mode)' : 'Standard Live Booking Mode')}
                                                         </h2>
-                                                        <p className="text-[11px] text-emerald-800 dark:text-emerald-300">
-                                                            {isRTL
-                                                                ? `يتم توجيه أرقام الهواتف تلقائياً إلى ${SANDBOX_DEFAULT_PHONE} وحفظ البوليصة محلياً.`
-                                                                : `Enforces test phone (${SANDBOX_DEFAULT_PHONE}) and creates a local sandbox waybill without firing live 3PL charges.`}
+                                                        <p className="text-[11px] text-slate-600 dark:text-slate-300">
+                                                            {sandboxSafeMode
+                                                                ? (isRTL
+                                                                    ? `يتم استخدام واجهة الاختبار وتوجيه الهواتف إلى ${SANDBOX_DEFAULT_PHONE} دون احتساب مالي.`
+                                                                    : `Uses carrier test API (${SANDBOX_DEFAULT_PHONE}) and excludes shipment from financial ledgers & invoices.`)
+                                                                : (isRTL
+                                                                    ? 'يتم الحجز الفعلي مع الناقل المعتمد؛ فعّل خيار الاختبار فقط عند التجربة.'
+                                                                    : 'Books directly with the live carrier endpoint. Toggle on Test Mode only for sandbox testing.')}
                                                         </p>
                                                     </div>
                                                 </div>
@@ -3612,8 +3703,8 @@ export const ShipmentWizardV2Cockpit = () => {
                                                         onChange={(e) => setSandboxSafeMode(e.target.checked)}
                                                         className="toggle toggle-success toggle-sm"
                                                     />
-                                                    <span className="text-xs font-extrabold text-emerald-950 dark:text-emerald-200">
-                                                        {sandboxSafeMode ? 'Sandbox Safe' : 'Standard'}
+                                                    <span className="text-xs font-extrabold text-slate-800 dark:text-slate-200">
+                                                        {sandboxSafeMode ? (isRTL ? 'اختبار (Test)' : 'Test Mode') : (isRTL ? 'فعلي (Standard)' : 'Standard')}
                                                     </span>
                                                 </label>
                                             </section>
@@ -3657,15 +3748,19 @@ export const ShipmentWizardV2Cockpit = () => {
                                                 <div className="p-5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-800 space-y-2 text-xs">
                                                     <div className="flex items-center justify-between pb-2 border-b border-slate-100 dark:border-slate-800">
                                                         <h3 className="font-black text-slate-900 dark:text-slate-100">
-                                                            {isRTL ? '٣-٥. الطرود، الناقل والجمارك' : '3–5. Cargo, Carrier & Customs Summary'}
+                                                            {isRateSuppressed
+                                                                ? (isRTL ? '٣-٤. الطرود والجمارك' : '3–4. Cargo & Customs Summary')
+                                                                : (isRTL ? '٣-٥. الطرود، الناقل والجمارك' : '3–5. Cargo, Carrier & Customs Summary')}
                                                         </h3>
                                                         <div className="flex items-center gap-3">
                                                             <button type="button" onClick={() => setStep(3)} className="text-xs font-bold text-primary dark:text-sky-400 hover:underline cursor-pointer">
                                                                 {isRTL ? 'الطرود' : 'Edit Cargo'}
                                                             </button>
-                                                            <button type="button" onClick={() => setStep(4)} className="text-xs font-bold text-primary dark:text-sky-400 hover:underline cursor-pointer">
-                                                                {isRTL ? 'الناقل' : 'Edit Carrier'}
-                                                            </button>
+                                                            {!isRateSuppressed && (
+                                                                <button type="button" onClick={() => setStep(4)} className="text-xs font-bold text-primary dark:text-sky-400 hover:underline cursor-pointer">
+                                                                    {isRTL ? 'الناقل' : 'Edit Carrier'}
+                                                                </button>
+                                                            )}
                                                             <button type="button" onClick={() => setStep(5)} className="text-xs font-bold text-primary dark:text-sky-400 hover:underline cursor-pointer">
                                                                 {isRTL ? 'الجمارك' : 'Edit Customs'}
                                                             </button>
@@ -3684,9 +3779,11 @@ export const ShipmentWizardV2Cockpit = () => {
                                                         </span>
                                                     </div>
                                                     <div className="flex flex-wrap justify-between gap-2">
-                                                        <span className="text-slate-500">{isRTL ? 'الناقل المختار:' : 'Carrier & SLA:'}</span>
+                                                        <span className="text-slate-500">{isRateSuppressed ? (isRTL ? 'الخدمة:' : 'Service:') : (isRTL ? 'الناقل المختار:' : 'Carrier & SLA:')}</span>
                                                         <span className="font-bold text-slate-900 dark:text-slate-100">
-                                                            {isRTL ? selectedCarrier.nameAr : selectedCarrier.nameEn} ({selectedCarrier.slaPct}% SLA)
+                                                            {isRateSuppressed
+                                                                ? (canSeeCarrier ? `${selectedCarrier.nameEn || 'DHL Express'}` : (isRTL ? 'خدمة حكومية معتمدة' : 'Contracted Government Service'))
+                                                                : `${isRTL ? selectedCarrier.nameAr : selectedCarrier.nameEn} (${selectedCarrier.slaPct}% SLA)`}
                                                         </span>
                                                     </div>
                                                     <div className="flex flex-wrap justify-between gap-2">
@@ -3763,6 +3860,7 @@ export const ShipmentWizardV2Cockpit = () => {
                                 quoteBreakdown={activeQuoteBreakdown}
                                 loadingQuotes={loadingQuotes}
                                 canViewCostData={canViewCostData}
+                                isRateSuppressed={isRateSuppressed}
                                 submitting={submitting}
                                 agreedToPolicy={agreedToPolicy}
                                 onNextStep={handleNextStep}

@@ -4,7 +4,7 @@ const { handleControllerError } = require('../utils/controllerError');
 const { hashPassword } = require('../utils/security');
 const { normalizeShippingAccess } = require('../services/shippingAccess.service');
 const { canCreateShipmentForUser } = require('../middleware/authorize.middleware');
-const { isPlatformRole, isCompanyManagerRole } = require('../middleware/rbac.policy');
+const { isPlatformRole, isCompanyManagerRole, isUserRateSuppressed, redactUserFinancials } = require('../middleware/rbac.policy');
 const fieldEncryption = require('../utils/fieldEncryption');
 
 const MASKED_TOKEN_PLACEHOLDER = '••••••••';
@@ -67,7 +67,7 @@ const buildAgentPolicy = (existingPolicy = {}, { markup, shippingAccess, optiona
 };
 
 const SCOPED_INTERNAL_ROLES = ['staff', 'driver'];
-const CLIENT_SCOPE_ROLES = ['org_manager', 'org_agent', 'client'];
+const CLIENT_SCOPE_ROLES = ['org_manager', 'org_agent', 'client', 'gov_client'];
 
 const isOrgUserManager = (user) => isCompanyManagerRole(user?.role);
 
@@ -76,6 +76,11 @@ const assertOrgUserManagementAllowed = (req, res, { targetOrgId, targetRole, exi
 
     if (!req.user.organizationId) {
         res.status(403).json({ success: false, error: 'Organization manager is not linked to an organization' });
+        return false;
+    }
+
+    if (targetRole === 'gov_client' || existingUser?.role === 'gov_client') {
+        res.status(403).json({ success: false, error: 'Only platform administrators can create or manage government client accounts' });
         return false;
     }
 
@@ -205,7 +210,7 @@ exports.getUsers = async (req, res) => {
         if (role) {
             // 'org' is a virtual filter for all organization-scoped roles
             if (role === 'org') {
-                where.role = { in: ['org_manager', 'org_agent', 'client'] };
+                where.role = { in: ['org_manager', 'org_agent', 'client', 'gov_client'] };
             } else {
                 where.role = role;
             }
@@ -514,6 +519,12 @@ exports.createUser = async (req, res) => {
                 error: 'Only administrators can create admin accounts'
             });
         }
+        if (role === 'gov_client' && !isPlatformRole(req.user?.role)) {
+            return res.status(403).json({
+                success: false,
+                error: 'Only platform administrators can create or assign government client accounts'
+            });
+        }
         if (!isAdmin && chatwootAccessToken !== undefined) {
             return res.status(403).json({
                 success: false,
@@ -525,6 +536,12 @@ exports.createUser = async (req, res) => {
             ? req.user.organizationId
             : (organizationId || organization || null);
         if (!assertOrgUserManagementAllowed(req, res, { targetOrgId, targetRole: role })) return;
+        if (role === 'gov_client' && !targetOrgId) {
+            return res.status(400).json({
+                success: false,
+                error: 'Government client accounts must be linked to an organization'
+            });
+        }
 
         if (isOrgUserManager(req.user)) {
             carrierConfig = undefined;
@@ -642,6 +659,10 @@ exports.getMe = async (req, res) => {
             delete mappedUser.chatwootUserId;
             delete mappedUser.chatwootEmail;
             delete mappedUser.chatwootAccessToken;
+        }
+
+        if (isUserRateSuppressed(user, user.organization)) {
+            redactUserFinancials(mappedUser);
         }
 
         res.status(200).json({
@@ -773,7 +794,21 @@ exports.updateUser = async (req, res) => {
 
         const existingUser = await prisma.user.findUnique({ where: { id: userId }, include: { organization: true } });
         if (!existingUser) throw new Error("User not found");
+        if ((role === 'gov_client' || existingUser.role === 'gov_client') && !isPlatformRole(req.user?.role)) {
+            return res.status(403).json({
+                success: false,
+                error: 'Only platform administrators can create or manage government client accounts'
+            });
+        }
         if (!assertOrgUserManagementAllowed(req, res, { targetOrgId, targetRole: role, existingUser })) return;
+        const effectiveRole = role !== undefined ? role : existingUser.role;
+        const effectiveOrgId = targetOrgId !== undefined ? targetOrgId : existingUser.organizationId;
+        if (effectiveRole === 'gov_client' && !effectiveOrgId) {
+            return res.status(400).json({
+                success: false,
+                error: 'Government client accounts must be linked to an organization'
+            });
+        }
 
         if (isOrgUserManager(req.user)) {
             carrierConfig = undefined;

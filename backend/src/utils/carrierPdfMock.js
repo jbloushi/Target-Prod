@@ -185,7 +185,23 @@ function generateCarrierInvoicePdf(shipment, carrierName = 'DHL Express') {
     const receiver = shipment.destination || shipment.receiver || {};
     const items = shipment.items || [];
     const currency = escapePdfText(shipment.currency || 'KWD');
-    const totalAmount = Number(shipment.price || shipment.totalCharge || 0).toFixed(3);
+    const itemsDeclaredSum = Array.isArray(items) && items.length > 0
+        ? items.reduce((sum, item) => {
+            const qty = Number(item?.quantity) || 1;
+            const unitVal = Number(item?.declaredValue ?? item?.value ?? item?.price ?? 0);
+            return sum + (Number.isFinite(unitVal) && unitVal > 0 ? unitVal * qty : 0);
+        }, 0)
+        : 0;
+    const explicitCustomsDeclared = Number(
+        shipment.customsInvoice?.declaredValue ??
+        shipment.documents?.declaredValue ??
+        shipment.declaredValue ??
+        0
+    );
+    const resolvedCustomsTotal = itemsDeclaredSum > 0
+        ? itemsDeclaredSum
+        : (explicitCustomsDeclared > 0 ? explicitCustomsDeclared : Number(shipment.price || shipment.totalCharge || 10));
+    const totalAmount = Number(resolvedCustomsTotal || 0).toFixed(3);
 
     const senderName = escapePdfText(sender.name || sender.company || sender.contactPerson || 'Shipper on file');
     const receiverName = escapePdfText(receiver.name || receiver.company || receiver.contactPerson || 'Consignee on file');
@@ -237,7 +253,10 @@ function generateCarrierInvoicePdf(shipment, carrierName = 'DHL Express') {
             const qty = item.quantity || 1;
             const unitVal = Number(item.declaredValue || item.value || (Number(totalAmount) / items.length) || 1).toFixed(3);
             const lineTotal = (Number(unitVal) * qty).toFixed(3);
-            const hs = escapePdfText(item.hsCode || '8517.12');
+            const baseHs = String(item.hsCode || '85171200').replace(/\D/g, '') || '85171200';
+            const inHs = String(item.inboundHsCode || item.importHsCode || baseHs).replace(/\D/g, '') || baseHs;
+            const outHs = String(item.outboundHsCode || item.exportHsCode || baseHs).replace(/\D/g, '') || baseHs;
+            const hs = escapePdfText(`IB:${inHs} OB:${outHs}`);
             const yOffset = 575 - (i * 22);
 
             streamLines.push(
@@ -249,7 +268,7 @@ function generateCarrierInvoicePdf(shipment, carrierName = 'DHL Express') {
     } else {
         streamLines.push(
             'BT',
-            `/F2 8 Tf 50 575 Td (1   Commercial Express Merchandise Consignment          1       ${totalAmount} ${currency}   ${totalAmount} ${currency}   8517.12) Tj`,
+            `/F2 8 Tf 50 575 Td (1   Commercial Express Merchandise Consignment          1       ${totalAmount} ${currency}   ${totalAmount} ${currency}   IB:85171200 OB:85171200) Tj`,
             'ET'
         );
     }

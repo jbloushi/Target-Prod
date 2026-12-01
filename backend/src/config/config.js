@@ -55,9 +55,9 @@ module.exports = {
   dhlTestApiUrl: process.env.DHL_TEST_API_URL || 'https://express.api.dhl.com/mydhlapi/test',
 
   // Second DHL Express Account (DGR2 - Optional)
-  dhl2ApiKey: process.env.DHL2_API_KEY,
-  dhl2ApiSecret: process.env.DHL2_API_SECRET,
-  dhl2AccountNumber: process.env.DHL2_ACCOUNT_NUMBER,
+  dhl2ApiKey: process.env.DHL2_API_KEY || process.env.DHL2_TEST_API_KEY,
+  dhl2ApiSecret: process.env.DHL2_API_SECRET || process.env.DHL2_TEST_API_SECRET,
+  dhl2AccountNumber: process.env.DHL2_ACCOUNT_NUMBER || process.env.DHL2_TEST_ACCOUNT_NUMBER,
   dhl2ApiUrl: process.env.DHL2_API_URL || process.env.DHL_API_URL || 'https://express.api.dhl.com/mydhlapi',
   dhl2TestApiKey: process.env.DHL2_TEST_API_KEY || process.env.DHL2_API_KEY,
   dhl2TestApiSecret: process.env.DHL2_TEST_API_SECRET || process.env.DHL2_API_SECRET,

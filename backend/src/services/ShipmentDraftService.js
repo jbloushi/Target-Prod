@@ -10,7 +10,7 @@ const {
     shouldEnforceAssignedAccess
 } = require('./shippingAccess.service');
 const { canCreateShipmentForUser } = require('../middleware/authorize.middleware');
-const { hasCapability } = require('../middleware/rbac.policy');
+const { hasCapability, isUserRateSuppressed } = require('../middleware/rbac.policy');
 const { validateMinimumShipmentFields, buildValidationError } = require('./carrierMinimumValidation.service');
 const diagnosticAttemptLog = require('./diagnosticAttemptLog.service');
 
@@ -218,13 +218,14 @@ class ShipmentDraftService {
                                  Number(targetUser.organization?.creditLimit || 0) > 0 ||
                                  targetUser.organization?.type === 'CREDIT' ||
                                  targetUser.paymentMethod === 'CREDIT';
+        const isRateSuppressed = isUserRateSuppressed(targetUser, targetUser.organization) || isUserRateSuppressed(user, targetUser.organization);
         const defaultInitialStatus = (isInternalShipment || carrierCode === 'MANUAL')
             ? 'draft'
-            : (hasCreditAccount && hasSufficientCredit ? 'ready_for_pickup' : 'pending');
+            : (isRateSuppressed ? 'pending' : (hasCreditAccount && hasSufficientCredit ? 'ready_for_pickup' : 'pending'));
         const requestedStatus = cleanData.status || defaultInitialStatus;
 
         // Block bookings that exceed available credit for non-bypass roles (F4)
-        if (!isPlatformStaff && orgId && (requestedStatus === 'ready_for_pickup' || requestedStatus === 'booked' || cleanData.status === 'ready_for_pickup')) {
+        if (!isPlatformStaff && !isRateSuppressed && !cleanData.isTest && orgId && (requestedStatus === 'ready_for_pickup' || requestedStatus === 'booked' || cleanData.status === 'ready_for_pickup')) {
             if (draftPrice > 0 && !hasSufficientCredit) {
                 throw new Error('Insufficient available credit to finalize booking.');
             }
@@ -279,15 +280,15 @@ class ShipmentDraftService {
                 items: cleanData.items,
                 parcels: cleanData.parcels || [],
                 
-                // Financials
-                price: snapshot.totalPrice,
-                costPrice: snapshot.carrierRate,
-                markupAmount: snapshot.markup, // Mapped to markupAmount natively
+                // Financials (Test/Sandbox shipments are excluded from financial counts)
+                price: cleanData.isTest ? 0 : snapshot.totalPrice,
+                costPrice: cleanData.isTest ? 0 : snapshot.carrierRate,
+                markupAmount: cleanData.isTest ? 0 : snapshot.markup, // Mapped to markupAmount natively
                 currency: snapshot.billingCurrency || snapshot.currency || cleanData.currency || 'KWD',
                 pricingSnapshot: snapshot,
                 paid: false,
                 totalPaid: 0,
-                remainingBalance: snapshot.totalPrice || 0,
+                remainingBalance: cleanData.isTest ? 0 : (snapshot.totalPrice || 0),
                 codAmount,
                 codCurrency,
                 codStatus,
@@ -600,11 +601,24 @@ class ShipmentDraftService {
         // Map and normalize items
         const rawItems = (legacyItems && legacyItems.length > 0) ? legacyItems : parcels;
         const currency = data.currency || 'KWD';
+        const fallbackHsCode = data.hsCode || data.customsInvoice?.hsCode || '85171200';
+        const fallbackInboundHs = data.inboundHsCode || data.customsInvoice?.inboundHsCode || fallbackHsCode;
+        const fallbackOutboundHs = data.outboundHsCode || data.customsInvoice?.outboundHsCode || fallbackHsCode;
+        const fallbackDeclaredVal = Number(data.customsInvoice?.declaredValue || data.declaredValue || 0);
 
-        const items = (rawItems || []).map(item => ({
-            ...item,
-            currency: currency
-        }));
+        const items = (rawItems || []).map(item => {
+            const itemHs = item.hsCode || fallbackHsCode;
+            return {
+                ...item,
+                hsCode: itemHs,
+                inboundHsCode: item.inboundHsCode || item.importHsCode || fallbackInboundHs || itemHs,
+                outboundHsCode: item.outboundHsCode || item.exportHsCode || fallbackOutboundHs || itemHs,
+                ...(rawItems.length === 1 && fallbackDeclaredVal > 0 && !item.value && !item.declaredValue && !item.price
+                    ? { value: fallbackDeclaredVal, declaredValue: fallbackDeclaredVal }
+                    : {}),
+                currency: item.currency || data.customsInvoice?.currency || currency
+            };
+        });
 
         return {
             ...data,

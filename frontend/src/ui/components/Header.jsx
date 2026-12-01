@@ -6,7 +6,7 @@ import { useLanguage } from '../../context/LanguageContext';
 import SupportChatContext from '../../context/SupportChatContext';
 import { financeService } from '../../services/api';
 import { getRoleLabel } from '../../utils/roleLabels';
-import { CAPABILITIES, hasCapability } from '../../utils/capabilities';
+import { CAPABILITIES, hasCapability, isUserRateSuppressed } from '../../utils/capabilities';
 import PaywallModal from '../../components/PaywallModal';
 import { setStoredUiVersion } from '../../utils/uiVersion';
 
@@ -117,31 +117,33 @@ const Header = () => {
         return () => clearTimeout(timer);
     }, [versionNotice]);
 
-    // Fetch finance balance for accounts
-    useEffect(() => {
-        if (!isAuthenticated || !user?.organizationId) {
-            setFinanceSummary(null);
-            return;
-        }
-        financeService.getBalance()
-            .then(res => setFinanceSummary(res.data))
-            .catch(() => {});
-    }, [isAuthenticated, user?.organizationId]);
-
     // Role-based capabilities
     const userRole = user?.role || 'client';
+    const isRateSuppressed = isUserRateSuppressed(user);
     const isStaff = ['admin', 'manager', 'accounting', 'staff'].includes(userRole);
     const isAdminOrOwnerOrAcct = ['admin', 'manager', 'accounting'].includes(userRole);
     const isDriver = userRole === 'driver';
     const isCompanyManager = userRole === 'org_manager';
     const canAccessSupport = isStaff || ['org_manager', 'org_agent'].includes(userRole);
     const canViewFinancialNav =
-        hasCapability(userRole, CAPABILITIES.VIEW_FINANCE) ||
-        hasCapability(userRole, CAPABILITIES.VIEW_INVOICES);
+        !isRateSuppressed &&
+        (hasCapability(userRole, CAPABILITIES.VIEW_FINANCE) ||
+        hasCapability(userRole, CAPABILITIES.VIEW_INVOICES));
     const canCreateShipments = hasCapability(userRole, CAPABILITIES.CREATE_SHIPMENTS);
     const canAccessDashboard = !isDriver;
     const showBalanceBadge = canViewFinancialNav && (Boolean(user?.organizationId) || isAdminOrOwnerOrAcct);
     const isV2Route = location.pathname.includes('-v2') || location.pathname.includes('/v2');
+
+    // Fetch finance balance for accounts
+    useEffect(() => {
+        if (!isAuthenticated || !user?.organizationId || isRateSuppressed) {
+            setFinanceSummary(null);
+            return;
+        }
+        financeService.getBalance()
+            .then(res => setFinanceSummary(res.data))
+            .catch(() => {});
+    }, [isAuthenticated, user?.organizationId, isRateSuppressed]);
 
     // Resolve V1 <-> V2 target link based on current cockpit mode
     const navTo = (v1Path, search = '') => {

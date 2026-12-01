@@ -16,6 +16,7 @@ const ROLE_DISPLAY_NAMES = {
   driver: 'Courier Driver (Field Mobile)',
   org_manager: 'Company Manager (Client B2B)',
   org_agent: 'Company Client (Consignor)',
+  gov_client: 'Government Client (Contracted)',
   client: 'Direct Shipper',
 };
 

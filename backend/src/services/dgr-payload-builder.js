@@ -278,17 +278,10 @@ function buildExportDeclaration(order, config = {}) {
         const outCommCode = normalizeDigits(item.outboundHsCode || item.exportHsCode || order.outboundHsCode || commCode);
         const inCommCode = normalizeDigits(item.inboundHsCode || item.importHsCode || order.inboundHsCode || commCode);
 
-        const hsType = order.hsCodeType || 'both';
-        let commodityCodes = [];
-        if (hsType === 'inbound') {
-            if (inCommCode) commodityCodes.push({ typeCode: 'inbound', value: inCommCode });
-        } else if (hsType === 'outbound') {
-            if (outCommCode) commodityCodes.push({ typeCode: 'outbound', value: outCommCode });
-        } else {
-            // Default to 'both' to ensure both Outbound (OB) and Inbound (IB) codes appear on DHL/DGR customs invoices
-            if (outCommCode) commodityCodes.push({ typeCode: 'outbound', value: outCommCode });
-            if (inCommCode) commodityCodes.push({ typeCode: 'inbound', value: inCommCode });
-        }
+        // Always include both Outbound (OB) and Inbound (IB) codes on DHL (DGR & DGR2) customs invoices
+        const commodityCodes = [];
+        if (outCommCode) commodityCodes.push({ typeCode: 'outbound', value: outCommCode });
+        if (inCommCode) commodityCodes.push({ typeCode: 'inbound', value: inCommCode });
 
         return {
             number: idx + 1,

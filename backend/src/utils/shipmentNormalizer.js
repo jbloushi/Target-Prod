@@ -35,27 +35,35 @@ function normalizeShipment(data) {
         };
     };
 
-    let items = (data.items || []).map(item => ({
-        description: item.description || 'General Commercial Goods',
-        quantity: Number(item.quantity) || 1,
+    const rootHsCode = data.customsInvoice?.hsCode || data.hsCode || '85171200';
+    const rootInboundHsCode = data.customsInvoice?.inboundHsCode || data.inboundHsCode || data.importHsCode || rootHsCode;
+    const rootOutboundHsCode = data.customsInvoice?.outboundHsCode || data.outboundHsCode || data.exportHsCode || rootHsCode;
 
-        // Accept all common client payload names
-        value:
-            Number(item.declaredValue) ||
-            Number(item.value) ||
-            Number(item.unitValue) ||
-            10,
+    let items = (data.items || []).map(item => {
+        const resolvedItemHs = item.hsCode || rootHsCode;
+        return {
+            description: item.description || 'General Commercial Goods',
+            quantity: Number(item.quantity) || 1,
 
-        currency: item.currency || data.currency || 'USD',
-        netWeight: Number(item.weight) || 0.1,
-        hsCode: item.hsCode || '851712',
-        inboundHsCode: item.inboundHsCode || item.importHsCode,
-        outboundHsCode: item.outboundHsCode || item.exportHsCode,
-        countryOfOrigin: item.countryOfOrigin || data.origin?.countryCode || 'KW',
-        sku: item.sku,
-        declaredValue: Number(item.declaredValue) || Number(item.value) || Number(item.unitValue) || undefined,
-        unitValue: Number(item.unitValue) || undefined
-    }));
+            // Accept all common client payload names
+            value:
+                Number(item.declaredValue) ||
+                Number(item.value) ||
+                Number(item.unitValue) ||
+                Number(item.price) ||
+                10,
+
+            currency: item.currency || data.currency || 'USD',
+            netWeight: Number(item.weight) || 0.1,
+            hsCode: resolvedItemHs,
+            inboundHsCode: item.inboundHsCode || item.importHsCode || rootInboundHsCode || resolvedItemHs,
+            outboundHsCode: item.outboundHsCode || item.exportHsCode || rootOutboundHsCode || resolvedItemHs,
+            countryOfOrigin: item.countryOfOrigin || data.origin?.countryCode || 'KW',
+            sku: item.sku,
+            declaredValue: Number(item.declaredValue) || Number(item.value) || Number(item.unitValue) || Number(item.price) || undefined,
+            unitValue: Number(item.unitValue) || undefined
+        };
+    });
 
     if (items.length === 0 && data.shipmentType !== 'documents') {
         const firstParcel = (data.parcels || data.packages || [])[0] || {};
@@ -66,7 +74,9 @@ function normalizeShipment(data) {
             value: declaredVal > 0 ? declaredVal : 15,
             currency: data.currency || 'USD',
             netWeight: Number(firstParcel.weight) || 1.0,
-            hsCode: data.customsInvoice?.hsCode || '851712',
+            hsCode: rootHsCode,
+            inboundHsCode: rootInboundHsCode,
+            outboundHsCode: rootOutboundHsCode,
             countryOfOrigin: data.origin?.countryCode || 'KW',
             declaredValue: declaredVal > 0 ? declaredVal : 15,
             unitValue: declaredVal > 0 ? declaredVal : 15

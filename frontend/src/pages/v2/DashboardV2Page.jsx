@@ -7,7 +7,7 @@ import { useShipmentStats } from '../../utils/useShipmentStats';
 import { useShipmentTriage } from '../../utils/useShipmentTriage';
 import { useShipments } from '../../utils/useShipments';
 import { organizationService } from '../../services/api';
-import { CAPABILITIES, hasCapability } from '../../utils/capabilities';
+import { CAPABILITIES, hasCapability, isUserRateSuppressed } from '../../utils/capabilities';
 import { canViewCarrier } from '../../utils/carrierVisibility';
 
 // Reusable V2 components
@@ -163,9 +163,10 @@ export const DashboardV2Page = () => {
 
     // Role Hierarchy & Capabilities
     const userRole = user?.role || 'staff';
+    const isRateSuppressed = isUserRateSuppressed(user);
     const isTargetAccounting = userRole === 'accounting';
     const isTargetManagement = ['admin', 'manager', 'accounting', 'staff'].includes(userRole);
-    const isClientUser = ['org_manager', 'org_agent', 'client'].includes(userRole);
+    const isClientUser = ['org_manager', 'org_agent', 'client', 'gov_client'].includes(userRole);
     const canViewFinancials = ['admin', 'manager', 'accounting'].includes(userRole);
     const canViewCostData = hasCapability(userRole, CAPABILITIES.VIEW_COST_DATA);
     const canSeeCarrier = canViewCarrier(user?.role);
@@ -366,7 +367,7 @@ export const DashboardV2Page = () => {
                             >
                                 {isRTL ? 'شحنة جديدة V2' : 'New Shipment V2'}
                             </Link>
-                            {(canViewFinancials || isClientUser) && (
+                            {((canViewFinancials || isClientUser) && !isRateSuppressed) && (
                                 <Link
                                     to="/finance-v2"
                                     className="px-2.5 py-1 rounded-lg text-xs font-bold text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white transition-colors whitespace-nowrap"
@@ -802,45 +803,70 @@ export const DashboardV2Page = () => {
                                         onClick={() => setPipelineStage('in_transit')}
                                         isActive={pipelineStage === 'in_transit'}
                                     />
-                                    {/* Balance & Credit Separated (Addresses F5) */}
-                                    <MetricCardV2
-                                        title={
-                                            isRTL
-                                                ? 'الرصيد المالي المتاح'
-                                                : 'Available Account Balance'
-                                        }
-                                        value={formatKWD(user?.organization?.balance || 0)}
-                                        ariaLabel={`${
-                                            isRTL
-                                                ? 'الرصيد المالي المتاح'
-                                                : 'Available Account Balance'
-                                        }: ${formatKWD(user?.organization?.balance || 0)}`}
-                                        subtitle={
-                                            user?.organization?.creditLimit
-                                                ? isRTL
-                                                    ? `الحد الائتماني: ${formatKWD(
-                                                          user.organization.creditLimit
-                                                      )}`
-                                                    : `Credit Limit: ${formatKWD(
-                                                          user.organization.creditLimit
-                                                      )}`
-                                                : isRTL
-                                                ? 'حساب نقدي قياسي'
-                                                : 'Standard prepaid balance'
-                                        }
-                                        icon="account_balance"
-                                        tone="neutral"
-                                        badge={
-                                            user?.organization?.creditLimit
-                                                ? isRTL
-                                                    ? 'تسهيل ائتماني'
-                                                    : 'B2B Credit Line'
-                                                : isRTL
-                                                ? 'مسبق الدفع'
-                                                : 'Prepaid'
-                                        }
-                                        badgeTone="info"
-                                    />
+                                    {/* Balance & Credit Separated (Hidden for rate-suppressed gov_client / government org users) */}
+                                    {isRateSuppressed ? (
+                                        <MetricCardV2
+                                            title={
+                                                isRTL
+                                                    ? 'حالة العقد الحكومي'
+                                                    : 'Account & Carrier Status'
+                                            }
+                                            value={isRTL ? 'عقد حكومي' : 'Contract Active'}
+                                            ariaLabel={
+                                                isRTL
+                                                    ? 'حالة العقد الحكومي: عقد حكومي نشط'
+                                                    : 'Account & Carrier Status: Contract Active'
+                                            }
+                                            subtitle={
+                                                isRTL
+                                                    ? 'الحجز المباشر وإصدار البوليصة والفاتورة الجمركية'
+                                                    : 'Direct carrier booking · AWB & Customs Invoice'
+                                            }
+                                            icon="verified_user"
+                                            tone="info"
+                                            badge={isRTL ? 'معتمد' : 'Gov Account'}
+                                            badgeTone="info"
+                                        />
+                                    ) : (
+                                        <MetricCardV2
+                                            title={
+                                                isRTL
+                                                    ? 'الرصيد المالي المتاح'
+                                                    : 'Available Account Balance'
+                                            }
+                                            value={formatKWD(user?.organization?.balance || 0)}
+                                            ariaLabel={`${
+                                                isRTL
+                                                    ? 'الرصيد المالي المتاح'
+                                                    : 'Available Account Balance'
+                                            }: ${formatKWD(user?.organization?.balance || 0)}`}
+                                            subtitle={
+                                                user?.organization?.creditLimit
+                                                    ? isRTL
+                                                        ? `الحد الائتماني: ${formatKWD(
+                                                              user.organization.creditLimit
+                                                          )}`
+                                                        : `Credit Limit: ${formatKWD(
+                                                              user.organization.creditLimit
+                                                          )}`
+                                                    : isRTL
+                                                    ? 'حساب نقدي قياسي'
+                                                    : 'Standard prepaid balance'
+                                            }
+                                            icon="account_balance"
+                                            tone="neutral"
+                                            badge={
+                                                user?.organization?.creditLimit
+                                                    ? isRTL
+                                                        ? 'تسهيل ائتماني'
+                                                        : 'B2B Credit Line'
+                                                    : isRTL
+                                                    ? 'مسبق الدفع'
+                                                    : 'Prepaid'
+                                            }
+                                            badgeTone="info"
+                                        />
+                                    )}
                                     <MetricCardV2
                                         title={
                                             isRTL

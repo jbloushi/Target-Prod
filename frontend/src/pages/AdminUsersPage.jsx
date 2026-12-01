@@ -186,7 +186,7 @@ const AdminUsersPage = () => {
         const total = users.length;
         const managementCount = users.filter(u => ['admin', 'manager', 'accounting', 'staff'].includes(u.role)).length;
         const driverCount = users.filter(u => u.role === 'driver').length;
-        const clientCount = users.filter(u => ['org_manager', 'org_agent', 'client'].includes(u.role)).length;
+        const clientCount = users.filter(u => ['org_manager', 'org_agent', 'client', 'gov_client'].includes(u.role)).length;
         return { total, managementCount, driverCount, clientCount };
     }, [users]);
 
@@ -489,6 +489,7 @@ const AdminUsersPage = () => {
             case 'staff': return 'badge-warning text-warning-content font-bold';
             case 'driver': return 'badge-accent text-accent-content font-bold';
             case 'org_manager': return 'badge-secondary text-white font-bold';
+            case 'gov_client': return 'badge-success text-white font-bold';
             default: return 'badge-ghost text-base-content/80 font-semibold';
         }
     };
@@ -657,6 +658,7 @@ const AdminUsersPage = () => {
                         ] : []),
                         { key: 'org_manager', label: 'Company Manager' },
                         { key: 'org_agent', label: 'Company Client' },
+                        ...(!isOrgManager ? [{ key: 'gov_client', label: 'Gov Client' }] : []),
                     ].map((f) => (
                         <button
                             key={f.key}
@@ -964,6 +966,7 @@ const AdminUsersPage = () => {
                                         <option value="org_manager">Company Manager (B2B Org)</option>
                                         <option value="org_agent">Company Client User</option>
                                         <option value="client">Solo Client</option>
+                                        {!isOrgManager && <option value="gov_client">Government Client (No Rates · Carrier Booking & AWB/Invoice)</option>}
                                     </select>
                                 </div>
 

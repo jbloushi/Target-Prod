@@ -1,6 +1,7 @@
 const { prisma } = require('../config/database');
 const logger = require('../utils/logger');
 const { handleControllerError } = require('../utils/controllerError');
+const { isUserRateSuppressed, redactOrganizationFinancials } = require('../middleware/rbac.policy');
 
 /**
  * Create a new Organization
@@ -57,10 +58,13 @@ exports.getAllOrganizations = async (req, res) => {
                         }
                     }
                 });
+                const safeOrg = (org && isUserRateSuppressed(user, org))
+                    ? redactOrganizationFinancials(org)
+                    : org;
                 return res.status(200).json({
                     success: true,
-                    count: org ? 1 : 0,
-                    data: org ? [org] : []
+                    count: safeOrg ? 1 : 0,
+                    data: safeOrg ? [safeOrg] : []
                 });
             }
             return res.status(200).json({
@@ -121,9 +125,13 @@ exports.getOrganization = async (req, res) => {
             });
         }
 
+        const safeOrganization = (!isPlatformStaff && isUserRateSuppressed(req.user, organization))
+            ? redactOrganizationFinancials(organization)
+            : organization;
+
         res.status(200).json({
             success: true,
-            data: organization
+            data: safeOrganization
         });
     } catch (error) {
         logger.error('Error fetching organization:', error);

@@ -722,6 +722,20 @@ class WhatsAppIntegrationService {
      * Send automatic or manual shipment event notification via WhatsApp
      */
     async sendNotification({ shipment, recipientRole, recipientPhone, recipientCountryCode, recipientName, eventType, templateName, customMessage, force = false, existingLogId = null, bypassAgeGuard = false, provider: optionsProvider = null, isFallbackAttempt = false, fallbackReason: incomingFallbackReason = null }) {
+        if (!force && shipment) {
+            const { isOrganizationWhatsappEnabled } = require('../middleware/rbac.policy');
+            let org = shipment.organization;
+            if (!org && shipment.organizationId && typeof prisma?.organization?.findUnique === 'function') {
+                org = await prisma.organization.findUnique({
+                    where: { id: shipment.organizationId },
+                    select: { id: true, type: true, allowedCarriers: true, markup: true }
+                }).catch(() => null);
+            }
+            if (org && !isOrganizationWhatsappEnabled(org)) {
+                logger.info(`[WhatsApp] Skipping automatic notification for ${shipment.trackingNumber || shipment.id}: Organization WhatsApp notifications disabled`);
+                return { status: 'SKIPPED', reason: 'Organization WhatsApp notifications disabled' };
+            }
+        }
         const dbConfig = await whatsAppConfigService.getConfig({ internal: true }).catch(() => null);
         const sysSettings = getSystemSettings()?.whatsapp || {};
         const settings = {

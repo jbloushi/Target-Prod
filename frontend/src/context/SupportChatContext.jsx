@@ -60,6 +60,7 @@ export const useSupportChat = () => {
 
 export const SupportChatProvider = ({ children }) => {
     const { user } = useAuth();
+    const isSupportStaff = ['admin', 'staff', 'manager', 'accounting'].includes(user?.role);
 
     // Core Conversation & Navigation State
     const [conversations, setConversations] = useState([]);
@@ -105,7 +106,7 @@ export const SupportChatProvider = ({ children }) => {
      * Refresh aggregate unread count for navbar badge
      */
     const refreshUnreadCount = useCallback(async () => {
-        if (!user) return;
+        if (!user || !isSupportStaff) return;
         try {
             const data = await supportChatService.getUnreadCount();
             if (data?.success && typeof data.unreadCount === 'number') {
@@ -114,13 +115,13 @@ export const SupportChatProvider = ({ children }) => {
         } catch (err) {
             console.error('[SupportChatContext] refreshUnreadCount error:', err);
         }
-    }, [user]);
+    }, [user, isSupportStaff]);
 
     /**
      * Load conversations list with current filters
      */
     const loadConversations = useCallback(async (customFilters = null) => {
-        if (!user) return;
+        if (!user || !isSupportStaff) return;
         setLoadingConversations(true);
         try {
             const f = customFilters || filtersRef.current;
@@ -444,7 +445,7 @@ export const SupportChatProvider = ({ children }) => {
 
     // Reactive filter synchronization with debounce for search query
     useEffect(() => {
-        if (!user) return;
+        if (!user || !isSupportStaff) return;
 
         const searchChanged = prevSearchRef.current !== filters.search;
         prevSearchRef.current = filters.search;
@@ -457,13 +458,13 @@ export const SupportChatProvider = ({ children }) => {
         }
 
         loadConversations(filters);
-    }, [user, filters.status, filters.label, filters.unread, filters.search, loadConversations]);
+    }, [user, isSupportStaff, filters.status, filters.label, filters.unread, filters.search, loadConversations]);
 
     /**
      * Real-time handling: SSE + Visibility-aware polling
      */
     useEffect(() => {
-        if (!user) return;
+        if (!user || !isSupportStaff) return;
 
         // 1. Initial unread count fetch (conversations loaded via reactive filter effect)
         refreshUnreadCount();

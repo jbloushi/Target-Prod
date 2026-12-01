@@ -12,6 +12,7 @@ import { getContainerTypes, getContainerTypeById } from '../../utils/containerTy
 import { DG_PRESET_OPTIONS, DEFAULT_PACKAGE_TEMPLATES } from './KineticShipmentWizard';
 import { NON_POSTAL_COUNTRIES, isValidInternationalPhone, isPostalCodeRequired } from './shipmentValidation';
 import { deduplicateAddresses, getStepForField, mapBackendFieldToWizardField } from '../../pages/v2/wizard/wizardConstants';
+import { isUserRateSuppressed } from '../../utils/capabilities';
 
 /**
  * TargetLogisticsWizard
@@ -35,6 +36,7 @@ export const TargetLogisticsWizard = ({
 }) => {
   const navigate = useNavigate();
   const { user } = useAuth();
+  const isRateSuppressed = isUserRateSuppressed(user);
   const { isRTL, lang } = useLanguage();
   const { enqueueSnackbar } = useSnackbar();
   const wizardContainerRef = useRef(null);
@@ -942,6 +944,7 @@ export const TargetLogisticsWizard = ({
   // ── Live Quote & Rate Card Fetching (P5-02) ──
   useEffect(() => {
     let isCancelled = false;
+    if (isRateSuppressed) return undefined;
     if (step !== 4 && step !== 6) return undefined;
     if (!receiver.countryCode && !receiver.country) return undefined;
 
@@ -3308,12 +3311,14 @@ export const TargetLogisticsWizard = ({
                             <span className="material-symbols-outlined text-xs text-base-content/60">schedule</span>
                             <span>{c.time}</span>
                           </div>
-                          <div className="text-end">
-                            <div className="text-xs sm:text-sm font-black text-primary">
-                              {loadingQuotes && isSelected ? '...' : `KWD ${displayPrice}`}
+                          {!isRateSuppressed && (
+                            <div className="text-end">
+                              <div className="text-xs sm:text-sm font-black text-primary">
+                                {loadingQuotes && isSelected ? '...' : `KWD ${displayPrice}`}
+                              </div>
+                              <div className="text-[10px] text-base-content/60 sm:hidden">{c.time}</div>
                             </div>
-                            <div className="text-[10px] text-base-content/60 sm:hidden">{c.time}</div>
-                          </div>
+                          )}
                         </div>
                       </div>
                     );
@@ -3380,7 +3385,9 @@ export const TargetLogisticsWizard = ({
                                 <div className="text-[10px] text-base-content/60 truncate">{addon.desc}</div>
                               </div>
                             </div>
-                            <span className="text-xs font-mono font-bold text-primary shrink-0 ms-2">+KWD {addon.rate.toFixed(3)}</span>
+                            {!isRateSuppressed && (
+                              <span className="text-xs font-mono font-bold text-primary shrink-0 ms-2">+KWD {addon.rate.toFixed(3)}</span>
+                            )}
                           </div>
                         );
                       })}
@@ -3765,49 +3772,51 @@ export const TargetLogisticsWizard = ({
                   </div>
 
                   {/* Financial Cost Breakdown Card */}
-                  <div className="p-4 bg-primary/5 border-[1.5px] border-primary/20 rounded-2xl space-y-2 text-xs">
-                    <div className="text-[10px] font-black text-base-content/60 uppercase tracking-wider mb-1">
-                      {isRTL ? 'تفاصيل التكلفة والرسوم المعتمدة' : 'Itemized Financial Cost Breakdown'}
-                    </div>
-                    <div className="flex justify-between text-base-content/70">
-                      <span>{isRTL ? 'سعر الشحن الأساسي' : `${service.serviceName || 'Carrier'} Base Freight`}</span>
-                      <span className="font-mono font-semibold">KWD {quoteBreakdown.baseFreight.toFixed(3)}</span>
-                    </div>
-                    <div className="flex justify-between text-base-content/70">
-                      <span>{isRTL ? 'رسوم الوقود الإضافية' : 'Fuel Surcharge'}</span>
-                      <span className="font-mono">
-                        {quoteBreakdown.fuelSurcharge > 0 ? `KWD ${quoteBreakdown.fuelSurcharge.toFixed(3)}` : (isRTL ? 'مشمول في السعر' : 'Included in Base')}
-                      </span>
-                    </div>
-                    {quoteBreakdown.addonsTotal > 0 && (
-                      <div className="flex justify-between text-base-content/70">
-                        <span>{isRTL ? 'الخدمات الإضافية والتأمين' : 'Surcharges & Value-Added Services'}</span>
-                        <span className="font-mono font-semibold">KWD {quoteBreakdown.addonsTotal.toFixed(3)}</span>
+                  {!isRateSuppressed && (
+                    <div className="p-4 bg-primary/5 border-[1.5px] border-primary/20 rounded-2xl space-y-2 text-xs">
+                      <div className="text-[10px] font-black text-base-content/60 uppercase tracking-wider mb-1">
+                        {isRTL ? 'تفاصيل التكلفة والرسوم المعتمدة' : 'Itemized Financial Cost Breakdown'}
                       </div>
-                    )}
-                    <div className="flex justify-between items-center text-base-content/70 pt-1 border-t border-primary/20/60">
-                      <span>{isRTL ? 'الجمارك والضرائب' : 'Customs, Duties & VAT'}</span>
-                      <span className="font-mono text-[11px]">
-                        {customs.incoterms?.toUpperCase().includes('DDP') ? (
-                          <span className="badge badge-xs badge-info font-medium">
-                            {isRTL ? 'مدفوعة مسبقاً (DDP)' : 'Prepaid by Sender (DDP)'}
-                          </span>
-                        ) : receiver.countryCode === 'KW' || service.carrierCode === 'INTERNAL' ? (
-                          <span className="text-base-content/60 font-sans">
-                            {isRTL ? 'معفى (شحن محلي)' : '0.000 (Domestic Exempt)'}
-                          </span>
-                        ) : (
-                          <span className="badge badge-xs badge-ghost font-medium">
-                            {isRTL ? 'على المستلم (DAP)' : 'Payable by Consignee (DAP)'}
-                          </span>
-                        )}
-                      </span>
+                      <div className="flex justify-between text-base-content/70">
+                        <span>{isRTL ? 'سعر الشحن الأساسي' : `${service.serviceName || 'Carrier'} Base Freight`}</span>
+                        <span className="font-mono font-semibold">KWD {quoteBreakdown.baseFreight.toFixed(3)}</span>
+                      </div>
+                      <div className="flex justify-between text-base-content/70">
+                        <span>{isRTL ? 'رسوم الوقود الإضافية' : 'Fuel Surcharge'}</span>
+                        <span className="font-mono">
+                          {quoteBreakdown.fuelSurcharge > 0 ? `KWD ${quoteBreakdown.fuelSurcharge.toFixed(3)}` : (isRTL ? 'مشمول في السعر' : 'Included in Base')}
+                        </span>
+                      </div>
+                      {quoteBreakdown.addonsTotal > 0 && (
+                        <div className="flex justify-between text-base-content/70">
+                          <span>{isRTL ? 'الخدمات الإضافية والتأمين' : 'Surcharges & Value-Added Services'}</span>
+                          <span className="font-mono font-semibold">KWD {quoteBreakdown.addonsTotal.toFixed(3)}</span>
+                        </div>
+                      )}
+                      <div className="flex justify-between items-center text-base-content/70 pt-1 border-t border-primary/20/60">
+                        <span>{isRTL ? 'الجمارك والضرائب' : 'Customs, Duties & VAT'}</span>
+                        <span className="font-mono text-[11px]">
+                          {customs.incoterms?.toUpperCase().includes('DDP') ? (
+                            <span className="badge badge-xs badge-info font-medium">
+                              {isRTL ? 'مدفوعة مسبقاً (DDP)' : 'Prepaid by Sender (DDP)'}
+                            </span>
+                          ) : receiver.countryCode === 'KW' || service.carrierCode === 'INTERNAL' ? (
+                            <span className="text-base-content/60 font-sans">
+                              {isRTL ? 'معفى (شحن محلي)' : '0.000 (Domestic Exempt)'}
+                            </span>
+                          ) : (
+                            <span className="badge badge-xs badge-ghost font-medium">
+                              {isRTL ? 'على المستلم (DAP)' : 'Payable by Consignee (DAP)'}
+                            </span>
+                          )}
+                        </span>
+                      </div>
+                      <div className="flex justify-between pt-2 border-t-2 border-primary/20 text-sm font-black text-base-content">
+                        <span>{isRTL ? 'الإجمالي النهائي للشحنة' : 'Total Consignment Cost'}</span>
+                        <span className="text-primary font-mono">KWD {finalCost.toFixed(3)}</span>
+                      </div>
                     </div>
-                    <div className="flex justify-between pt-2 border-t-2 border-primary/20 text-sm font-black text-base-content">
-                      <span>{isRTL ? 'الإجمالي النهائي للشحنة' : 'Total Consignment Cost'}</span>
-                      <span className="text-primary font-mono">KWD {finalCost.toFixed(3)}</span>
-                    </div>
-                  </div>
+                  )}
                 </div>
 
                 {/* Policy & Terms Agreement Card */}

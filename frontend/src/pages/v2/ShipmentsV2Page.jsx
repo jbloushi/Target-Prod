@@ -5,7 +5,7 @@ import { useSnackbar } from 'notistack';
 import { useAuth } from '../../context/AuthContext';
 import { useLanguage } from '../../context/LanguageContext';
 import { getRoleLabel } from '../../utils/roleLabels';
-import { CAPABILITIES, hasCapability } from '../../utils/capabilities';
+import { CAPABILITIES, hasCapability, isUserRateSuppressed } from '../../utils/capabilities';
 import {
     canViewCarrier,
     sanitizeCarrierTextForRole,
@@ -392,8 +392,9 @@ export const ShipmentsV2Page = () => {
     const canViewFinance =
         ['admin', 'manager', 'accounting'].includes(userRole) &&
         hasCapability(userRole, CAPABILITIES.VIEW_FINANCE);
-    const isClientRole = ['org_manager', 'org_agent', 'client'].includes(userRole);
-    const canViewRetailPrice = canViewFinance || isClientRole;
+    const isClientRole = ['org_manager', 'org_agent', 'client', 'gov_client'].includes(userRole);
+    const isRateSuppressed = isUserRateSuppressed(user);
+    const canViewRetailPrice = (canViewFinance || isClientRole) && !isRateSuppressed;
     const canApproveShipments =
         ['admin', 'manager', 'accounting', 'staff'].includes(userRole) &&
         hasCapability(userRole, CAPABILITIES.APPROVE_SHIPMENTS);
@@ -405,7 +406,7 @@ export const ShipmentsV2Page = () => {
         canCreateShipment &&
         ['admin', 'manager', 'accounting', 'staff', 'org_manager'].includes(userRole);
     const canViewDocuments =
-        hasCapability(userRole, CAPABILITIES.VIEW_DOCUMENTS) || isClientRole;
+        hasCapability(userRole, CAPABILITIES.VIEW_DOCUMENTS);
 
     // Initial URL Query Params
     const initialOrgId = canViewAllOrgs ? searchParams.get('org') || 'all' : 'all';
@@ -759,6 +760,21 @@ export const ShipmentsV2Page = () => {
 
     const handleDownloadLabel = async (s) => {
         const raw = s.raw || s;
+        if (!canViewDocuments) {
+            try {
+                const { generateWaybillPDF } = await import('../../utils/pdfGenerator');
+                await generateWaybillPDF(raw);
+                enqueueSnackbar(
+                    isRTL
+                        ? `تم إصدار بوليصة QR للشحنة ${s.trackingNumber}`
+                        : `Target Hub QR waybill generated for ${s.trackingNumber}`,
+                    { variant: 'success' }
+                );
+            } catch {
+                enqueueSnackbar('Failed to generate Target Hub QR PDF', { variant: 'error' });
+            }
+            return;
+        }
         const existingLabel =
             raw.labelUrl ||
             raw.awbUrl ||

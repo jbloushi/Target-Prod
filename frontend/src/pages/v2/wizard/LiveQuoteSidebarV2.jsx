@@ -21,6 +21,7 @@ export const LiveQuoteSidebarV2 = ({
     quoteBreakdown = {},
     loadingQuotes = false,
     canViewCostData = false,
+    isRateSuppressed = false,
     submitting = false,
     agreedToPolicy = false,
     onNextStep,
@@ -39,7 +40,9 @@ export const LiveQuoteSidebarV2 = ({
     const stepCtaLabels = {
         1: isRTL ? 'المتابعة إلى المستلم' : 'Continue to Consignee',
         2: isRTL ? 'المتابعة إلى الطرود' : 'Continue to Packages',
-        3: isRTL ? 'المتابعة إلى الناقلين' : 'Continue to Carriers',
+        3: isRateSuppressed
+            ? (isRTL ? 'المتابعة إلى الجمارك' : 'Continue to Customs')
+            : (isRTL ? 'المتابعة إلى الناقلين' : 'Continue to Carriers'),
         4: isRTL ? 'المتابعة إلى الجمارك' : 'Continue to Customs',
         5: isRTL ? 'المتابعة إلى المراجعة' : 'Continue to Review',
         6:
@@ -47,6 +50,10 @@ export const LiveQuoteSidebarV2 = ({
                 ? isRTL
                     ? 'حفظ التعديلات'
                     : 'Save Changes'
+                : isRateSuppressed
+                ? isRTL
+                    ? 'إنشاء الشحنة (للمراجعة والحجز)'
+                    : 'Create Shipment (Review & Book)'
                 : isRTL
                 ? 'تأكيد وإصدار البوليصة'
                 : 'Confirm & Book'
@@ -97,44 +104,46 @@ export const LiveQuoteSidebarV2 = ({
                         </div>
 
                         {/* Retail Rate Breakdown */}
-                        <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200/80 dark:border-slate-700/80 space-y-1.5 text-xs">
-                            <div className="flex items-center justify-between font-extrabold text-slate-800 dark:text-slate-100">
-                                <span>
-                                    {isRTL ? 'تفاصيل التسعيرة' : 'Retail Rate Breakdown'} ({customs.incoterms?.split('–')[0]?.trim() || 'DAP'})
-                                </span>
-                                <span className="text-[10px] font-bold text-slate-500 dark:text-slate-400">
-                                    {quoteBreakdown.isLive ? (isRTL ? 'عقد مباشر' : 'Live Rate') : (isRTL ? 'قياسي' : 'Standard')}
-                                </span>
-                            </div>
-                            {isManualPricing ? (
-                                <div className="text-[11px] font-medium text-amber-700 dark:text-amber-300">
-                                    {isRTL ? 'يتطلب تسعيراً يدوياً عند المراجعة.' : 'Manual pricing required during review.'}
+                        {!isRateSuppressed && (
+                            <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200/80 dark:border-slate-700/80 space-y-1.5 text-xs">
+                                <div className="flex items-center justify-between font-extrabold text-slate-800 dark:text-slate-100">
+                                    <span>
+                                        {isRTL ? 'تفاصيل التسعيرة' : 'Retail Rate Breakdown'} ({customs.incoterms?.split('–')[0]?.trim() || 'DAP'})
+                                    </span>
+                                    <span className="text-[10px] font-bold text-slate-500 dark:text-slate-400">
+                                        {quoteBreakdown.isLive ? (isRTL ? 'عقد مباشر' : 'Live Rate') : (isRTL ? 'قياسي' : 'Standard')}
+                                    </span>
                                 </div>
-                            ) : (
-                                <>
-                                    <div className="flex justify-between text-slate-600 dark:text-slate-300">
-                                        <span>{isRTL ? 'الشحن الأساسي:' : 'Base Freight:'}</span>
-                                        <span dir="ltr" className="font-mono font-bold">
-                                            {formatKWD(quoteBreakdown.baseFreight)}
-                                        </span>
+                                {isManualPricing ? (
+                                    <div className="text-[11px] font-medium text-amber-700 dark:text-amber-300">
+                                        {isRTL ? 'يتطلب تسعيراً يدوياً عند المراجعة.' : 'Manual pricing required during review.'}
                                     </div>
-                                    <div className="flex justify-between text-slate-600 dark:text-slate-300">
-                                        <span>{isRTL ? 'الوقود (FSC):' : 'Fuel (FSC):'}</span>
-                                        <span dir="ltr" className="font-mono font-semibold">
-                                            {quoteBreakdown.fuelSurcharge > 0 ? formatKWD(quoteBreakdown.fuelSurcharge) : isRTL ? 'مشمول' : 'Included'}
-                                        </span>
-                                    </div>
-                                    {(quoteBreakdown.dgrFee > 0 || quoteBreakdown.addonsTotal > 0) && (
+                                ) : (
+                                    <>
                                         <div className="flex justify-between text-slate-600 dark:text-slate-300">
-                                            <span>{isRTL ? 'إضافات و DGR:' : 'Add-ons & DGR:'}</span>
+                                            <span>{isRTL ? 'الشحن الأساسي:' : 'Base Freight:'}</span>
                                             <span dir="ltr" className="font-mono font-bold">
-                                                +{formatKWD((quoteBreakdown.dgrFee || 0) + (quoteBreakdown.addonsTotal || 0))}
+                                                {formatKWD(quoteBreakdown.baseFreight)}
                                             </span>
                                         </div>
-                                    )}
-                                </>
-                            )}
-                        </div>
+                                        <div className="flex justify-between text-slate-600 dark:text-slate-300">
+                                            <span>{isRTL ? 'الوقود (FSC):' : 'Fuel (FSC):'}</span>
+                                            <span dir="ltr" className="font-mono font-semibold">
+                                                {quoteBreakdown.fuelSurcharge > 0 ? formatKWD(quoteBreakdown.fuelSurcharge) : isRTL ? 'مشمول' : 'Included'}
+                                            </span>
+                                        </div>
+                                        {(quoteBreakdown.dgrFee > 0 || quoteBreakdown.addonsTotal > 0) && (
+                                            <div className="flex justify-between text-slate-600 dark:text-slate-300">
+                                                <span>{isRTL ? 'إضافات و DGR:' : 'Add-ons & DGR:'}</span>
+                                                <span dir="ltr" className="font-mono font-bold">
+                                                    +{formatKWD((quoteBreakdown.dgrFee || 0) + (quoteBreakdown.addonsTotal || 0))}
+                                                </span>
+                                            </div>
+                                        )}
+                                    </>
+                                )}
+                            </div>
+                        )}
 
                         {/* STRICT RBAC GATE: Wholesale Cost & Margin (ONLY admin & accounting) */}
                         {canViewCostData && (
@@ -197,19 +206,27 @@ export const LiveQuoteSidebarV2 = ({
                                     )}
                                 </div>
                                 <div className="flex items-center gap-2">
-                                    <span
-                                        dir="ltr"
-                                        className="text-sm sm:text-base font-black font-mono tabular-nums text-primary dark:text-sky-400 whitespace-nowrap"
-                                    >
-                                        {loadingQuotes ? '...' : formatKWD(quoteBreakdown.finalCost)}
-                                    </span>
-                                    {canViewCostData && quoteBreakdown.wholesaleCost !== null && (
-                                        <span
-                                            dir="ltr"
-                                            className="hidden sm:inline-block text-[10.5px] font-mono font-bold text-indigo-600 dark:text-indigo-300 whitespace-nowrap"
-                                        >
-                                            (Cost: {Number(quoteBreakdown.wholesaleCost).toFixed(3)} · +{quoteBreakdown.marginPct}%)
+                                    {isRateSuppressed ? (
+                                        <span className="text-xs font-extrabold text-emerald-700 dark:text-emerald-400 whitespace-nowrap">
+                                            {isRTL ? 'حساب تعاقدي معتمد' : 'Contracted Service'}
                                         </span>
+                                    ) : (
+                                        <>
+                                            <span
+                                                dir="ltr"
+                                                className="text-sm sm:text-base font-black font-mono tabular-nums text-primary dark:text-sky-400 whitespace-nowrap"
+                                            >
+                                                {loadingQuotes ? '...' : formatKWD(quoteBreakdown.finalCost)}
+                                            </span>
+                                            {canViewCostData && quoteBreakdown.wholesaleCost !== null && (
+                                                <span
+                                                    dir="ltr"
+                                                    className="hidden sm:inline-block text-[10.5px] font-mono font-bold text-indigo-600 dark:text-indigo-300 whitespace-nowrap"
+                                                >
+                                                    (Cost: {Number(quoteBreakdown.wholesaleCost).toFixed(3)} · +{quoteBreakdown.marginPct}%)
+                                                </span>
+                                            )}
+                                        </>
                                     )}
                                 </div>
                             </div>

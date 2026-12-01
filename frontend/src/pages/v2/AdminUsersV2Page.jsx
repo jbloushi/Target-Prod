@@ -61,7 +61,8 @@ const ROLE_BADGE_STYLES = {
     driver: 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800',
     org_manager: 'bg-violet-50 dark:bg-violet-950/40 text-violet-700 dark:text-violet-300 border-violet-200 dark:border-violet-800',
     org_agent: 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700',
-    client: 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700'
+    client: 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700',
+    gov_client: 'bg-teal-50 dark:bg-teal-950/40 text-teal-700 dark:text-teal-300 border-teal-200 dark:border-teal-800'
 };
 
 export const AdminUsersV2Page = () => {
@@ -146,7 +147,7 @@ export const AdminUsersV2Page = () => {
         const total = users.length;
         const managementCount = users.filter((u) => ['admin', 'manager', 'accounting', 'staff'].includes(u.role)).length;
         const driverCount = users.filter((u) => u.role === 'driver').length;
-        const clientCount = users.filter((u) => ['org_manager', 'org_agent', 'client'].includes(u.role)).length;
+        const clientCount = users.filter((u) => ['org_manager', 'org_agent', 'client', 'gov_client'].includes(u.role)).length;
         return { total, managementCount, driverCount, clientCount };
     }, [users]);
 
@@ -461,7 +462,8 @@ export const AdminUsersV2Page = () => {
                                   ]
                                 : []),
                             { key: 'org_manager', label: 'Company Manager' },
-                            { key: 'org_agent', label: 'Company Client' }
+                            { key: 'org_agent', label: 'Company Client' },
+                            ...(!isOrgManager ? [{ key: 'gov_client', label: 'Gov Client' }] : [])
                         ].map((f) => (
                             <button
                                 key={f.key}
@@ -686,6 +688,7 @@ export const AdminUsersV2Page = () => {
                                             )}
                                             <option value="org_manager">Company Manager</option>
                                             <option value="org_agent">Company Client</option>
+                                            {!isOrgManager && <option value="gov_client">Gov Client (No Rates · Carrier Booking & AWB/Invoice)</option>}
                                         </select>
                                     </div>
                                     {!editingUser && (

@@ -19,7 +19,11 @@ const {
     dhlTestApiKey,
     dhlTestApiSecret,
     dhlTestAccountNumber,
-    dhlTestApiUrl
+    dhlTestApiUrl,
+    dhl2TestApiKey,
+    dhl2TestApiSecret,
+    dhl2TestAccountNumber,
+    dhl2TestApiUrl
 } = require('../config/config');
 
 const firstNonEmpty = (...values) => values.find((value) => value !== undefined && value !== null && String(value).trim() !== '');
@@ -139,14 +143,15 @@ class DgrAdapter extends CarrierAdapter {
                        this.config?.environment === 'test';
 
         if (isTest && !this.config.isTest) {
+            const isDgr2 = this.code === 'DGR2';
             return {
                 ...this.config,
                 isTest: true,
                 environment: 'test',
-                baseUrl: dhlTestApiUrl || 'https://express.api.dhl.com/mydhlapi/test',
-                apiKey: dhlTestApiKey || this.config.apiKey,
-                apiSecret: dhlTestApiSecret || this.config.apiSecret,
-                accountNumber: dhlTestAccountNumber || this.config.accountNumber
+                baseUrl: (isDgr2 ? dhl2TestApiUrl : dhlTestApiUrl) || 'https://express.api.dhl.com/mydhlapi/test',
+                apiKey: (isDgr2 ? dhl2TestApiKey : dhlTestApiKey) || this.config.apiKey,
+                apiSecret: (isDgr2 ? dhl2TestApiSecret : dhlTestApiSecret) || this.config.apiSecret,
+                accountNumber: (isDgr2 ? dhl2TestAccountNumber : dhlTestAccountNumber) || this.config.accountNumber
             };
         }
         return this.config;

@@ -23,6 +23,7 @@ enum Role {
   org_manager
   org_agent
   client
+  gov_client
 }
 
 enum UserAccessScopeType {

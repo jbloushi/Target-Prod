@@ -1978,6 +1978,20 @@ class ChatwootNotificationService {
     }
 
     async sendShipmentNotification(eventType, shipment, options = {}) {
+        const { isOrganizationWhatsappEnabled } = require('../middleware/rbac.policy');
+        if (!options.force && shipment) {
+            let org = shipment.organization;
+            if (!org && shipment.organizationId && typeof prisma?.organization?.findUnique === 'function') {
+                org = await prisma.organization.findUnique({
+                    where: { id: shipment.organizationId },
+                    select: { id: true, type: true, allowedCarriers: true, markup: true }
+                }).catch(() => null);
+            }
+            if (org && !isOrganizationWhatsappEnabled(org)) {
+                logger.info(`[chatwoot] Skipping automatic notification for ${shipment.trackingNumber || shipment.id}: Organization WhatsApp notifications disabled`);
+                return [{ target: 'organization_policy', status: 'SKIPPED', reason: 'Organization WhatsApp notifications disabled' }];
+            }
+        }
         const whatsAppConfigService = require('./whatsAppConfig.service');
         const { getSystemSettings } = require('./systemSettings.service');
         const dbConfig = await whatsAppConfigService.getConfig({ internal: true }).catch(() => null);

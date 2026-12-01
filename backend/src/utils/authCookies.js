@@ -32,7 +32,7 @@ function getAuthCookieOptions(token) {
     return {
         httpOnly: true,
         secure: isProduction(),
-        sameSite: 'strict',
+        sameSite: isProduction() ? 'strict' : 'lax',
         path: '/',
         ...(Number.isFinite(expiresAt) && expiresAt > Date.now() ? { maxAge: expiresAt - Date.now() } : {})
     };
@@ -58,7 +58,14 @@ function getTrustedBrowserOrigins() {
         'https://target-logistics.com',
         'https://www.target-logistics.com'
     ];
-    const local = !isProduction() ? ['http://localhost:5173', 'http://127.0.0.1:5173'] : [];
+    const local = !isProduction() ? [
+        'http://localhost:3000',
+        'http://127.0.0.1:3000',
+        'http://localhost:8899',
+        'http://127.0.0.1:8899',
+        'http://localhost:5173',
+        'http://127.0.0.1:5173'
+    ] : [];
     return new Set([...configured, ...canonical, ...local].map((value) => {
         try { return new URL(value.trim()).origin.toLowerCase(); } catch (_) { return ''; }
     }).filter(Boolean));
@@ -69,6 +76,7 @@ function isTrustedBrowserOrigin(origin) {
     try {
         const parsed = new URL(origin);
         if (isProduction() && parsed.protocol !== 'https:') return false;
+        if (!isProduction() && /^(localhost|127\.0\.0\.1)$/i.test(parsed.hostname)) return true;
         return getTrustedBrowserOrigins().has(parsed.origin.toLowerCase());
     } catch (_) {
         return false;

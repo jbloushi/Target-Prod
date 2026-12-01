@@ -8,7 +8,7 @@ const ShipmentBookingService = require('../services/ShipmentBookingService');
 const InternalShipmentConversionService = require('../services/InternalShipmentConversionService');
 const logger = require('../utils/logger');
 const { handleControllerError } = require('../utils/controllerError');
-const { isPlatformRole, hasCapability } = require('../middleware/rbac.policy');
+const { isPlatformRole, hasCapability, isUserRateSuppressed, redactShipmentRates } = require('../middleware/rbac.policy');
 const { canAccessShipment } = require('../middleware/authorize.middleware');
 const { resolveEffectiveCarrierPolicy } = require('./shipment.helpers');
 const diagnosticAttemptLog = require('../services/diagnosticAttemptLog.service');
@@ -27,6 +27,13 @@ const {
 exports.getQuotes = async (req, res) => {
     const startTime = Date.now();
     try {
+        if (!isPlatformRole(req.user?.role) && isUserRateSuppressed(req.user)) {
+            return res.status(403).json({
+                success: false,
+                error: 'Shipment rate visibility is disabled for this account'
+            });
+        }
+
         const requestedCarrierCode = req.body.carrierCode ? normalizeCarrierCode(req.body.carrierCode) : null;
         const requestedServiceCode = req.body.serviceCode ? String(req.body.serviceCode).toUpperCase() : null;
         const carriers = CarrierFactory.getAvailableCarriers();
@@ -38,6 +45,13 @@ exports.getQuotes = async (req, res) => {
         });
 
         if (!targetUser) return res.status(404).json({ success: false, error: 'User not found' });
+
+        if (!isPlatformRole(req.user?.role) && isUserRateSuppressed(targetUser, targetUser.organization)) {
+            return res.status(403).json({
+                success: false,
+                error: 'Shipment rate visibility is disabled for this account'
+            });
+        }
 
         if (isPlatformRole(req.user.role) && req.body.userId) {
             const selectedUser = await prisma.user.findUnique({
@@ -359,18 +373,19 @@ exports.getBookingOptions = async (req, res) => {
         }
 
         const selectedQuote = rawQuotes.find(q => q.serviceCode === shipment.serviceCode) || rawQuotes[0];
+        const suppressRates = isUserRateSuppressed(req.user);
         const optionalServices = (selectedQuote.optionalServices || []).map(s => ({
             serviceCode: s.serviceCode,
             serviceName: s.serviceName,
-            totalPrice: Number(Number(s.totalPrice || 0).toFixed(3)),
-            currency: s.currency || selectedQuote.currency || 'KWD'
+            totalPrice: suppressRates ? null : Number(Number(s.totalPrice || 0).toFixed(3)),
+            currency: suppressRates ? null : (s.currency || selectedQuote.currency || 'KWD')
         }));
 
         const services = rawQuotes.map(q => ({
             serviceCode: q.serviceCode,
             serviceName: q.serviceName,
-            totalPrice: Number(Number(q.totalPrice || 0).toFixed(3)),
-            currency: q.currency || 'KWD',
+            totalPrice: suppressRates ? null : Number(Number(q.totalPrice || 0).toFixed(3)),
+            currency: suppressRates ? null : (q.currency || 'KWD'),
             deliveryDate: q.deliveryDate || null
         }));
 
@@ -421,14 +436,26 @@ exports.bookWithCarrier = async (req, res) => {
         }
 
         const isSync = req.query.async === 'false' || req.body?.async === false;
+        const suppressRates = isUserRateSuppressed(req.user);
 
         if (isSync) {
             const result = await ShipmentBookingService.bookShipment(trackingNumber, carrierCode, optionalServiceCodes, req.user.role);
+            if (suppressRates && result && typeof result === 'object') {
+                if (result.shipment) redactShipmentRates(result.shipment);
+                if (result.carrierResult) {
+                    delete result.carrierResult.totalPrice;
+                    delete result.carrierResult.costPrice;
+                    delete result.carrierResult.carrierRate;
+                }
+            }
             return res.status(200).json({ success: true, data: result, message: `Shipment successfully booked` });
         }
 
         // Asynchronous non-blocking dispatch returning HTTP 202 Accepted
         const result = await ShipmentBookingService.bookShipmentAsync(trackingNumber, carrierCode, optionalServiceCodes, req.user.role);
+        if (suppressRates && result?.shipment) {
+            redactShipmentRates(result.shipment);
+        }
         return res.status(202).json({
             success: true,
             status: 'processing',
@@ -528,6 +555,9 @@ exports.submitToDhl = async (req, res) => {
         }
 
         const result = await ShipmentBookingService.bookShipment(trackingNumber, 'DGR', [], req.user?.role);
+        if (isUserRateSuppressed(req.user) && result?.shipment) {
+            redactShipmentRates(result.shipment);
+        }
         res.status(200).json({ success: true, data: result.shipment, message: 'Shipment booked successfully' });
     } catch (error) {
         if (error?.isValidationError) {
@@ -796,10 +826,10 @@ exports.generateCarrierDocuments = async (req, res) => {
             }
         }
 
-        // 2. Only execute live carrier booking if explicitly requested by staff/admin (autoBook=true)
+        // 2. Only execute live carrier booking if explicitly requested by staff/admin or authorized gov_client (autoBook=true)
         const allowAutoBookOnGet =
             String(req.query?.autoBook ?? req.body?.autoBook ?? '').toLowerCase() === 'true' &&
-            ['admin', 'staff'].includes(String(req.user?.role || '').toLowerCase());
+            ['admin', 'staff', 'gov_client'].includes(String(req.user?.role || '').toLowerCase());
 
         if (!awbUrl && !dhlTracking && allowAutoBookOnGet) {
             try {
@@ -969,16 +999,19 @@ exports.generateCarrierDocuments = async (req, res) => {
             }
         });
 
+        const suppressRates = isUserRateSuppressed(req.user);
+        const safeShipment = suppressRates ? redactShipmentRates({ ...updated }) : updated;
+
         return res.status(200).json({
             success: true,
             data: {
-                labelUrl: updated.labelUrl,
-                awbUrl: updated.awbUrl || updated.labelUrl,
-                invoiceUrl: updated.invoiceUrl,
-                receiptUrl: receiptUrl || foundReceipt || null,
-                documents: updated.documents || [],
-                carrierShipmentId: updated.carrierShipmentId || updated.dhlTrackingNumber,
-                shipment: updated
+                labelUrl: safeShipment.labelUrl,
+                awbUrl: safeShipment.awbUrl || safeShipment.labelUrl,
+                invoiceUrl: safeShipment.invoiceUrl,
+                receiptUrl: suppressRates ? null : (receiptUrl || foundReceipt || null),
+                documents: safeShipment.documents || [],
+                carrierShipmentId: safeShipment.carrierShipmentId || safeShipment.dhlTrackingNumber,
+                shipment: safeShipment
             },
             message: 'Official carrier AWB and Invoice successfully retrieved'
         });
@@ -1002,6 +1035,12 @@ exports.generateCarrierDocuments = async (req, res) => {
 exports.generateTargetShipmentReceipt = async (req, res) => {
     const startTime = Date.now();
     try {
+        if (isUserRateSuppressed(req.user)) {
+            return res.status(403).json({
+                success: false,
+                error: 'Shipment rate receipts are disabled for this account'
+            });
+        }
         const { trackingNumber } = req.params;
         const shipment = await prisma.shipment.findUnique({
             where: { trackingNumber },

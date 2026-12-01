@@ -749,6 +749,15 @@ exports.getUnreadCount = async (req, res) => {
             lastUpdated: new Date().toISOString()
         });
     } catch (err) {
+        if (err?.code === 'ENOTFOUND' || err?.code === 'ECONNREFUSED' || /ENOTFOUND|ECONNREFUSED/i.test(err?.message || '')) {
+            return res.status(200).json({
+                success: true,
+                unreadCount: 0,
+                openConversationsCount: 0,
+                offline: true,
+                lastUpdated: new Date().toISOString()
+            });
+        }
         logger.error('[supportChat] getUnreadCount error:', err);
         return res.status(500).json({ success: false, error: err.message });
     }

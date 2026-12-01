@@ -680,6 +680,40 @@ const AdminOrganizationsPage = () => {
                         {/* Carrier Access Policy */}
                         <div className="p-3.5 bg-base-200/40 border border-base-200 rounded-2xl space-y-2.5">
                             <div className="flex items-center gap-1.5 text-xs font-bold text-base-content">
+                                <span className="material-symbols-outlined text-[17px] text-primary">policy</span>
+                                {lang === 'ar' ? 'سياسات الجهات الحكومية وإشعارات واتساب' : 'Government Rate Suppression & WhatsApp Policy'}
+                            </div>
+                            <div className="flex flex-wrap items-center gap-4 text-xs">
+                                <label className="inline-flex items-center gap-2 cursor-pointer font-semibold">
+                                    <input
+                                        type="checkbox"
+                                        checked={Boolean(formData.type?.toUpperCase() === 'GOVERNMENT' || formData.allowedCarriers?.suppressRates)}
+                                        disabled={formData.type?.toUpperCase() === 'GOVERNMENT'}
+                                        onChange={(e) => setFormData({
+                                            ...formData,
+                                            allowedCarriers: { ...(formData.allowedCarriers || {}), suppressRates: e.target.checked }
+                                        })}
+                                        className="checkbox checkbox-xs checkbox-primary"
+                                    />
+                                    <span>{lang === 'ar' ? 'إخفاء أسعار الشحن لجميع أعضاء المؤسسة' : 'Suppress Shipment Rates (Org-Wide)'}</span>
+                                </label>
+                                <label className="inline-flex items-center gap-2 cursor-pointer font-semibold">
+                                    <input
+                                        type="checkbox"
+                                        checked={formData.allowedCarriers?.enableWhatsappNotifications !== false}
+                                        onChange={(e) => setFormData({
+                                            ...formData,
+                                            allowedCarriers: { ...(formData.allowedCarriers || {}), enableWhatsappNotifications: e.target.checked }
+                                        })}
+                                        className="checkbox checkbox-xs checkbox-primary"
+                                    />
+                                    <span>{lang === 'ar' ? 'تفعيل إشعارات واتساب للشحنات' : 'Enable Automated WhatsApp Notifications'}</span>
+                                </label>
+                            </div>
+                        </div>
+
+                        <div className="p-3.5 bg-base-200/40 border border-base-200 rounded-2xl space-y-2.5">
+                            <div className="flex items-center gap-1.5 text-xs font-bold text-base-content">
                                 <span className="material-symbols-outlined text-[17px] text-primary">local_shipping</span>
                                 {lang === 'ar' ? 'سياسة شركات النقل المعتمدة' : 'Authorized Carrier Gateways'}
                             </div>

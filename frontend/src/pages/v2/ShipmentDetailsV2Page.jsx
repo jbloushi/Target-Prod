@@ -6,7 +6,7 @@ import { useAuth } from '../../context/AuthContext';
 import { useLanguage } from '../../context/LanguageContext';
 import { financeService, shipmentService, whatsappService } from '../../services/api';
 import api, { BACKEND_URL } from '../../services/api';
-import { CAPABILITIES, hasCapability, isPlatformRole } from '../../utils/capabilities';
+import { CAPABILITIES, hasCapability, isPlatformRole, isUserRateSuppressed } from '../../utils/capabilities';
 import { canDeleteShipmentStatus, getShipmentDeleteErrorMessage } from '../../utils/shipmentDeletionPolicy';
 import { getCarrierDisplayName } from '../../utils/shipmentDisplay';
 import { canViewCarrier, sanitizeCarrierTextForRole } from '../../utils/carrierVisibility';
@@ -45,12 +45,14 @@ export const ShipmentDetailsV2Page = () => {
 
     // Strict RBAC & Capability Gating
     const isPlatformOps = Boolean(user && isPlatformRole(user.role));
-    const canViewCost = Boolean(user && hasCapability(user.role, CAPABILITIES.VIEW_COST_DATA));
+    const isRateSuppressed = isUserRateSuppressed(user);
+    const canViewCost = Boolean(user && !isRateSuppressed && hasCapability(user.role, CAPABILITIES.VIEW_COST_DATA));
+    const canViewDocuments = Boolean(user && hasCapability(user.role, CAPABILITIES.VIEW_DOCUMENTS));
     const canBookCarriers = Boolean(user && hasCapability(user.role, CAPABILITIES.BOOK_CARRIERS));
     const canApproveShipments = Boolean(user && hasCapability(user.role, CAPABILITIES.APPROVE_SHIPMENTS));
     const canManageCheckpoints = Boolean(user && hasCapability(user.role, CAPABILITIES.MANAGE_SHIPMENT_CHECKPOINTS));
     const canDelete = canDeleteShipmentStatus(shipment?.status, shipment, user?.role);
-    const canEdit = isPlatformOps || shipment?.status === 'draft';
+    const canEdit = isPlatformOps || ['draft', 'pending'].includes(String(shipment?.status || '').toLowerCase());
 
     // State
     const [accounting, setAccounting] = useState(null);
@@ -101,7 +103,7 @@ export const ShipmentDetailsV2Page = () => {
     }, [canViewCost, shipment?.trackingNumber]);
 
     useEffect(() => {
-        if (!canBookCarriers || !shipment?.trackingNumber || targetReceiptEnsuredRef.current === shipment.trackingNumber) return;
+        if (!canBookCarriers || isRateSuppressed || !shipment?.trackingNumber || targetReceiptEnsuredRef.current === shipment.trackingNumber) return;
         const docs = shipment.documents;
         const targetReceipt = Array.isArray(docs)
             ? docs.find((doc) => String(doc?.type || '').toLowerCase() === 'target_shipment_receipt')
@@ -111,7 +113,7 @@ export const ShipmentDetailsV2Page = () => {
         shipmentService.generateTargetShipmentReceipt(shipment.trackingNumber, { force: true })
             .then(() => getShipment(shipment.trackingNumber))
             .catch(() => { targetReceiptEnsuredRef.current = null; });
-    }, [canBookCarriers, shipment?.trackingNumber, shipment?.documents, getShipment]);
+    }, [canBookCarriers, isRateSuppressed, shipment?.trackingNumber, shipment?.documents, getShipment]);
 
     // Auto-refresh active shipments every 2 minutes + on tab focus
     useEffect(() => {
@@ -238,15 +240,15 @@ export const ShipmentDetailsV2Page = () => {
     };
 
     const handleGenerateCarrierDocs = async (docTypeToOpen = 'awb') => {
-        if (!isPlatformOps || !canBookCarriers || !shipment?.trackingNumber) return;
+        if (!canBookCarriers || !shipment?.trackingNumber) return;
         if (isInternalShipment && !isManualShipment) {
-            handleOpenConversion();
+            if (isPlatformOps) handleOpenConversion();
             return;
         }
         setIsGeneratingDocs(true);
         try {
-            const res = await shipmentService.generateCarrierDocuments(shipment.trackingNumber, { force: true, autoBook: Boolean(isPlatformOps && canBookCarriers) });
-            enqueueSnackbar(isRTL ? 'تم توليد وثائق الناقل بنجاح' : 'Carrier documents generated!', { variant: 'success' });
+            const res = await shipmentService.generateCarrierDocuments(shipment.trackingNumber, { force: true, autoBook: Boolean(canBookCarriers) });
+            enqueueSnackbar(isRTL ? 'تم الحجز وتوليد وثائق الناقل بنجاح' : 'Carrier booked & official documents generated!', { variant: 'success' });
             await loadShipmentData();
             const openUrl = docTypeToOpen === 'invoice'
                 ? (res?.data?.invoiceUrl || res?.data?.shipment?.invoiceUrl)
@@ -353,11 +355,11 @@ export const ShipmentDetailsV2Page = () => {
         }
     };
 
-    const handleStatusChange = async (newStatus) => {
+    const handleStatusChange = async (newStatus, reason = '') => {
         if (!isPlatformOps || !canManageCheckpoints || !shipment?.trackingNumber) return;
         setStatusUpdating(true);
         try {
-            await shipmentService.updateStatus(shipment.trackingNumber, { status: newStatus });
+            await shipmentService.updateStatus(shipment.trackingNumber, { status: newStatus, description: reason || undefined });
             enqueueSnackbar(isRTL ? 'تم تحديث حالة الشحنة' : 'Shipment status updated', { variant: 'success' });
             await loadShipmentData();
         } catch (err) {
@@ -734,7 +736,7 @@ export const ShipmentDetailsV2Page = () => {
                         </header>
 
                         {/* 2. KPI Metrics Row */}
-                        <div className={`grid grid-cols-2 ${canViewCost ? 'lg:grid-cols-4' : 'lg:grid-cols-3'} gap-3 sm:gap-4`}>
+                        <div className={`grid grid-cols-2 ${isRateSuppressed ? 'lg:grid-cols-2' : (canViewCost ? 'lg:grid-cols-4' : 'lg:grid-cols-3')} gap-3 sm:gap-4`}>
                             <MetricCardV2
                                 title={isRTL ? 'الوزن والطرود' : 'Weight & Pieces'}
                                 value={`${totalWeight.toFixed(2)} kg`}
@@ -742,19 +744,32 @@ export const ShipmentDetailsV2Page = () => {
                                 icon="inventory_2"
                                 tone="neutral"
                             />
-                            <MetricCardV2
-                                title={isRTL ? 'سعر البيع' : 'Sale Price'}
-                                value={`${salePrice.toFixed(3)} ${shipment.currency || 'KWD'}`}
-                                subtitle={isPaid ? (isRTL ? 'مدفوعة بالكامل' : 'Paid in full') : `${isRTL ? 'متبقي:' : 'Due:'} ${Number(accountingSummary.remainingBalance || 0).toFixed(3)}`}
-                                icon="payments"
-                                tone={isPaid ? 'success' : 'warning'}
-                            />
-                            <MetricCardV2
-                                title={isRTL ? 'الدفع عند الاستلام' : 'COD Amount'}
-                                value={`${Number(shipment.codAmount || 0).toFixed(3)} ${shipment.codCurrency || 'KWD'}`}
-                                icon="local_atm"
-                                tone="info"
-                            />
+                            {!isRateSuppressed && (
+                                <MetricCardV2
+                                    title={isRTL ? 'سعر البيع' : 'Sale Price'}
+                                    value={`${salePrice.toFixed(3)} ${shipment.currency || 'KWD'}`}
+                                    subtitle={isPaid ? (isRTL ? 'مدفوعة بالكامل' : 'Paid in full') : `${isRTL ? 'متبقي:' : 'Due:'} ${Number(accountingSummary.remainingBalance || 0).toFixed(3)}`}
+                                    icon="payments"
+                                    tone={isPaid ? 'success' : 'warning'}
+                                />
+                            )}
+                            {!isRateSuppressed && (
+                                <MetricCardV2
+                                    title={isRTL ? 'الدفع عند الاستلام' : 'COD Amount'}
+                                    value={`${Number(shipment.codAmount || 0).toFixed(3)} ${shipment.codCurrency || 'KWD'}`}
+                                    icon="local_atm"
+                                    tone="info"
+                                />
+                            )}
+                            {isRateSuppressed && (
+                                <MetricCardV2
+                                    title={isRTL ? 'نوع الخدمة المعتمدة' : 'Assigned Service'}
+                                    value={shipment.dhlTrackingNumber ? `AWB ${shipment.dhlTrackingNumber}` : (isRTL ? 'خدمة تعاقدية' : 'Contracted Service')}
+                                    subtitle={`${carrierDisplayName} • ${shipment.incoterm || 'DAP'}`}
+                                    icon="verified"
+                                    tone="info"
+                                />
+                            )}
                             {canViewCost && (
                                 <MetricCardV2
                                     title={isRTL ? 'التكلفة والهامش (داخلي)' : 'Wholesale Cost & Margin'}
@@ -982,72 +997,96 @@ export const ShipmentDetailsV2Page = () => {
                                     <div className="flex flex-wrap items-center justify-between gap-2">
                                         <h2 className="text-sm sm:text-base font-extrabold text-slate-900 dark:text-white flex items-center gap-2">
                                             <span className="material-symbols-outlined text-primary text-lg" aria-hidden="true">description</span>
-                                            <span>{isRTL ? 'وثائق الشحن والبوليصة (AWB)' : 'Official Carrier Paperwork & Customs Hub'}</span>
+                                            <span>
+                                                {canViewDocuments
+                                                    ? (isRTL ? 'وثائق الشحن والبوليصة (AWB)' : 'Official Carrier Paperwork & Customs Hub')
+                                                    : (isRTL ? 'بوليصة تارجت لوجستكس (QR)' : 'Target Hub Waybill & QR')}
+                                            </span>
                                         </h2>
-                                        {isPlatformOps && (
+                                        {canViewDocuments && (isPlatformOps || canBookCarriers) && (
                                             <div className="flex items-center gap-2 flex-wrap">
-                                                <button type="button" onClick={() => setIsUploadModalOpen(true)} className="min-h-[36px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-bold inline-flex items-center gap-1 cursor-pointer">
-                                                    <span className="material-symbols-outlined text-sm" aria-hidden="true">upload_file</span>
-                                                    <span>{isRTL ? 'رفع PDF' : 'Upload PDF'}</span>
-                                                </button>
+                                                {isPlatformOps && (
+                                                    <button type="button" onClick={() => setIsUploadModalOpen(true)} className="min-h-[36px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-bold inline-flex items-center gap-1 cursor-pointer">
+                                                        <span className="material-symbols-outlined text-sm" aria-hidden="true">upload_file</span>
+                                                        <span>{isRTL ? 'رفع PDF' : 'Upload PDF'}</span>
+                                                    </button>
+                                                )}
                                                 {canBookCarriers && !isManualShipment && (
                                                     <button type="button" disabled={isGeneratingDocs} onClick={() => handleGenerateCarrierDocs('awb')} className="min-h-[36px] px-3 rounded-xl bg-primary text-white text-xs font-bold inline-flex items-center gap-1 cursor-pointer disabled:opacity-50">
                                                         <span className="material-symbols-outlined text-sm" aria-hidden="true">bolt</span>
-                                                        <span>{isGeneratingDocs ? (isRTL ? 'جاري التوليد...' : 'Generating...') : (isRTL ? 'توليد وثائق الناقل' : 'Generate Carrier Docs')}</span>
+                                                        <span>
+                                                            {isGeneratingDocs
+                                                                ? (isRTL ? 'جاري الحجز والتوليد...' : 'Booking & Generating...')
+                                                                : (!resolvedCarrierAwb
+                                                                    ? (isRTL ? 'الحجز مع الناقل وتوليد البوليصة' : 'Book with Carrier & Generate AWB')
+                                                                    : (isRTL ? 'توليد وثائق الناقل' : 'Generate Carrier Docs'))}
+                                                        </span>
                                                     </button>
                                                 )}
                                             </div>
                                         )}
                                     </div>
 
-                                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                                        <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 flex flex-col justify-between gap-3">
-                                            <div>
-                                                <div className="text-xs font-bold text-slate-900 dark:text-white">{carrierDisplayName} AWB</div>
-                                                <div className="text-[11px] text-slate-500 dark:text-slate-400">{resolvedCarrierAwb ? (isRTL ? 'جاهز للطباعة' : 'Ready') : (isRTL ? 'قيد الانتظار' : 'Pending')}</div>
+                                    <div className={`grid grid-cols-1 ${canViewDocuments ? 'sm:grid-cols-3' : 'sm:grid-cols-1'} gap-3`}>
+                                        {canViewDocuments && (
+                                            <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 flex flex-col justify-between gap-3">
+                                                <div>
+                                                    <div className="text-xs font-bold text-slate-900 dark:text-white">{carrierDisplayName} AWB</div>
+                                                    <div className="text-[11px] text-slate-500 dark:text-slate-400">{resolvedCarrierAwb ? (isRTL ? 'جاهز للطباعة' : 'Ready') : (isRTL ? 'قيد الانتظار' : 'Pending')}</div>
+                                                </div>
+                                                {resolvedCarrierAwb ? (
+                                                    <button type="button" onClick={() => handleOpenPdf(resolvedCarrierAwb)} className="min-h-[36px] rounded-lg bg-primary text-white text-xs font-bold cursor-pointer">
+                                                        {isRTL ? 'طباعة البوليصة' : 'Print AWB'}
+                                                    </button>
+                                                ) : canBookCarriers && !isManualShipment ? (
+                                                    <button type="button" disabled={isGeneratingDocs} onClick={() => handleGenerateCarrierDocs('awb')} className="min-h-[36px] rounded-lg bg-primary text-white text-xs font-bold cursor-pointer disabled:opacity-50">
+                                                        {isGeneratingDocs ? '...' : (isRTL ? 'حجز وتوليد البوليصة' : 'Book & Generate AWB')}
+                                                    </button>
+                                                ) : (
+                                                    <span className="text-xs text-slate-400">—</span>
+                                                )}
                                             </div>
-                                            {resolvedCarrierAwb ? (
-                                                <button type="button" onClick={() => handleOpenPdf(resolvedCarrierAwb)} className="min-h-[36px] rounded-lg bg-primary text-white text-xs font-bold cursor-pointer">
-                                                    {isRTL ? 'طباعة البوليصة' : 'Print AWB'}
-                                                </button>
-                                            ) : (
-                                                <span className="text-xs text-slate-400">—</span>
-                                            )}
-                                        </div>
-
-                                        {!['OTE', 'LOGESTECHS', 'SMSA', 'SMSAEXPRESS'].includes(rawCarrierCode) && (
-                                        <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 flex flex-col justify-between gap-3">
-                                            <div>
-                                                <div className="text-xs font-bold text-slate-900 dark:text-white">{isRTL ? 'الفاتورة الجمركية / إيصال الشحنة' : (['DGR', 'DGR2', 'DHL', 'DHL2'].includes(rawCarrierCode) ? 'Customs Invoice/Shipment Receipt' : 'Customs Invoice')}</div>
-                                                <div className="text-[11px] text-slate-500 dark:text-slate-400">{resolvedCarrierInvoice ? (isRTL ? 'جاهز' : 'Ready') : (isRTL ? 'قيد الانتظار' : 'Pending')}</div>
-                                            </div>
-                                            {resolvedCarrierInvoice ? (
-                                                <button type="button" onClick={() => handleOpenPdf(resolvedCarrierInvoice)} className="min-h-[36px] rounded-lg border border-slate-300 dark:border-slate-600 text-xs font-bold cursor-pointer">
-                                                    {isRTL ? 'طباعة الفاتورة' : 'Print Invoice'}
-                                                </button>
-                                            ) : (
-                                                <span className="text-xs text-slate-400">—</span>
-                                            )}
-                                        </div>
                                         )}
 
-                                        <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 flex flex-col justify-between gap-3">
-                                            <div>
-                                                <div className="text-xs font-bold text-slate-900 dark:text-white">{isRTL ? 'إيصال الشحنة (تارجت)' : 'Target Shipment Receipt'}</div>
-                                                <div className="text-[11px] text-slate-500 dark:text-slate-400">{resolvedTargetReceipt ? (isRTL ? 'جاهز' : 'Ready') : (isRTL ? 'قيد الانتظار' : 'Pending')}</div>
+                                        {canViewDocuments && !['OTE', 'LOGESTECHS', 'SMSA', 'SMSAEXPRESS'].includes(rawCarrierCode) && (
+                                            <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 flex flex-col justify-between gap-3">
+                                                <div>
+                                                    <div className="text-xs font-bold text-slate-900 dark:text-white">{isRTL ? 'الفاتورة الجمركية / التجارية' : (isRateSuppressed ? 'Commercial / Customs Invoice' : (['DGR', 'DGR2', 'DHL', 'DHL2'].includes(rawCarrierCode) ? 'Customs Invoice/Shipment Receipt' : 'Customs Invoice'))}</div>
+                                                    <div className="text-[11px] text-slate-500 dark:text-slate-400">{resolvedCarrierInvoice ? (isRTL ? 'جاهز' : 'Ready') : (isRTL ? 'قيد الانتظار' : 'Pending')}</div>
+                                                </div>
+                                                {resolvedCarrierInvoice ? (
+                                                    <button type="button" onClick={() => handleOpenPdf(resolvedCarrierInvoice)} className="min-h-[36px] rounded-lg border border-slate-300 dark:border-slate-600 text-xs font-bold cursor-pointer">
+                                                        {isRTL ? 'طباعة الفاتورة' : 'Print Invoice'}
+                                                    </button>
+                                                ) : canBookCarriers && !isManualShipment ? (
+                                                    <button type="button" disabled={isGeneratingDocs} onClick={() => handleGenerateCarrierDocs('invoice')} className="min-h-[36px] rounded-lg border border-slate-300 dark:border-slate-600 text-xs font-bold cursor-pointer disabled:opacity-50">
+                                                        {isGeneratingDocs ? '...' : (isRTL ? 'توليد الفاتورة الجمركية' : 'Generate Invoice')}
+                                                    </button>
+                                                ) : (
+                                                    <span className="text-xs text-slate-400">—</span>
+                                                )}
                                             </div>
-                                            {resolvedTargetReceipt ? (
-                                                <button type="button" onClick={handleGenerateTargetReceipt} disabled={isGeneratingTargetReceipt} className="min-h-[36px] rounded-lg border border-slate-300 dark:border-slate-600 text-xs font-bold cursor-pointer disabled:opacity-50">
-                                                    {isGeneratingTargetReceipt ? (isRTL ? 'جارٍ تجهيز الإيصال...' : 'Preparing receipt...') : (isRTL ? 'تحديث وطباعة الإيصال' : 'Refresh & Print Receipt')}
-                                                </button>
-                                            ) : user ? (
-                                                <button type="button" onClick={handleGenerateTargetReceipt} disabled={isGeneratingTargetReceipt} className="min-h-[36px] rounded-lg border border-slate-300 dark:border-slate-600 text-xs font-bold cursor-pointer disabled:opacity-50">
-                                                    {isGeneratingTargetReceipt ? (isRTL ? 'جارٍ التوليد...' : 'Generating...') : (isRTL ? 'توليد الإيصال' : 'Generate Receipt')}
-                                                </button>
-                                            ) : (
-                                                <span className="text-xs text-slate-400">—</span>
-                                            )}
-                                        </div>
+                                        )}
+
+                                        {canViewDocuments && !isRateSuppressed && (
+                                            <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 flex flex-col justify-between gap-3">
+                                                <div>
+                                                    <div className="text-xs font-bold text-slate-900 dark:text-white">{isRTL ? 'إيصال الشحنة (تارجت)' : 'Target Shipment Receipt'}</div>
+                                                    <div className="text-[11px] text-slate-500 dark:text-slate-400">{resolvedTargetReceipt ? (isRTL ? 'جاهز' : 'Ready') : (isRTL ? 'قيد الانتظار' : 'Pending')}</div>
+                                                </div>
+                                                {resolvedTargetReceipt ? (
+                                                    <button type="button" onClick={handleGenerateTargetReceipt} disabled={isGeneratingTargetReceipt} className="min-h-[36px] rounded-lg border border-slate-300 dark:border-slate-600 text-xs font-bold cursor-pointer disabled:opacity-50">
+                                                        {isGeneratingTargetReceipt ? (isRTL ? 'جارٍ تجهيز الإيصال...' : 'Preparing receipt...') : (isRTL ? 'تحديث وطباعة الإيصال' : 'Refresh & Print Receipt')}
+                                                    </button>
+                                                ) : user ? (
+                                                    <button type="button" onClick={handleGenerateTargetReceipt} disabled={isGeneratingTargetReceipt} className="min-h-[36px] rounded-lg border border-slate-300 dark:border-slate-600 text-xs font-bold cursor-pointer disabled:opacity-50">
+                                                        {isGeneratingTargetReceipt ? (isRTL ? 'جارٍ التوليد...' : 'Generating...') : (isRTL ? 'توليد الإيصال' : 'Generate Receipt')}
+                                                    </button>
+                                                ) : (
+                                                    <span className="text-xs text-slate-400">—</span>
+                                                )}
+                                            </div>
+                                        )}
 
                                         {canViewCost && (
                                             <div className="p-3.5 rounded-xl bg-amber-50 dark:bg-amber-950/20 border border-amber-200 dark:border-amber-800 flex flex-col justify-between gap-3">
@@ -1101,6 +1140,7 @@ export const ShipmentDetailsV2Page = () => {
                                     isPaid={isPaid}
                                     isRTL={isRTL}
                                     isPlatformOps={isPlatformOps}
+                                    isRateSuppressed={isRateSuppressed}
                                     canViewCost={canViewCost}
                                     canBookCarriers={canBookCarriers}
                                     canManageCheckpoints={canManageCheckpoints}

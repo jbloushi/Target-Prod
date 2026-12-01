@@ -527,6 +527,39 @@ export const AdminOrganizationsV2Page = () => {
                                 </label>
                             </div>
 
+                            <div className="sm:col-span-2 p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 space-y-2.5">
+                                <div className="text-xs font-bold text-slate-800 dark:text-slate-100">
+                                    {lang === 'ar' ? 'سياسات الجهات الحكومية وإخفاء الأسعار' : 'Government & Rate Visibility Policy'}
+                                </div>
+                                <div className="flex flex-wrap items-center gap-4">
+                                    <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-700 dark:text-slate-300 cursor-pointer">
+                                        <input
+                                            type="checkbox"
+                                            checked={Boolean(formData.type === 'GOVERNMENT' || formData.allowedCarriers?.suppressRates)}
+                                            disabled={formData.type === 'GOVERNMENT'}
+                                            onChange={(e) => setFormData({
+                                                ...formData,
+                                                allowedCarriers: { ...(formData.allowedCarriers || {}), suppressRates: e.target.checked }
+                                            })}
+                                            className="checkbox checkbox-xs checkbox-primary"
+                                        />
+                                        <span>{lang === 'ar' ? 'إخفاء أسعار الشحن لجميع أعضاء المؤسسة' : 'Suppress Shipment Rates (Org-Wide)'}</span>
+                                    </label>
+                                    <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-700 dark:text-slate-300 cursor-pointer">
+                                        <input
+                                            type="checkbox"
+                                            checked={formData.allowedCarriers?.enableWhatsappNotifications !== false}
+                                            onChange={(e) => setFormData({
+                                                ...formData,
+                                                allowedCarriers: { ...(formData.allowedCarriers || {}), enableWhatsappNotifications: e.target.checked }
+                                            })}
+                                            className="checkbox checkbox-xs checkbox-primary"
+                                        />
+                                        <span>{lang === 'ar' ? 'تفعيل إشعارات واتساب للشحنات' : 'Automated WhatsApp Notifications'}</span>
+                                    </label>
+                                </div>
+                            </div>
+
                             {canViewCostData && (
                                 <>
                                     <div>

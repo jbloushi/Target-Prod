@@ -6,7 +6,7 @@ const { prisma } = require('../config/database');
 const logger = require('../utils/logger');
 const ShipmentLifecycleService = require('../services/ShipmentLifecycleService');
 const { handleControllerError } = require('../utils/controllerError');
-const { hasCapability, isPlatformRole } = require('../middleware/rbac.policy');
+const { hasCapability, isPlatformRole, isUserRateSuppressed, redactShipmentRates } = require('../middleware/rbac.policy');
 const { canAccessShipment, scopeShipmentWhere, mergeScope } = require('../middleware/authorize.middleware');
 const { INTERNAL_SHIPMENT_STATUSES, SHIPMENT_STATUSES, normalizeStatus, isNegativeOrExceptionPhrase } = require('../constants/statusConstants');
 const { DELETABLE_SHIPMENT_STATUSES, buildShipmentDeleteBlockedMessage, hasCarrierBooking, canDeleteShipment } = require('../utils/shipmentDeletionPolicy');
@@ -678,24 +678,29 @@ exports.createShipment = async (req, res) => {
             createdAt: shipment.createdAt
         });
 
+        const suppressRates = isUserRateSuppressed(req.user);
+
         // Only dispatch background booking job if explicitly requested (e.g. automated integration)
         // Default operational workflow requires staff to review and click 'Approve & Book Carrier'
-        if (req.body.autoDispatch === true && shipment.carrierCode && shipment.carrierCode !== 'INTERNAL') {
+        // Two-step workflow is strictly enforced for gov_client accounts.
+        if (req.body.autoDispatch === true && String(req.user?.role || '').toLowerCase() !== 'gov_client' && shipment.carrierCode && shipment.carrierCode !== 'INTERNAL') {
             const ShipmentBookingService = require('../services/ShipmentBookingService');
             const optionalCodes = (shipment.pricingSnapshot?.optionalServices || []).map(s => s.serviceCode);
             await ShipmentBookingService.bookShipmentAsync(shipment.trackingNumber, shipment.carrierCode, optionalCodes, req.user.role);
             logger.info(`Dispatched background booking job for ${shipment.trackingNumber}`);
         }
 
-        try {
-            const { generateAndAttachTargetShipmentReceipt } = require('../services/targetShipmentReceipt.service');
-            const code = String(shipment.carrierCode || 'INTERNAL').toUpperCase();
-            shipment = await generateAndAttachTargetShipmentReceipt(
-                shipment,
-                code === 'DGR' ? 'DHL Express' : (['INTERNAL', 'MANUAL'].includes(code) ? 'Target Logistics' : code)
-            );
-        } catch (receiptError) {
-            logger.warn(`Target shipment receipt generation skipped for ${shipment.trackingNumber}: ${receiptError.message}`);
+        if (!suppressRates) {
+            try {
+                const { generateAndAttachTargetShipmentReceipt } = require('../services/targetShipmentReceipt.service');
+                const code = String(shipment.carrierCode || 'INTERNAL').toUpperCase();
+                shipment = await generateAndAttachTargetShipmentReceipt(
+                    shipment,
+                    code === 'DGR' ? 'DHL Express' : (['INTERNAL', 'MANUAL'].includes(code) ? 'Target Logistics' : code)
+                );
+            } catch (receiptError) {
+                logger.warn(`Target shipment receipt generation skipped for ${shipment.trackingNumber}: ${receiptError.message}`);
+            }
         }
 
         // Keep an internal accounting receipt available for every newly created shipment,
@@ -711,7 +716,9 @@ exports.createShipment = async (req, res) => {
             logger.warn(`Internal shipment receipt generation skipped for ${shipment.trackingNumber}: ${receiptError.message}`);
         }
 
-        if (!hasCapability(req.user?.role, 'VIEW_COST_DATA')) {
+        if (suppressRates) {
+            redactShipmentRates(shipment);
+        } else if (!hasCapability(req.user?.role, 'VIEW_COST_DATA')) {
             shipment.costPrice = null;
             shipment.markupAmount = null;
             if (shipment.pricingSnapshot && typeof shipment.pricingSnapshot === 'object') {
@@ -798,18 +805,22 @@ exports.getShipmentByTrackingNumber = async (req, res) => {
             return res.status(403).json({ success: false, error: 'Permission denied' });
         }
 
+        const suppressRates = isUserRateSuppressed(req.user, shipment.organization);
+
         // Replace legacy customer receipts when a shipment is first viewed after the
         // branded receipt rollout. This PDF contains billed charges only, never carrier cost.
-        try {
-            const { generateAndAttachTargetShipmentReceipt } = require('../services/targetShipmentReceipt.service');
-            const code = String(shipment.carrierCode || shipment.carrier || 'INTERNAL').toUpperCase();
-            const carrierName = code === 'DGR'
-                ? 'DHL Express'
-                : (['INTERNAL', 'MANUAL'].includes(code) ? 'Target Logistics' : code);
-            const refreshedShipment = await generateAndAttachTargetShipmentReceipt(shipment, carrierName);
-            if (refreshedShipment?.documents !== undefined) shipment.documents = refreshedShipment.documents;
-        } catch (receiptError) {
-            logger.warn(`Target receipt refresh skipped for ${shipment.trackingNumber}: ${receiptError.message}`);
+        if (!suppressRates) {
+            try {
+                const { generateAndAttachTargetShipmentReceipt } = require('../services/targetShipmentReceipt.service');
+                const code = String(shipment.carrierCode || shipment.carrier || 'INTERNAL').toUpperCase();
+                const carrierName = code === 'DGR'
+                    ? 'DHL Express'
+                    : (['INTERNAL', 'MANUAL'].includes(code) ? 'Target Logistics' : code);
+                const refreshedShipment = await generateAndAttachTargetShipmentReceipt(shipment, carrierName);
+                if (refreshedShipment?.documents !== undefined) shipment.documents = refreshedShipment.documents;
+            } catch (receiptError) {
+                logger.warn(`Target receipt refresh skipped for ${shipment.trackingNumber}: ${receiptError.message}`);
+            }
         }
 
         // Auto-heal missing URLs from documents array if present
@@ -828,7 +839,9 @@ exports.getShipmentByTrackingNumber = async (req, res) => {
         }
 
         // Capability checks
-        if (!hasCapability(req.user.role, 'VIEW_COST_DATA')) { 
+        if (suppressRates) {
+            redactShipmentRates(shipment);
+        } else if (!hasCapability(req.user.role, 'VIEW_COST_DATA')) { 
             shipment.costPrice = null; 
             shipment.markupAmount = null;
             if (shipment.pricingSnapshot && typeof shipment.pricingSnapshot === 'object') {
@@ -842,6 +855,7 @@ exports.getShipmentByTrackingNumber = async (req, res) => {
             shipment.labelUrl = null; 
             shipment.invoiceUrl = null; 
             shipment.awbUrl = null; 
+            shipment.documents = [];
         }
 
         // Sync tracking from carrier synchronously when: explicitly requested, has only baseline, or TTL has expired
@@ -998,8 +1012,10 @@ exports.getAllShipments = async (req, res) => {
             where.destination = { path: '$.countryCode', equals: String(targetDestCountry).toUpperCase() };
         }
 
-        // 6. Payment Filter
-        const pStatus = paymentStatus || payment_status;
+        const suppressRates = isUserRateSuppressed(req.user);
+
+        // 6. Payment Filter (disabled for rate-suppressed roles)
+        const pStatus = suppressRates ? null : (paymentStatus || payment_status);
         if (pStatus) {
             if (pStatus === 'paid') {
                 where.paid = true;
@@ -1009,7 +1025,7 @@ exports.getAllShipments = async (req, res) => {
                 where.paid = false;
                 where.totalPaid = { gt: 0 };
             }
-        } else if (paid !== undefined) {
+        } else if (!suppressRates && paid !== undefined) {
             const isPaid = paid === 'true' || paid === true;
             where.paid = isPaid;
         }
@@ -1078,7 +1094,9 @@ exports.getAllShipments = async (req, res) => {
         const parsedPage = Math.max(parseInt(page) || 1, 1);
         const skip = (parsedPage - 1) * parsedLimit;
         
-        const ALLOWED_SORT_FIELDS = ['createdAt', 'updatedAt', 'status', 'estimatedDelivery', 'price', 'trackingNumber'];
+        const ALLOWED_SORT_FIELDS = suppressRates
+            ? ['createdAt', 'updatedAt', 'status', 'estimatedDelivery', 'trackingNumber']
+            : ['createdAt', 'updatedAt', 'status', 'estimatedDelivery', 'price', 'trackingNumber'];
         const orderBy = {};
         if (sortBy && ALLOWED_SORT_FIELDS.includes(sortBy)) {
             orderBy[sortBy] = sortOrder === 'desc' ? 'desc' : 'asc';
@@ -1087,7 +1105,7 @@ exports.getAllShipments = async (req, res) => {
         }
 
         // 6. Security & Projections
-        const canViewCosts = hasCapability(req.user.role, 'VIEW_COST_DATA');
+        const canViewCosts = !suppressRates && hasCapability(req.user.role, 'VIEW_COST_DATA');
         const canViewDocs = hasCapability(req.user.role, 'VIEW_DOCUMENTS');
         const isSummary = summary === 'true' || summary === '1' || summary === true;
 
@@ -1134,7 +1152,9 @@ exports.getAllShipments = async (req, res) => {
 
         // Post-process for security
         const sanitizedShipments = shipments.map(s => {
-            if (!canViewCosts) {
+            if (suppressRates) {
+                redactShipmentRates(s);
+            } else if (!canViewCosts) {
                 delete s.costPrice;
                 delete s.markup;
                 delete s.markupAmount;
@@ -1149,6 +1169,7 @@ exports.getAllShipments = async (req, res) => {
                 delete s.labelUrl;
                 delete s.invoiceUrl;
                 delete s.awbUrl;
+                s.documents = [];
             }
             s.isTest = s.pricingSnapshot?.isTest === true || s.pricingSnapshot?.environment === 'test' || s.isTest === true;
             s.environment = s.isTest ? 'test' : (s.pricingSnapshot?.environment || 'production');
@@ -1713,11 +1734,15 @@ exports.updateShipment = async (req, res) => {
             });
         }
 
+        const responseShipment = isUserRateSuppressed(req.user)
+            ? redactShipmentRates({ ...updatedShipment })
+            : updatedShipment;
+
         res.status(200).json({
             success: true,
             data: {
-                ...updatedShipment,
-                dangerousGoods: updatedShipment.dangerousGoods || updatedShipment.origin?.dangerousGoods || { contains: false }
+                ...responseShipment,
+                dangerousGoods: responseShipment.dangerousGoods || responseShipment.origin?.dangerousGoods || { contains: false }
             }
         });
     } catch (error) {

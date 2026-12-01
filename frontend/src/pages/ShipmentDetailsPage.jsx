@@ -6,6 +6,7 @@ import { useLanguage } from '../context/LanguageContext';
 import { useSnackbar } from 'notistack';
 import { financeService, integrationService, shipmentService, userService, whatsappService } from '../services/api';
 import api, { BACKEND_URL } from '../services/api';
+import { isUserRateSuppressed } from '../utils/capabilities';
 import {
     STATUS_ORDER, STATUS_LABELS, INTERNAL_SHIPMENT_STATUSES, getStepIndex, normalizeStatus, isStatusAhead, isNegativeOrExceptionPhrase
 } from '../constants/statusConfig';
@@ -337,7 +338,8 @@ const ShipmentDetailsPage = () => {
 
     const { user, can } = useAuth();
     const { enqueueSnackbar } = useSnackbar();
-    const canViewCostData = typeof can === 'function' && can('VIEW_COST_DATA');
+    const isRateSuppressed = isUserRateSuppressed(user);
+    const canViewCostData = !isRateSuppressed && typeof can === 'function' && can('VIEW_COST_DATA');
     const internalReceiptEnsuredRef = useRef(null);
     const targetReceiptEnsuredRef = useRef(null);
 
@@ -449,7 +451,7 @@ const ShipmentDetailsPage = () => {
 
     useEffect(() => {
         const canBookCarriers = typeof can === 'function' && can('BOOK_CARRIERS');
-        if (!canBookCarriers || !shipment?.trackingNumber || targetReceiptEnsuredRef.current === shipment.trackingNumber) return;
+        if (!canBookCarriers || isRateSuppressed || !shipment?.trackingNumber || targetReceiptEnsuredRef.current === shipment.trackingNumber) return;
         const docs = shipment.documents;
         const targetReceipt = Array.isArray(docs)
             ? docs.find((doc) => String(doc?.type || '').toLowerCase() === 'target_shipment_receipt')
@@ -459,14 +461,14 @@ const ShipmentDetailsPage = () => {
         shipmentService.generateTargetShipmentReceipt(shipment.trackingNumber, { force: true })
             .then(() => getShipment(shipment.trackingNumber))
             .catch(() => { targetReceiptEnsuredRef.current = null; });
-    }, [can, shipment?.trackingNumber, shipment?.documents, getShipment]);
+    }, [can, isRateSuppressed, shipment?.trackingNumber, shipment?.documents, getShipment]);
 
     const shipmentId = shipment?._id || shipment?.id;
     const organizationId = shipment?.organizationId || shipment?.organization?._id;
 
     // Load financial summary
     useEffect(() => {
-        if (!shipmentId) return;
+        if (!shipmentId || isRateSuppressed) return;
 
         const loadAccounting = async () => {
             try {
@@ -2393,6 +2395,7 @@ const ShipmentDetailsPage = () => {
                              )}
 
                              {/* Document 2b: Target-Branded Shipment Receipt */}
+                             {!isRateSuppressed && (
                              <div className="p-3.5 bg-base-200/40 border border-base-200 rounded-xl flex flex-col justify-between space-y-3">
                                  <div className="space-y-1">
                                      <div className="flex items-center justify-between">
@@ -2424,6 +2427,7 @@ const ShipmentDetailsPage = () => {
                                      </button>
                                  ) : null}
                              </div>
+                             )}
 
                              {canViewCostData && (
                                  <div className="p-3.5 bg-amber-50 border border-amber-200 rounded-xl flex flex-col justify-between space-y-3">
@@ -2956,7 +2960,8 @@ const ShipmentDetailsPage = () => {
                 {/* RIGHT SIDEBAR (35% / 1 Column) */}
                 <div className="space-y-6">
                     
-                    {/* Financial Summary Card */}
+                    {/* Financial Summary Card (Hidden for rate-suppressed gov_client & government organizations) */}
+                    {!isRateSuppressed && (
                     <div className="card bg-base-100 border border-base-200/90 shadow-sm rounded-2xl p-4 sm:p-5 space-y-4">
                         <div className="flex justify-between items-center border-b border-base-200 pb-2.5">
                             <div className="flex items-center gap-1.5">
@@ -3022,6 +3027,7 @@ const ShipmentDetailsPage = () => {
                             </div>
                         )}
                     </div>
+                    )}
 
                     {/* WhatsApp Dispatch Tracker Card */}
                     {isStaff && (

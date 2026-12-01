@@ -667,12 +667,13 @@ export function validateCockpitStep(step, state = {}, isRTL = false) {
 /**
  * Validate all steps (1..6) and return combined errors plus the first failing step & field.
  */
-export function validateAllCockpitSteps(state = {}, isRTL = false) {
+export function validateAllCockpitSteps(state = {}, isRTL = false, isRateSuppressed = false) {
     const allErrors = {};
     let firstErrorStep = null;
     let firstErrorField = null;
 
     for (let s = 1; s <= 6; s += 1) {
+        if (isRateSuppressed && s === 4) continue;
         const res = validateCockpitStep(s, state, isRTL);
         if (!res.isValid) {
             if (firstErrorStep === null) {

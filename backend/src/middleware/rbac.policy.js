@@ -161,6 +161,14 @@ const ROLE_CAPABILITIES = Object.freeze({
         CAPABILITIES.GENERATE_API_KEY,
         CAPABILITIES.VIEW_INVOICES,
     ],
+
+    gov_client: [
+        CAPABILITIES.CREATE_SHIPMENTS,
+        CAPABILITIES.BOOK_CARRIERS,
+        CAPABILITIES.VIEW_OWN_SHIPMENTS,
+        CAPABILITIES.VIEW_DOCUMENTS,
+        CAPABILITIES.GENERATE_API_KEY,
+    ],
 });
 
 /**
@@ -171,7 +179,7 @@ const PLATFORM_ROLES = Object.freeze(['admin', 'accounting', 'manager', 'staff']
 /**
  * Roles scoped to their own organization's data.
  */
-const ORG_ROLES = Object.freeze(['org_manager', 'org_agent', 'client']);
+const ORG_ROLES = Object.freeze(['org_manager', 'org_agent', 'client', 'gov_client']);
 
 /**
  * Organization/client company roles with company-wide shipment visibility.
@@ -217,6 +225,165 @@ function isOrgRole(role) {
     return ORG_ROLES.includes(role);
 }
 
+/**
+ * Check whether an organization has shipment rate suppression enabled.
+ * @param {object|null} org
+ * @returns {boolean}
+ */
+function isOrganizationRateSuppressed(org) {
+    if (!org || typeof org !== 'object') return false;
+    if (String(org.type || '').trim().toUpperCase() === 'GOVERNMENT') return true;
+    if (org.suppressRates === true || org.hideRates === true) return true;
+    if (org.allowedCarriers && typeof org.allowedCarriers === 'object' && !Array.isArray(org.allowedCarriers)) {
+        if (org.allowedCarriers.suppressRates === true || org.allowedCarriers.hideRates === true) return true;
+    }
+    if (org.markup && typeof org.markup === 'object') {
+        if (org.markup.suppressRates === true || org.markup.hideRates === true) return true;
+    }
+    return false;
+}
+
+/**
+ * Check whether automated WhatsApp notifications are enabled for an organization.
+ * Defaults to true for all existing organizations unless explicitly disabled.
+ * @param {object|null} org
+ * @returns {boolean}
+ */
+function isOrganizationWhatsappEnabled(org) {
+    if (!org || typeof org !== 'object') return true;
+    if (org.enableWhatsappNotifications === false) return false;
+    if (org.allowedCarriers && typeof org.allowedCarriers === 'object' && !Array.isArray(org.allowedCarriers)) {
+        if (org.allowedCarriers.enableWhatsappNotifications === false) return false;
+    }
+    if (org.markup && typeof org.markup === 'object') {
+        if (org.markup.enableWhatsappNotifications === false) return false;
+    }
+    return true;
+}
+
+/**
+ * Check whether a user must have all shipment rates and billing figures suppressed.
+ * Platform roles are never suppressed.
+ * @param {object|null} user
+ * @param {object|null} [org]
+ * @returns {boolean}
+ */
+function isUserRateSuppressed(user, org = null) {
+    if (!user) return false;
+    const role = String(user.role || '').trim().toLowerCase();
+    if (isPlatformRole(role)) return false;
+    if (role === 'gov_client') return true;
+    return isOrganizationRateSuppressed(org || user.organization);
+}
+
+/**
+ * Redacts all rate, charge, cost, margin, and billing receipt fields from a shipment object in-place.
+ * Preserves operational fields, customs declared values, AWB, and Commercial Customs Invoice.
+ * @param {object} shipment
+ * @returns {object}
+ */
+function redactShipmentRates(shipment) {
+    if (!shipment || typeof shipment !== 'object') return shipment;
+
+    shipment.price = null;
+    shipment.costPrice = null;
+    shipment.estimatedCost = null;
+    shipment.actualCost = null;
+    shipment.markup = null;
+    shipment.markupAmount = null;
+    shipment.totalCharge = null;
+    shipment.totalPaid = null;
+    shipment.remainingBalance = null;
+    shipment.paid = null;
+    shipment.financeHold = null;
+    shipment.paymentBreakdown = null;
+    shipment.codAmount = null;
+    shipment.codCollectedAmount = null;
+
+    if (shipment.pricingSnapshot && typeof shipment.pricingSnapshot === 'object') {
+        shipment.pricingSnapshot = {
+            isTest: Boolean(shipment.pricingSnapshot.isTest),
+            environment: shipment.pricingSnapshot.environment || (shipment.pricingSnapshot.isTest ? 'test' : 'production'),
+            ...(shipment.pricingSnapshot.carrierWeight !== undefined ? { carrierWeight: shipment.pricingSnapshot.carrierWeight } : {}),
+            ...(shipment.pricingSnapshot.carrierPieces !== undefined ? { carrierPieces: shipment.pricingSnapshot.carrierPieces } : {}),
+            totalPrice: null,
+            carrierRate: null,
+            markup: null,
+            baseRate: null,
+            optionalServices: [],
+            optionalServicesTotal: null
+        };
+    }
+
+    if (shipment.organization && typeof shipment.organization === 'object') {
+        shipment.organization = redactOrganizationFinancials(shipment.organization);
+    }
+
+    if (Array.isArray(shipment.documents)) {
+        shipment.documents = shipment.documents.filter(doc => {
+            const type = String(doc?.type || '').toLowerCase();
+            return type !== 'target_shipment_receipt' && type !== 'internal_cost_receipt' && type !== 'receipt';
+        });
+    } else if (shipment.documents && typeof shipment.documents === 'object') {
+        shipment.documents = { ...shipment.documents };
+        delete shipment.documents.receiptUrl;
+        delete shipment.documents.target_shipment_receipt;
+        delete shipment.documents.targetShipmentReceipt;
+        delete shipment.documents.targetShipmentReceiptUrl;
+        delete shipment.documents.internalCostReceipt;
+        delete shipment.documents.internalCostReceiptUrl;
+        if (Array.isArray(shipment.documents.files)) {
+            shipment.documents.files = shipment.documents.files.filter(doc => {
+                const type = String(doc?.type || '').toLowerCase();
+                return type !== 'target_shipment_receipt' && type !== 'internal_cost_receipt' && type !== 'receipt';
+            });
+        }
+    }
+
+    return shipment;
+}
+
+/**
+ * Redacts financial balance, credit limit, and markup fields from an organization object.
+ * @param {object} org
+ * @returns {object}
+ */
+function redactOrganizationFinancials(org) {
+    if (!org || typeof org !== 'object') return org;
+    const clone = { ...org };
+    clone.balance = null;
+    clone.creditLimit = null;
+    clone.unappliedBalance = null;
+    clone.markup = null;
+    return clone;
+}
+
+/**
+ * Redacts financial, credit limit, and pricing policy fields from a user profile object.
+ * @param {object} userObj
+ * @returns {object}
+ */
+function redactUserFinancials(userObj) {
+    if (!userObj || typeof userObj !== 'object') return userObj;
+    userObj.creditLimit = null;
+    userObj.markup = null;
+    userObj.optionalServiceMarkup = null;
+    if (userObj.agentPolicy && typeof userObj.agentPolicy === 'object') {
+        userObj.agentPolicy = { ...userObj.agentPolicy };
+        delete userObj.agentPolicy.markupOverride;
+        delete userObj.agentPolicy.optionalServiceMarkup;
+        delete userObj.agentPolicy.carrierPricing;
+    }
+    if (userObj.carrierConfig && typeof userObj.carrierConfig === 'object') {
+        userObj.carrierConfig = { ...userObj.carrierConfig };
+        delete userObj.carrierConfig.pricingByCarrier;
+    }
+    if (userObj.organization && typeof userObj.organization === 'object') {
+        userObj.organization = redactOrganizationFinancials(userObj.organization);
+    }
+    return userObj;
+}
+
 module.exports = {
     CAPABILITIES,
     ROLE_CAPABILITIES,
@@ -228,4 +395,10 @@ module.exports = {
     isPlatformRole,
     isOrgRole,
     isCompanyManagerRole: (role) => COMPANY_MANAGER_ROLES.includes(role),
+    isOrganizationRateSuppressed,
+    isOrganizationWhatsappEnabled,
+    isUserRateSuppressed,
+    redactShipmentRates,
+    redactOrganizationFinancials,
+    redactUserFinancials,
 };

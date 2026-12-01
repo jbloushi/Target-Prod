@@ -3,10 +3,43 @@ const router = express.Router();
 const financeController = require('../controllers/finance.controller');
 const authController = require('../controllers/auth.controller');
 const { authorize, authorizeAny } = require('../middleware/authorize.middleware');
+const { isUserRateSuppressed, isPlatformRole } = require('../middleware/rbac.policy');
+const { prisma } = require('../config/database');
 const { requireIdempotency } = require('../middleware/idempotency.middleware');
 
 // All finance routes require authentication
 router.use(authController.protect);
+
+// Block financial and rate endpoints for gov_client and rate-suppressed organization users
+router.use(async (req, res, next) => {
+    try {
+        if (!req.user || isPlatformRole(req.user.role)) return next();
+        if (isUserRateSuppressed(req.user)) {
+            return res.status(403).json({
+                success: false,
+                error: 'Financial and rate data is disabled for this account'
+            });
+        }
+        if (req.user.organizationId && !req.user.organization) {
+            const org = await prisma.organization?.findUnique?.({
+                where: { id: req.user.organizationId },
+                select: { id: true, type: true, allowedCarriers: true, markup: true }
+            });
+            if (org) {
+                req.user.organization = org;
+                if (isUserRateSuppressed(req.user, org)) {
+                    return res.status(403).json({
+                        success: false,
+                        error: 'Financial and rate data is disabled for this account'
+                    });
+                }
+            }
+        }
+        return next();
+    } catch (_) {
+        return next();
+    }
+});
 
 // User Routes (self-service balance/ledger - available to all authenticated users)
 router.get('/balance', financeController.getBalance);

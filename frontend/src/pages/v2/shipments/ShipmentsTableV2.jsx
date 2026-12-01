@@ -448,52 +448,50 @@ export const ShipmentsTableV2 = ({
                                                             </span>
                                                         </button>
 
-                                                        {canViewDocuments && (
-                                                            <>
-                                                                <button
-                                                                    type="button"
-                                                                    role="menuitem"
-                                                                    onClick={() => {
-                                                                        setOpenActionRowId(null);
-                                                                        onDownloadLabel(s);
-                                                                    }}
-                                                                    className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
-                                                                >
-                                                                    <span
-                                                                        className="material-symbols-outlined text-sm"
-                                                                        aria-hidden="true"
-                                                                    >
-                                                                        print
-                                                                    </span>
-                                                                    <span>
-                                                                        {isRTL
-                                                                            ? 'طباعة البوليصة'
-                                                                            : 'Print Waybill'}
-                                                                    </span>
-                                                                </button>
+                                                        <button
+                                                            type="button"
+                                                            role="menuitem"
+                                                            onClick={() => {
+                                                                setOpenActionRowId(null);
+                                                                onDownloadLabel(s);
+                                                            }}
+                                                            className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                                                        >
+                                                            <span
+                                                                className="material-symbols-outlined text-sm"
+                                                                aria-hidden="true"
+                                                            >
+                                                                {canViewDocuments ? 'print' : 'qr_code_2'}
+                                                            </span>
+                                                            <span>
+                                                                {canViewDocuments
+                                                                    ? (isRTL ? 'طباعة البوليصة' : 'Print Waybill')
+                                                                    : (isRTL ? 'طباعة بوليصة QR' : 'Print Target Hub QR')}
+                                                            </span>
+                                                        </button>
 
-                                                                <button
-                                                                    type="button"
-                                                                    role="menuitem"
-                                                                    onClick={() => {
-                                                                        setOpenActionRowId(null);
-                                                                        onOpenInvoice(s);
-                                                                    }}
-                                                                    className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                                                        {canViewDocuments && (
+                                                            <button
+                                                                type="button"
+                                                                role="menuitem"
+                                                                onClick={() => {
+                                                                    setOpenActionRowId(null);
+                                                                    onOpenInvoice(s);
+                                                                }}
+                                                                className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                                                            >
+                                                                <span
+                                                                    className="material-symbols-outlined text-sm"
+                                                                    aria-hidden="true"
                                                                 >
-                                                                    <span
-                                                                        className="material-symbols-outlined text-sm"
-                                                                        aria-hidden="true"
-                                                                    >
-                                                                        receipt
-                                                                    </span>
-                                                                    <span>
-                                                                        {isRTL
-                                                                            ? 'الفاتورة الجمركية'
-                                                                            : 'Commercial Invoice'}
-                                                                    </span>
-                                                                </button>
-                                                            </>
+                                                                    receipt
+                                                                </span>
+                                                                <span>
+                                                                    {isRTL
+                                                                        ? 'الفاتورة الجمركية'
+                                                                        : 'Commercial Invoice'}
+                                                                </span>
+                                                            </button>
                                                         )}
 
                                                         {canApproveShipments && (

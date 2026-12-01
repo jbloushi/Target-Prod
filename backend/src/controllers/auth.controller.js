@@ -4,6 +4,7 @@ const jwt = require('jsonwebtoken');
 const logger = require('../utils/logger');
 const { hashPassword, comparePassword, generateUserApiKey } = require('../utils/security');
 const { getAuthToken, setAuthCookie, clearAuthCookie, isTrustedBrowserOrigin } = require('../utils/authCookies');
+const { isUserRateSuppressed, redactUserFinancials } = require('../middleware/rbac.policy');
 
 /**
  * Signs a JWT token for the given user ID
@@ -31,6 +32,10 @@ const createSendToken = (user, statusCode, res) => {
     delete user.apiKeyHash;
     delete user.otp;
     delete user.chatwootAccessToken;
+
+    if (isUserRateSuppressed(user, user.organization)) {
+        redactUserFinancials(user);
+    }
 
     setAuthCookie(res, token);
     res.status(statusCode).json({
@@ -120,7 +125,8 @@ exports.login = async (req, res) => {
         // In Prisma, we pull the password explicitly if we want it, 
         // but here we just find the user.
         const user = await prisma.user.findUnique({
-            where: { email: email.toLowerCase() }
+            where: { email: email.toLowerCase() },
+            include: { organization: true }
         });
 
         if (!user) {
@@ -300,7 +306,8 @@ exports.verifyOtp = async (req, res) => {
 
         // Find verified user
         const user = await prisma.user.findUnique({
-            where: { id: record.userId }
+            where: { id: record.userId },
+            include: { organization: true }
         });
 
         if (!user) {
@@ -348,6 +355,15 @@ exports.protect = async (req, res, next) => {
         const currentUser = await prisma.user.findUnique({
             where: { id: decoded.id },
             include: {
+                organization: {
+                    select: {
+                        id: true,
+                        name: true,
+                        type: true,
+                        allowedCarriers: true,
+                        markup: true
+                    }
+                },
                 accessScopes: {
                     where: { active: true },
                     select: {
@@ -437,7 +453,7 @@ exports.getAllUsers = async (req, res) => {
     try {
         const users = await prisma.user.findMany({
             where: {
-                role: { in: ['org_agent', 'org_manager'] }
+                role: { in: ['org_agent', 'org_manager', 'gov_client'] }
             },
             select: {
                 id: true,
@@ -463,7 +479,7 @@ exports.getClients = async (req, res) => {
     try {
         const clients = await prisma.user.findMany({
             where: {
-                role: { in: ['org_agent', 'org_manager', 'client'] }
+                role: { in: ['org_agent', 'org_manager', 'client', 'gov_client'] }
             },
             select: {
                 id: true,

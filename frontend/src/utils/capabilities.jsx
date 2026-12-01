@@ -136,10 +136,50 @@ const ROLE_CAPABILITIES = Object.freeze({
         CAPABILITIES.GENERATE_API_KEY,
         CAPABILITIES.VIEW_INVOICES,
     ],
+    gov_client: [
+        CAPABILITIES.CREATE_SHIPMENTS,
+        CAPABILITIES.BOOK_CARRIERS,
+        CAPABILITIES.VIEW_OWN_SHIPMENTS,
+        CAPABILITIES.VIEW_DOCUMENTS,
+        CAPABILITIES.GENERATE_API_KEY,
+    ],
 });
 
 export const PLATFORM_ROLES = Object.freeze(['admin', 'accounting', 'manager', 'staff']);
-export const ORG_ROLES = Object.freeze(['org_manager', 'org_agent', 'client']);
+export const ORG_ROLES = Object.freeze(['org_manager', 'org_agent', 'client', 'gov_client']);
+
+/**
+ * Check if an organization has shipment rate suppression enabled.
+ * @param {object|null} org
+ * @returns {boolean}
+ */
+export function isOrganizationRateSuppressed(org) {
+    if (!org || typeof org !== 'object') return false;
+    if (String(org.type || '').trim().toUpperCase() === 'GOVERNMENT') return true;
+    if (org.suppressRates === true || org.hideRates === true) return true;
+    if (org.allowedCarriers && typeof org.allowedCarriers === 'object' && !Array.isArray(org.allowedCarriers)) {
+        if (org.allowedCarriers.suppressRates === true || org.allowedCarriers.hideRates === true) return true;
+    }
+    if (org.markup && typeof org.markup === 'object') {
+        if (org.markup.suppressRates === true || org.markup.hideRates === true) return true;
+    }
+    return false;
+}
+
+/**
+ * Check if a user must have all shipment rates and billing figures suppressed.
+ * Platform roles are never suppressed.
+ * @param {object|null} user
+ * @param {object|null} [org]
+ * @returns {boolean}
+ */
+export function isUserRateSuppressed(user, org = null) {
+    if (!user) return false;
+    const role = String(user.role || '').trim().toLowerCase();
+    if (isPlatformRole(role)) return false;
+    if (role === 'gov_client') return true;
+    return isOrganizationRateSuppressed(org || user.organization);
+}
 
 /**
  * Check if a role is a platform-level role (can see all orgs).

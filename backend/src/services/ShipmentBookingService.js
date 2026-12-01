@@ -8,6 +8,7 @@ const financeLedgerService = require('./financeLedger.service');
 const { getAssignedShippingAccess, normalizeCarrier } = require('./shippingAccess.service');
 const { validateMinimumShipmentFields, buildValidationError, normalizeCarrierCode } = require('./carrierMinimumValidation.service');
 const diagnosticAttemptLog = require('./diagnosticAttemptLog.service');
+const { isUserRateSuppressed, redactShipmentRates } = require('../middleware/rbac.policy');
 
 const TERMINAL_UNBOOKABLE_STATUSES = new Set(['cancelled', 'delivered', 'returned', 'rto_in_transit']);
 
@@ -264,8 +265,17 @@ class ShipmentBookingService {
         const price = shipment.pricingSnapshot?.totalPrice ?? shipment.price ?? 0;
         const shipmentCurrency = shipment.currency || shipment.pricingSnapshot?.currency || (carrierCode === 'OTE' ? 'AED' : 'KWD');
 
+        const isTest = shipment.pricingSnapshot?.isTest === true ||
+                       shipment.pricingSnapshot?.environment === 'test' ||
+                       shipment.isTest === true ||
+                       shipment.environment === 'test' ||
+                       (shipment.metadata && (shipment.metadata.isTest === true || shipment.metadata.environment === 'test'));
+
         // Financial Gate: Credit Check against net available credit: creditLimit - netAR (F4)
-        const isBypassRole = ['admin', 'staff', 'accounting'].includes(String(bookingUserRole || payingUser?.role || '').toLowerCase());
+        const isBypassRole =
+            isTest ||
+            ['admin', 'staff', 'accounting', 'gov_client'].includes(String(bookingUserRole || payingUser?.role || '').toLowerCase()) ||
+            isUserRateSuppressed(payingUser, organization);
         if (!isBypassRole && organizationId) {
             let org = organization;
             if (!org || org.balance === undefined || org.unappliedBalance === undefined || org.creditLimit === undefined || !org.currency) {
@@ -551,7 +561,26 @@ class ShipmentBookingService {
             }
 
             // Atomic DB Transaction (DB-01): Persist shipment status update + financial ledger entries together
+            const isTestBooking = Boolean(
+                freshShipment.pricingSnapshot?.isTest === true ||
+                freshShipment.pricingSnapshot?.environment === 'test' ||
+                shipment.pricingSnapshot?.isTest === true ||
+                shipment.pricingSnapshot?.environment === 'test' ||
+                shipment.isTest === true ||
+                shipment.environment === 'test'
+            );
             const executeBookingCommit = async (tx) => {
+                if (isTestBooking) {
+                    updateData.price = 0;
+                    updateData.costPrice = 0;
+                    updateData.markupAmount = 0;
+                    updateData.remainingBalance = 0;
+                    return await tx.shipment.update({
+                        where: { id: shipment.id },
+                        data: updateData
+                    });
+                }
+
                 const preFinalPrice = updateData.pricingSnapshot?.totalPrice ?? freshShipment.pricingSnapshot?.totalPrice ?? freshShipment.price ?? 0;
                 const preCarrierCost = updateData.pricingSnapshot?.carrierRate ?? freshShipment.pricingSnapshot?.carrierRate ?? freshShipment.costPrice ?? 0;
                 const rawMarkup = updateData.pricingSnapshot?.markup ?? freshShipment.pricingSnapshot?.markup ?? freshShipment.markupAmount ?? null;
@@ -703,13 +732,16 @@ class ShipmentBookingService {
             // Dispatch webhook and chatwoot notification
             try {
                 const WebhookDispatcher = require('./WebhookDispatcher');
+                const webhookShipmentPayload = isUserRateSuppressed(payingUser, organization)
+                    ? redactShipmentRates({ ...finalizedShipment })
+                    : finalizedShipment;
                 WebhookDispatcher.dispatch('shipment.booked', finalizedShipment.organizationId, {
                     trackingNumber: finalizedShipment.trackingNumber,
                     carrierCode: finalizedShipment.carrierCode,
                     carrierShipmentId,
                     carrierTrackingNumber,
                     status: 'booked',
-                    shipment: finalizedShipment
+                    shipment: webhookShipmentPayload
                 });
             } catch (whErr) {
                 logger.debug(`[ShipmentBookingService] Webhook dispatch error: ${whErr.message}`);
@@ -980,14 +1012,15 @@ class ShipmentBookingService {
         snapshot.optionalServicesTotal = Number(optionalServicesTotal.toFixed(3));
         snapshot.totalPrice = Number(new Decimal(snapshot.totalPrice).plus(optionalServicesTotal).toFixed(3));
 
+        shipment.pricingSnapshot = snapshot;
         await prisma.shipment.update({
             where: { id: shipment.id },
             data: {
                 pricingSnapshot: snapshot,
-                price: snapshot.totalPrice,
-                costPrice: snapshot.carrierRate,
-                markupAmount: snapshot.markup,
-                remainingBalance: shipment.paid
+                price: isTest ? 0 : snapshot.totalPrice,
+                costPrice: isTest ? 0 : snapshot.carrierRate,
+                markupAmount: isTest ? 0 : snapshot.markup,
+                remainingBalance: (isTest || shipment.paid)
                     ? 0
                     : Math.max(0, Number((Number(snapshot.totalPrice || 0) - Number(shipment.totalPaid || 0)).toFixed(4)))
             }

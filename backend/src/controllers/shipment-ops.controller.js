@@ -9,7 +9,7 @@ const logger = require('../utils/logger');
 const path = require('path');
 const fs = require('fs');
 const { SHIPMENT_STATUSES, MANUAL_SHIPMENT_STATUSES } = require('../constants/statusConstants');
-const { canUpdateShipmentStatus, isManualShipment, compactHistory } = require('./shipment.helpers');
+const { canUpdateShipmentStatus, isInternalShipment, compactHistory } = require('./shipment.helpers');
 const { canAccessShipment } = require('../middleware/authorize.middleware');
 const chatwootNotificationService = require('../services/chatwootNotificationService');
 const ShipmentLifecycleService = require('../services/ShipmentLifecycleService');
@@ -43,7 +43,7 @@ exports.updateShipmentStatus = async (req, res) => {
         if (!shipment) return res.status(404).json({ success: false, error: 'Shipment not found' });
         if (!canAccessShipment(req, shipment)) return res.status(403).json({ success: false, error: 'Permission denied' });
 
-        if (isManualShipment(shipment) && !MANUAL_SHIPMENT_STATUSES.includes(status)) {
+        if (isInternalShipment(shipment) && !MANUAL_SHIPMENT_STATUSES.includes(status)) {
             return res.status(400).json({ success: false, error: `Invalid manual shipment status '${status}'. Valid: ${MANUAL_SHIPMENT_STATUSES.join(', ')}` });
         }
 
@@ -51,11 +51,17 @@ exports.updateShipmentStatus = async (req, res) => {
             return res.status(403).json({ success: false, error: 'Permission denied to update shipment status' });
         }
 
+        const actorName = req.user?.name || req.user?.email || 'Operations Staff';
+        const actorRole = req.user?.role || 'staff';
+        const actorId = req.user?.id || null;
         const history = Array.isArray(shipment.history) ? shipment.history : [];
         const newHistoryEntry = {
             location: shipment.currentLocation,
             status,
-            description: description || `Status updated to ${status} by ${req.user.name}`,
+            description: description ? `${description} (by ${actorName})` : `Status updated to ${status} by ${actorName}`,
+            author: actorName,
+            authorId: actorId,
+            authorRole: actorRole,
             source: 'platform',
             timestamp: new Date()
         };
@@ -67,6 +73,28 @@ exports.updateShipmentStatus = async (req, res) => {
                 history: compactHistory([...history, newHistoryEntry])
             }
         });
+
+        // Record persistent audit log for the status change
+        try {
+            await prisma.shipmentAuditLog.create({
+                data: {
+                    shipmentId: shipment.id,
+                    trackingNumber: shipment.trackingNumber,
+                    actorType: (actorRole || 'ADMIN').toUpperCase(),
+                    actorId,
+                    actorName,
+                    action: 'STATUS_UPDATED',
+                    fieldChanges: {
+                        oldStatus: shipment.status,
+                        newStatus: status,
+                        reason: description || null
+                    },
+                    ipAddress: req.ip || req.headers?.['x-forwarded-for'] || null
+                }
+            });
+        } catch (auditErr) {
+            logger.warn(`[AuditLog Warning] Failed to record status change audit log for ${shipment.trackingNumber}: ${auditErr.message}`);
+        }
 
         try {
             const jobQueue = require('../services/queue/jobQueue');
@@ -338,6 +366,11 @@ exports.serveDocument = async (req, res) => {
 
         if (!isStaff && !isMember) {
             return res.status(403).json({ success: false, error: 'Unauthorized to view documents for this shipment' });
+        }
+
+        const { isUserRateSuppressed } = require('../middleware/rbac.policy');
+        if (isUserRateSuppressed(user) && /receipt/i.test(String(filename || ''))) {
+            return res.status(403).json({ success: false, error: 'Shipment rate receipts are disabled for this account' });
         }
 
         // Prevent path traversal: reject any filename containing directory separators or dots

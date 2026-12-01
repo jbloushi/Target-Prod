@@ -141,13 +141,13 @@ const AppRoutes = () => {
 
         <Route element={<Layout />}>
           <Route path="dashboard" element={
-            <ProtectedRoute allowedRoles={['admin', 'staff', 'client', 'manager', 'accounting', 'org_manager', 'org_agent']}>
+            <ProtectedRoute allowedRoles={['admin', 'staff', 'client', 'manager', 'accounting', 'org_manager', 'org_agent', 'gov_client']}>
               <DashboardPage />
             </ProtectedRoute>
           } />
 
           <Route path="dashboard-v2" element={
-            <ProtectedRoute allowedRoles={['admin', 'staff', 'client', 'manager', 'accounting', 'org_manager', 'org_agent']}>
+            <ProtectedRoute allowedRoles={['admin', 'staff', 'client', 'manager', 'accounting', 'org_manager', 'org_agent', 'gov_client']}>
               <DashboardV2Page />
             </ProtectedRoute>
           } />
@@ -227,13 +227,13 @@ const AppRoutes = () => {
           } />
 
           <Route path="shipments" element={
-            <ProtectedRoute allowedRoles={['admin', 'staff', 'client', 'manager', 'accounting', 'org_manager', 'org_agent']}>
+            <ProtectedRoute allowedRoles={['admin', 'staff', 'client', 'manager', 'accounting', 'org_manager', 'org_agent', 'gov_client']}>
               <ShipmentsPage />
             </ProtectedRoute>
           } />
 
           <Route path="shipments-v2" element={
-            <ProtectedRoute allowedRoles={['admin', 'staff', 'client', 'manager', 'accounting', 'org_manager', 'org_agent']}>
+            <ProtectedRoute allowedRoles={['admin', 'staff', 'client', 'manager', 'accounting', 'org_manager', 'org_agent', 'gov_client']}>
               <ShipmentsV2Page />
             </ProtectedRoute>
           } />
@@ -243,14 +243,14 @@ const AppRoutes = () => {
 
           {/* Protected Client/Staff Routes */}
           <Route path="create" element={
-            <ProtectedRoute allowedRoles={['admin', 'staff', 'client', 'manager', 'accounting', 'org_manager', 'org_agent']}>
+            <ProtectedRoute allowedRoles={['admin', 'staff', 'client', 'manager', 'accounting', 'org_manager', 'org_agent', 'gov_client']}>
               <ShipmentWizardV2 />
             </ProtectedRoute>
           } />
 
           {/* Correct mapping for 'New Shipment' button in ShipmentsPage */}
           <Route path="create-shipment" element={
-            <ProtectedRoute allowedRoles={['admin', 'staff', 'client', 'manager', 'accounting', 'org_manager', 'org_agent']}>
+            <ProtectedRoute allowedRoles={['admin', 'staff', 'client', 'manager', 'accounting', 'org_manager', 'org_agent', 'gov_client']}>
               <ShipmentWizardV2 />
             </ProtectedRoute>
           } />
@@ -258,35 +258,35 @@ const AppRoutes = () => {
 
           <Route path="tracking/:trackingNumber" element={<RedirectToShipment />} />
           <Route path="tracking" element={
-            <ProtectedRoute allowedRoles={['admin', 'staff', 'client', 'manager', 'accounting', 'org_manager', 'org_agent']}>
+            <ProtectedRoute allowedRoles={['admin', 'staff', 'client', 'manager', 'accounting', 'org_manager', 'org_agent', 'gov_client']}>
               <TrackingLandingPage />
             </ProtectedRoute>
           } />
           {/* Explicit New Shipment aliases */}
           <Route path="shipment/new" element={<Navigate to="/create" replace />} />
           <Route path="shipment/new-v2" element={
-            <ProtectedRoute allowedRoles={['admin', 'staff', 'client', 'manager', 'accounting', 'org_manager', 'org_agent']}>
+            <ProtectedRoute allowedRoles={['admin', 'staff', 'client', 'manager', 'accounting', 'org_manager', 'org_agent', 'gov_client']}>
               <ShipmentWizardV2Cockpit />
             </ProtectedRoute>
           } />
           <Route path="shipments/new" element={<Navigate to="/create" replace />} />
           <Route path="shipment/:trackingNumber" element={
-            <ProtectedRoute allowedRoles={['admin', 'staff', 'client', 'manager', 'accounting', 'org_manager', 'org_agent']}>
+            <ProtectedRoute allowedRoles={['admin', 'staff', 'client', 'manager', 'accounting', 'org_manager', 'org_agent', 'gov_client']}>
               <ShipmentDetailsPage />
             </ProtectedRoute>
           } />
           <Route path="shipment-v2/:trackingNumber" element={
-            <ProtectedRoute allowedRoles={['admin', 'staff', 'client', 'manager', 'accounting', 'org_manager', 'org_agent']}>
+            <ProtectedRoute allowedRoles={['admin', 'staff', 'client', 'manager', 'accounting', 'org_manager', 'org_agent', 'gov_client']}>
               <ShipmentDetailsV2Page />
             </ProtectedRoute>
           } />
           <Route path="shipment-v2/:trackingNumber/edit" element={
-            <ProtectedRoute allowedRoles={['admin', 'staff', 'client', 'manager', 'accounting', 'org_manager', 'org_agent']}>
+            <ProtectedRoute allowedRoles={['admin', 'staff', 'client', 'manager', 'accounting', 'org_manager', 'org_agent', 'gov_client']}>
               <ShipmentWizardV2Cockpit />
             </ProtectedRoute>
           } />
           <Route path="shipment/:trackingNumber/edit" element={
-            <ProtectedRoute allowedRoles={['admin', 'staff', 'client', 'org_manager', 'org_agent']}>
+            <ProtectedRoute allowedRoles={['admin', 'staff', 'client', 'org_manager', 'org_agent', 'gov_client']}>
               <ShipmentWizardV2 />
             </ProtectedRoute>
           } />
@@ -379,28 +379,28 @@ const AppRoutes = () => {
           <Route path="messages" element={<Navigate to="/support" replace />} />
           <Route path="notifications" element={<InConstructionPage title="Notifications" description="System alerts and updates." />} />
           <Route path="notifications-v2" element={
-            <ProtectedRoute allowedRoles={['admin', 'staff', 'client', 'driver', 'manager', 'accounting', 'org_manager', 'org_agent']}>
+            <ProtectedRoute allowedRoles={['admin', 'staff', 'client', 'driver', 'manager', 'accounting', 'org_manager', 'org_agent', 'gov_client']}>
               <ModuleHubV2Page module="notifications" />
             </ProtectedRoute>
           } />
 
           <Route path="settings" element={
-            <ProtectedRoute allowedRoles={['admin', 'staff', 'client', 'driver', 'manager', 'accounting', 'org_manager', 'org_agent']}>
+            <ProtectedRoute allowedRoles={['admin', 'staff', 'client', 'driver', 'manager', 'accounting', 'org_manager', 'org_agent', 'gov_client']}>
               <SettingsPage />
             </ProtectedRoute>
           } />
           <Route path="settings-v2" element={
-            <ProtectedRoute allowedRoles={['admin', 'staff', 'client', 'driver', 'manager', 'accounting', 'org_manager', 'org_agent']}>
+            <ProtectedRoute allowedRoles={['admin', 'staff', 'client', 'driver', 'manager', 'accounting', 'org_manager', 'org_agent', 'gov_client']}>
               <SettingsV2Page />
             </ProtectedRoute>
           } />
           <Route path="address-book" element={
-            <ProtectedRoute allowedRoles={['admin', 'staff', 'client', 'manager', 'accounting', 'org_manager', 'org_agent']}>
+            <ProtectedRoute allowedRoles={['admin', 'staff', 'client', 'manager', 'accounting', 'org_manager', 'org_agent', 'gov_client']}>
               <AddressBookPage />
             </ProtectedRoute>
           } />
           <Route path="address-book-v2" element={
-            <ProtectedRoute allowedRoles={['admin', 'staff', 'client', 'manager', 'accounting', 'org_manager', 'org_agent']}>
+            <ProtectedRoute allowedRoles={['admin', 'staff', 'client', 'manager', 'accounting', 'org_manager', 'org_agent', 'gov_client']}>
               <AddressBookV2Page />
             </ProtectedRoute>
           } />

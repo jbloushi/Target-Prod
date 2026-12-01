@@ -8,7 +8,7 @@ import { useLanguage } from '../context/LanguageContext';
 import { STATUS_CONFIG } from '../tokens/kineticHorizon';
 import { getRoleLabel } from '../utils/roleLabels';
 import { organizationService } from '../services/api';
-import { CAPABILITIES, hasCapability } from '../utils/capabilities';
+import { CAPABILITIES, hasCapability, isUserRateSuppressed } from '../utils/capabilities';
 import VolumeBarChart from '../components/charts/VolumeBarChart';
 import TradeLaneBarChart from '../components/charts/TradeLaneBarChart';
 import CarrierNetworkHealth from '../components/CarrierNetworkHealth';
@@ -79,11 +79,12 @@ const DashboardPage = () => {
     
     // User Role Hierarchy Analysis
     const userRole = user?.role || 'staff';
+    const isRateSuppressed = isUserRateSuppressed(user);
     const isSuperadmin = userRole === 'admin';
     const isTargetOwner = userRole === 'manager';
     const isTargetAccounting = userRole === 'accounting';
     const isTargetManagement = ['admin', 'manager', 'accounting', 'staff'].includes(userRole);
-    const isClientUser = ['org_manager', 'org_agent', 'client'].includes(userRole);
+    const isClientUser = ['org_manager', 'org_agent', 'client', 'gov_client'].includes(userRole);
     const canViewFinancials = ['admin', 'manager', 'accounting'].includes(userRole);
     const canViewCostData = hasCapability(userRole, CAPABILITIES.VIEW_COST_DATA);
 
@@ -1193,7 +1194,7 @@ const DashboardPage = () => {
                                 <span className="text-base-content/70">{isRTL ? 'اسم الشركة:' : 'Organization:'}</span>
                                 <span className="text-base-content font-extrabold truncate max-w-[180px]">{activeOrg.name}</span>
                             </div>
-                            {(canViewFinancials || isClientUser) && (
+                            {((canViewFinancials || isClientUser) && !isRateSuppressed) && (
                                 <>
                                     <div className="flex justify-between items-center font-bold">
                                         <span className="text-base-content/70">{isRTL ? 'الرصيد القائم:' : 'Ledger Balance:'}</span>
@@ -1212,7 +1213,7 @@ const DashboardPage = () => {
                         </div>
 
                         <div className="mt-3 flex gap-2">
-                            {(canViewFinancials || isClientUser) && (
+                            {((canViewFinancials || isClientUser) && !isRateSuppressed) && (
                                 <button onClick={() => navigate('/finance')} className="btn btn-outline btn-xs flex-1 rounded-lg font-bold">
                                     {isRTL ? 'كشف الحساب' : 'Statement (PDF)'}
                                 </button>
