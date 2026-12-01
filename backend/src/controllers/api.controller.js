@@ -386,10 +386,24 @@ exports.createShipment = async (req, res) => {
         const bookingPrice = isOteCarrier
             ? Number(otePolicy?.fixedFee ?? 25)
             : Number(pricingSnapshot?.totalPrice || result.totalPrice || 0);
-        const carrierCost = Number(pricingSnapshot?.carrierRate ?? result.costPrice ?? result.carrierRate ?? 0);
-        const markupAmount = pricingSnapshot?.markup !== undefined && pricingSnapshot?.markup !== null
-            ? Number(pricingSnapshot.markup)
-            : (bookingPrice > 0 && carrierCost > 0 ? Number((bookingPrice - carrierCost).toFixed(3)) : null);
+        const rateCardCost = pricingSnapshot?.rateCardCost ?? null;
+        const carrierQuotedCost = pricingSnapshot?.carrierQuotedCost
+            ?? (result.costPrice !== undefined && result.costPrice !== null ? Number(result.costPrice) : (result.carrierRate !== undefined && result.carrierRate !== null ? Number(result.carrierRate) : null));
+        const isSellingOrFixed = pricingSnapshot?.markupBasis === 'SELLING_PRICE'
+            || pricingSnapshot?.markupBasis === 'FIXED_FEE'
+            || pricingSnapshot?.pricingMode === 'SELLING_PRICE'
+            || isOteCarrier;
+        const carrierCost = carrierQuotedCost != null
+            ? Number(carrierQuotedCost)
+            : (rateCardCost != null
+                ? Number(rateCardCost)
+                : (!isSellingOrFixed ? Number(pricingSnapshot?.carrierRate ?? 0) : 0));
+        const costStatus = carrierQuotedCost != null
+            ? 'QUOTED'
+            : (rateCardCost != null ? 'ESTIMATED_TARIFF' : (carrierCost > 0 ? 'QUOTED' : 'UNESTIMATED'));
+        const markupAmount = carrierCost > 0 && bookingPrice > 0
+            ? Number((bookingPrice - carrierCost).toFixed(3))
+            : (pricingSnapshot?.markup !== undefined && pricingSnapshot?.markup !== null ? Number(pricingSnapshot.markup) : null);
         const billingCurrency = isOteCarrier ? (otePolicy?.currency || 'KWD') : (pricingSnapshot?.currency || 'KWD');
 
         // Post-rate verification for autoBook if preBookingPrice was zero
@@ -510,6 +524,9 @@ exports.createShipment = async (req, res) => {
             })),
             items: normalized.items,
             price: bookingPrice,
+            ...(rateCardCost !== null ? { rateCardCost } : {}),
+            ...(carrierQuotedCost !== null ? { carrierQuotedCost } : {}),
+            costStatus,
             costPrice: carrierCost > 0 ? carrierCost : undefined,
             markupAmount: markupAmount !== null ? markupAmount : undefined,
             pricingSnapshot: pricingSnapshot || undefined,
@@ -804,16 +821,19 @@ exports.updateShipment = async (req, res) => {
             if (!quotes || quotes.length === 0) throw new Error('Re-rating failed');
 
             const selected = quotes.find(q => q.serviceCode === shipment.serviceCode) || quotes[0];
-            const { markup, source } = PricingService.resolveMarkup(shipment.user, shipment.user.organization, (tempState.carrierCode || 'DGR').toUpperCase());
-
             const ratingCarrier = (tempState.carrierCode || 'DGR').toUpperCase();
-            const policy = PricingService.resolveCarrierPricingPolicy(shipment.user, ratingCarrier, selected.currency || 'KWD');
-            const carrierRate = PricingService.applyCarrierBasePricePolicy(Number(selected.totalPrice), shipment.user, ratingCarrier, {
+            const quoted = PricingService.quoteShipment({
+                user: shipment.user,
+                organization: shipment.user?.organization,
+                carrierCode: ratingCarrier,
                 countryCode: tempState.destination?.countryCode || tempState.destination?.country,
                 packages: tempState.packages,
-                weight: tempState.weight
+                weight: tempState.weight,
+                serviceCode: shipment.serviceCode,
+                liveCarrierRate: Number(selected.totalPrice),
+                liveCarrierCurrency: selected.currency || 'KWD',
             });
-            finalSnapshot = PricingService.createSnapshot(carrierRate, markup, selected.currency || policy.currency || 'KWD', source);
+            finalSnapshot = quoted.snapshot;
             finalPrice = Number(finalSnapshot.totalPrice);
 
             // Audit Price Difference
@@ -860,6 +880,15 @@ exports.updateShipment = async (req, res) => {
                 origin: nextOrigin,
                 customer: nextCustomer,
                 price: finalPrice,
+                ...(finalSnapshot?.rateCardCost !== undefined && finalSnapshot?.rateCardCost !== null ? { rateCardCost: finalSnapshot.rateCardCost } : {}),
+                ...(finalSnapshot?.carrierQuotedCost !== undefined && finalSnapshot?.carrierQuotedCost !== null ? { carrierQuotedCost: finalSnapshot.carrierQuotedCost } : {}),
+                ...(criticalChanges ? {
+                    costPrice: finalSnapshot?.carrierQuotedCost ?? finalSnapshot?.rateCardCost ?? null,
+                    costStatus: finalSnapshot?.carrierQuotedCost != null ? 'QUOTED' : (finalSnapshot?.rateCardCost != null ? 'ESTIMATED_TARIFF' : 'UNESTIMATED'),
+                    markupAmount: (finalSnapshot?.carrierQuotedCost ?? finalSnapshot?.rateCardCost) != null
+                        ? Number((finalPrice - Number(finalSnapshot?.carrierQuotedCost ?? finalSnapshot?.rateCardCost)).toFixed(3))
+                        : finalSnapshot?.markup ?? shipment.markupAmount,
+                } : {}),
                 pricingSnapshot: finalSnapshot,
                 history: updatedHistory
             }
@@ -967,7 +996,22 @@ exports.getQuotation = async (req, res) => {
             : { pricingModel: 'STANDARD', fixedFee: null, currency: req.body.currency || 'KWD' };
         let rawRates = [];
 
-        if (policy?.pricingModel === 'RATE_CARD' && policy.rateCardId) {
+        const isOteCarrier = resolvedCarrierCode === 'OTE' || resolvedCarrierCode === 'OTE_KW';
+        if (policy?.pricingModel === 'FIXED_FEE' || (isOteCarrier && policy?.pricingModel !== 'RATE_CARD')) {
+            const fixedFee = Number(policy?.fixedFee ?? 25);
+            const feeCurrency = policy?.currency || req.body.currency || 'KWD';
+            rawRates = [{
+                serviceName: `${resolvedCarrierCode} Express`,
+                serviceCode: resolvedServiceCode || 'STD',
+                carrier: resolvedCarrierCode,
+                pricingModel: 'FIXED_FEE',
+                totalPrice: fixedFee,
+                currency: feeCurrency,
+                estimatedDelivery: new Date(Date.now() + 2 * 24 * 60 * 60 * 1000).toISOString()
+            }];
+        }
+
+        if (rawRates.length === 0 && policy?.pricingModel === 'RATE_CARD' && policy.rateCardId) {
             try {
                 const RateCardService = require('../services/RateCardService');
                 const countryCode = normalized.receiver?.countryCode || normalized.receiver?.country;
@@ -983,6 +1027,8 @@ exports.getQuotation = async (req, res) => {
                         serviceName: `DHL Express Worldwide (${rateCardResult.rateCardName})`,
                         serviceCode: resolvedServiceCode || 'P',
                         carrier: resolvedCarrierCode,
+                        pricingMode: rateCardResult.pricingMode,
+                        rateCardResult,
                         totalPrice: rateCardResult.totalPrice,
                         currency: rateCardResult.currency || 'KWD',
                         estimatedDelivery: new Date(Date.now() + 3 * 24 * 60 * 60 * 1000).toISOString()

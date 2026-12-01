@@ -169,13 +169,20 @@ exports.getQuotes = async (req, res) => {
             }
 
             const quoteCurrency = policy.currency || quote.currency || 'KWD';
-            const basePrice = PricingService.applyCarrierBasePricePolicy(quote.totalPrice, targetUser, carrierCode, {
+            const quoted = PricingService.quoteShipment({
+                user: targetUser,
+                organization: targetUser.organization,
+                carrierCode,
                 countryCode: req.body.receiver?.countryCode || req.body.receiver?.country,
+                weight: req.body.weight,
                 packages: req.body.packages,
-                weight: req.body.weight
+                serviceCode: quote.serviceCode || serviceCode,
+                liveCarrierRate: quote.rateCardResult ? null : quote.totalPrice,
+                liveCarrierCurrency: quote.currency,
             });
-            const calculation = PricingService.calculateFinalPrice(basePrice, markup);
-            
+            const basePrice = quoted.pricingBase;
+            const effectivePolicySource = quoted.policySource || policySource;
+
             const optionalServices = (quote.optionalServices || []).map(service => {
                 const carrierAmount = Number(Number(service.totalPrice || 0).toFixed(3));
                 const currency = service.currency || quoteCurrency || 'KWD';
@@ -209,7 +216,7 @@ exports.getQuotes = async (req, res) => {
                 return opt;
             });
 
-            const estimatedShipmentCost = Number(calculation.finalPrice.toFixed(3));
+            const estimatedShipmentCost = Number(quoted.snapshot.totalPrice.toFixed(3));
             const formattedQuote = {
                 ...quote,
                 totalPrice: estimatedShipmentCost,
@@ -218,12 +225,15 @@ exports.getQuotes = async (req, res) => {
                 declaredCurrency: req.body.currency || quoteCurrency || 'KWD',
                 billingCurrency: quoteCurrency || 'KWD',
                 currency: quoteCurrency || 'KWD',
-                pricingPolicySource: policySource
+                pricingPolicySource: effectivePolicySource
             };
 
             if (canViewCosts) {
                 formattedQuote.basePrice = basePrice;
-                formattedQuote.markupAmount = calculation.markupAmount;
+                formattedQuote.markupAmount = quoted.snapshot.markup;
+                formattedQuote.markupBasis = quoted.markupBasis;
+                if (quoted.rateCardCost !== null) formattedQuote.rateCardCost = quoted.rateCardCost;
+                if (quoted.carrierQuotedCost !== null) formattedQuote.carrierQuotedCost = quoted.carrierQuotedCost;
                 if (quote.rateCardResult) {
                     formattedQuote.rateCardResult = quote.rateCardResult;
                 }
@@ -231,6 +241,9 @@ exports.getQuotes = async (req, res) => {
                 delete formattedQuote.rateCardResult;
                 delete formattedQuote.basePrice;
                 delete formattedQuote.markupAmount;
+                delete formattedQuote.markupBasis;
+                delete formattedQuote.rateCardCost;
+                delete formattedQuote.carrierQuotedCost;
                 delete formattedQuote.costPrice;
                 delete formattedQuote.carrierRate;
             }

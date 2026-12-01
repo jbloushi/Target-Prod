@@ -18,6 +18,18 @@ const SYSTEM_CARD_CODES = new Set([
     'FALLBACK_ECONOMY_GCC',
 ]);
 
+function normalizePricingMode(mode) {
+    const upper = String(mode || 'SELLING_PRICE').trim().toUpperCase();
+    if (upper === 'RATE_CARD_COST') return 'RATE_CARD_COST';
+    if (upper === 'BASE_COST') return 'BASE_COST';
+    return 'SELLING_PRICE';
+}
+
+function isCostPricingMode(mode) {
+    const upper = String(mode || '').trim().toUpperCase();
+    return upper === 'RATE_CARD_COST' || upper === 'BASE_COST';
+}
+
 class RateCardService {
     constructor() {
         this.rateCards = new Map();
@@ -213,7 +225,7 @@ class RateCardService {
                 name: String(name).trim(),
                 carrierCode: String(carrierCode || 'DGR').trim().toUpperCase(),
                 currency: String(currency || 'KWD').trim().toUpperCase(),
-                pricingMode: pricingMode === 'BASE_COST' ? 'BASE_COST' : 'SELLING_PRICE',
+                pricingMode: normalizePricingMode(pricingMode),
                 maxBracketWeight: maxWeight,
                 weightStep: step,
                 brackets,
@@ -277,7 +289,7 @@ class RateCardService {
                     '--name', String(name).trim(),
                     '--carrier', String(carrierCode || 'DGR').trim().toUpperCase(),
                     '--currency', String(currency || 'KWD').trim().toUpperCase(),
-                    '--mode', pricingMode === 'BASE_COST' ? 'BASE_COST' : 'SELLING_PRICE'
+                    '--mode', normalizePricingMode(pricingMode)
                 ],
                 (error, stdout, stderr) => {
                     try {
@@ -812,7 +824,10 @@ class RateCardService {
         const billable = weights.billableWeight;
         const maxBracket = card.maxBracketWeight || 30.0;
         const step = card.weightStep || 0.5;
+        const pricingMode = normalizePricingMode(card.pricingMode);
+        const isCostMode = isCostPricingMode(pricingMode);
         let baseRate = 0;
+        let rawCostRate = null;
         let excessWeight = 0;
         let excessPerKgRate = 0;
 
@@ -821,25 +836,50 @@ class RateCardService {
             const sortedBrackets = [...(card.brackets || [])].sort((a, b) => Number(a.weight) - Number(b.weight));
             // Pick the first bracket with weight >= billable (handles cards starting at 1.0 kg as well as 0.5 kg steps)
             const matchedBracket = sortedBrackets.find((b) => Number(b.weight) >= billable - EPSILON);
-            if (!matchedBracket || matchedBracket.rates[String(zone)] === undefined) {
+            const sellingCell = matchedBracket?.rates?.[String(zone)];
+            const costCell = matchedBracket?.costRates?.[String(zone)];
+            const primaryCell = isCostMode
+                ? (costCell !== undefined && costCell !== null ? costCell : sellingCell)
+                : sellingCell;
+
+            if (!matchedBracket || primaryCell === undefined || primaryCell === null) {
                 const normalizedRatio = (billable - EPSILON) / step;
                 const bracketWeight = Math.min(maxBracket, Math.max(step, Number((Math.ceil(normalizedRatio) * step).toFixed(2))));
                 throw new Error(`Rate tier not found for weight ${bracketWeight} kg in zone ${zone}.`);
             }
-            baseRate = Number(matchedBracket.rates[String(zone)]);
+            baseRate = Number(primaryCell);
+            if (isCostMode) {
+                rawCostRate = baseRate;
+            } else if (costCell !== undefined && costCell !== null) {
+                rawCostRate = Number(costCell);
+            }
         } else {
             // Above 30 kg: Flat per-kg addition with full-kg round-up for excess weight
             const bracket30 = card.brackets.find(b => Math.abs(b.weight - maxBracket) < 0.01);
-            if (!bracket30 || bracket30.rates[String(zone)] === undefined) {
+            const sellingAt30 = bracket30?.rates?.[String(zone)];
+            const costAt30 = bracket30?.costRates?.[String(zone)];
+            const primaryAt30 = isCostMode
+                ? (costAt30 !== undefined && costAt30 !== null ? costAt30 : sellingAt30)
+                : sellingAt30;
+
+            if (!bracket30 || primaryAt30 === undefined || primaryAt30 === null) {
                 throw new Error(`Base 30kg rate not found for zone ${zone}.`);
             }
-            const rateAt30 = Number(bracket30.rates[String(zone)]);
             const rawExcess = Number((billable - maxBracket).toFixed(3));
             excessWeight = Math.max(1, Math.ceil(rawExcess - 1e-6));
-            excessPerKgRate = Number(card.over30KgPerKgRate?.[String(zone)] !== undefined ? card.over30KgPerKgRate[String(zone)] : 4.0);
+            const fallbackExcess = card.over30KgPerKgRate?.[String(zone)] !== undefined ? card.over30KgPerKgRate[String(zone)] : 4.0;
+            excessPerKgRate = isCostMode
+                ? Number(card.overMaxCostPerKg?.[String(zone)] ?? fallbackExcess)
+                : Number(fallbackExcess);
 
             // Weight over 30kg is calculated per excess kg (rounded up to next full kg)
-            baseRate = rateAt30 + (excessWeight * excessPerKgRate);
+            baseRate = Number(primaryAt30) + (excessWeight * excessPerKgRate);
+            if (isCostMode) {
+                rawCostRate = baseRate;
+            } else if (costAt30 !== undefined && costAt30 !== null) {
+                const excessCostPerKg = Number(card.overMaxCostPerKg?.[String(zone)] ?? excessPerKgRate);
+                rawCostRate = Number(costAt30) + (excessWeight * excessCostPerKg);
+            }
         }
 
         const cleanBaseRate = Number(baseRate.toFixed(3));
@@ -850,13 +890,20 @@ class RateCardService {
         const surchargesTotal = Number((fuelSurcharge + remoteAreaFee + dgFee).toFixed(3));
         const finalRate = Number((cleanBaseRate + surchargesTotal).toFixed(3));
 
+        let finalCostRate = null;
+        if (rawCostRate !== null && Number.isFinite(rawCostRate)) {
+            const cleanCostRate = Number(rawCostRate.toFixed(3));
+            const costFuel = fuelPct > 0 ? Number(((cleanCostRate * fuelPct) / 100).toFixed(3)) : 0;
+            finalCostRate = Number((cleanCostRate + costFuel + remoteAreaFee + dgFee).toFixed(3));
+        }
+
         return {
             rateCardId: card.id,
             rateCardName: card.name,
             carrierCode: card.carrierCode,
             currency: card.currency || 'KWD',
-            pricingMode: card.pricingMode || 'SELLING_PRICE',
-            isSellingPrice: card.pricingMode === 'SELLING_PRICE',
+            pricingMode,
+            isSellingPrice: pricingMode === 'SELLING_PRICE',
             zone,
             actualWeight: weights.actualWeight,
             volumetricWeight: weights.volumetricWeight,
@@ -869,10 +916,15 @@ class RateCardService {
             surchargesTotal,
             rate: finalRate,
             totalPrice: finalRate,
+            costRate: finalCostRate,
+            rateCardCost: finalCostRate,
             excessWeight: excessWeight > 0 ? excessWeight : 0,
             excessPerKgRate: excessWeight > 0 ? excessPerKgRate : 0
         };
     }
 }
 
-module.exports = new RateCardService();
+const instance = new RateCardService();
+instance.normalizePricingMode = normalizePricingMode;
+instance.isCostPricingMode = isCostPricingMode;
+module.exports = instance;

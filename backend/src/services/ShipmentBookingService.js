@@ -581,12 +581,28 @@ class ShipmentBookingService {
                     });
                 }
 
-                const preFinalPrice = updateData.pricingSnapshot?.totalPrice ?? freshShipment.pricingSnapshot?.totalPrice ?? freshShipment.price ?? 0;
-                const preCarrierCost = updateData.pricingSnapshot?.carrierRate ?? freshShipment.pricingSnapshot?.carrierRate ?? freshShipment.costPrice ?? 0;
-                const rawMarkup = updateData.pricingSnapshot?.markup ?? freshShipment.pricingSnapshot?.markup ?? freshShipment.markupAmount ?? null;
-                const preMarkupAmount = (rawMarkup !== null && rawMarkup !== undefined && Number.isFinite(Number(rawMarkup)))
-                    ? Number(rawMarkup)
-                    : (Number(preFinalPrice) > 0 ? Number(Math.max(0, Number(preFinalPrice) - Number(preCarrierCost || 0)).toFixed(3)) : null);
+                const activeSnapshot = updateData.pricingSnapshot || freshShipment.pricingSnapshot;
+                const preFinalPrice = activeSnapshot?.totalPrice ?? freshShipment.price ?? 0;
+                const rateCardCost = activeSnapshot?.rateCardCost ?? freshShipment.rateCardCost ?? null;
+                const carrierQuotedCost = activeSnapshot?.carrierQuotedCost ?? freshShipment.carrierQuotedCost ?? null;
+                const isSellingOrFixed = activeSnapshot?.markupBasis === 'SELLING_PRICE'
+                    || activeSnapshot?.markupBasis === 'FIXED_FEE'
+                    || activeSnapshot?.pricingMode === 'SELLING_PRICE';
+                const preCarrierCost = carrierQuotedCost != null
+                    ? Number(carrierQuotedCost)
+                    : (rateCardCost != null
+                        ? Number(rateCardCost)
+                        : (!isSellingOrFixed && (activeSnapshot?.carrierRate !== undefined || freshShipment.costPrice !== undefined)
+                            ? Number(activeSnapshot?.carrierRate ?? freshShipment.costPrice ?? 0)
+                            : null));
+                const costStatus = carrierQuotedCost != null
+                    ? 'QUOTED'
+                    : (rateCardCost != null ? 'ESTIMATED_TARIFF' : (preCarrierCost != null ? 'QUOTED' : 'UNESTIMATED'));
+                const preMarkupAmount = preCarrierCost !== null && preCarrierCost !== undefined
+                    ? Number((Number(preFinalPrice) - Number(preCarrierCost)).toFixed(3))
+                    : (activeSnapshot?.markup !== undefined && activeSnapshot?.markup !== null
+                        ? Number(activeSnapshot.markup)
+                        : (freshShipment.markupAmount ?? null));
 
                 if (Number(preFinalPrice) > 0) {
                     updateData.price = Number(preFinalPrice);
@@ -594,7 +610,14 @@ class ShipmentBookingService {
                         ? 0
                         : Math.max(0, Number((Number(preFinalPrice) - Number(freshShipment.totalPaid || 0)).toFixed(4)));
                 }
-                if (Number.isFinite(Number(preCarrierCost)) && (Number(preCarrierCost) > 0 || updateData.pricingSnapshot?.carrierRate !== undefined || freshShipment.pricingSnapshot?.carrierRate !== undefined)) {
+                if (rateCardCost !== null && rateCardCost !== undefined) {
+                    updateData.rateCardCost = Number(rateCardCost);
+                }
+                if (carrierQuotedCost !== null && carrierQuotedCost !== undefined) {
+                    updateData.carrierQuotedCost = Number(carrierQuotedCost);
+                }
+                updateData.costStatus = costStatus;
+                if (preCarrierCost !== null && preCarrierCost !== undefined && Number.isFinite(Number(preCarrierCost))) {
                     updateData.costPrice = Number(preCarrierCost);
                 }
                 if (preMarkupAmount !== null && preMarkupAmount !== undefined && Number.isFinite(preMarkupAmount)) {
@@ -607,7 +630,7 @@ class ShipmentBookingService {
                 });
 
                 const finalPrice = Number(updatedShipment.pricingSnapshot?.totalPrice ?? updatedShipment.price ?? preFinalPrice ?? 0);
-                const carrierCost = Number(updatedShipment.pricingSnapshot?.carrierRate ?? updatedShipment.costPrice ?? preCarrierCost ?? 0);
+                const carrierCost = preCarrierCost !== null && preCarrierCost !== undefined ? Number(preCarrierCost) : 0;
                 const billingCurrency = updatedShipment.currency || updatedShipment.pricingSnapshot?.currency || 'KWD';
 
                 let chargeEntry = null;
@@ -976,41 +999,54 @@ class ShipmentBookingService {
                        shipment.environment === 'test' ||
                        (shipment.metadata && (shipment.metadata.isTest === true || shipment.metadata.environment === 'test'));
         const environment = isTest ? 'test' : (shipment.pricingSnapshot?.environment || shipment.environment || 'production');
-        const adapter = CarrierFactory.getAdapter(carrierCode, { isTest, environment });
-        if (!adapter || typeof adapter.getRates !== 'function') {
-            logger.warn(`Carrier adapter for ${carrierCode} does not provide getRates; skipping pricing refresh.`);
-            return;
+
+        const carrierPolicy = PricingService.resolveCarrierPricingPolicy(payingUser, carrierCode, shipment.currency || 'KWD');
+        let selectedQuote = null;
+
+        if (carrierPolicy.pricingModel !== 'RATE_CARD') {
+            const adapter = CarrierFactory.getAdapter(carrierCode, { isTest, environment });
+            if (adapter && typeof adapter.getRates === 'function') {
+                const quotes = await adapter.getRates({ ...this.mapToCarrierPayload(shipment), isTest, environment });
+                if (!Array.isArray(quotes) || quotes.length === 0) {
+                    throw new Error('No valid rates available for refresh.');
+                }
+                selectedQuote = quotes.find((q) => q.serviceCode === shipment.serviceCode) || quotes[0];
+            } else if (carrierPolicy.pricingModel !== 'FIXED_FEE') {
+                logger.warn(`Carrier adapter for ${carrierCode} does not provide getRates; skipping pricing refresh.`);
+                return;
+            }
         }
-        const quotes = await adapter.getRates({ ...this.mapToCarrierPayload(shipment), isTest, environment });
 
-        if (!Array.isArray(quotes) || quotes.length === 0) throw new Error('No valid rates available for refresh.');
-
-        const selectedQuote = quotes.find((q) => q.serviceCode === shipment.serviceCode) || quotes[0];
-        const { markup, source } = PricingService.resolveMarkup(payingUser, organization, carrierCode);
-
-        const carrierPolicy = PricingService.resolveCarrierPricingPolicy(payingUser, carrierCode, selectedQuote.currency || shipment.currency || 'KWD');
-        const rateCurrency = selectedQuote.currency || carrierPolicy.currency || shipment.currency || 'KWD';
-        const carrierRate = PricingService.applyCarrierBasePricePolicy(Number(selectedQuote.totalPrice || 0), payingUser, carrierCode, {
-            countryCode: shipment.destination?.countryCode || shipment.destination?.country,
-            packages: shipment.packages,
-            weight: shipment.weight
-        });
-        const snapshot = PricingService.createSnapshot(
-            carrierRate,
-            markup,
-            rateCurrency,
-            source
-        );
-        snapshot.isTest = isTest;
-        snapshot.environment = environment;
-
-        // Re-attach optional services from original record
+        // Re-attach optional services from original record BEFORE HMAC signing
         const optionalServices = shipment.pricingSnapshot?.optionalServices || [];
         const optionalServicesTotal = optionalServices.reduce((sum, s) => sum.plus(new Decimal(s.totalPrice || 0)), new Decimal(0));
 
-        snapshot.optionalServices = optionalServices;
-        snapshot.optionalServicesTotal = Number(optionalServicesTotal.toFixed(3));
-        snapshot.totalPrice = Number(new Decimal(snapshot.totalPrice).plus(optionalServicesTotal).toFixed(3));
+        const quoted = PricingService.quoteShipment({
+            user: payingUser,
+            organization,
+            carrierCode,
+            countryCode: shipment.destination?.countryCode || shipment.destination?.country,
+            weight: shipment.weight,
+            packages: shipment.packages,
+            serviceCode: shipment.serviceCode,
+            liveCarrierRate: selectedQuote ? Number(selectedQuote.totalPrice || 0) : null,
+            liveCarrierCurrency: selectedQuote?.currency || shipment.currency || 'KWD',
+            optionalServices,
+            optionalServicesTotal: Number(optionalServicesTotal.toFixed(3)),
+            extraMeta: { isTest, environment },
+        });
+
+        const snapshot = quoted.snapshot;
+        snapshot.isTest = isTest;
+        snapshot.environment = environment;
+
+        const effectiveCost = quoted.carrierQuotedCost ?? quoted.rateCardCost ?? null;
+        const costStatus = quoted.carrierQuotedCost != null
+            ? 'QUOTED'
+            : (quoted.rateCardCost != null ? 'ESTIMATED_TARIFF' : 'UNESTIMATED');
+        const signedMarkup = effectiveCost !== null
+            ? Number((Number(snapshot.totalPrice) - Number(effectiveCost)).toFixed(3))
+            : snapshot.markup;
 
         shipment.pricingSnapshot = snapshot;
         await prisma.shipment.update({
@@ -1018,8 +1054,11 @@ class ShipmentBookingService {
             data: {
                 pricingSnapshot: snapshot,
                 price: isTest ? 0 : snapshot.totalPrice,
-                costPrice: isTest ? 0 : snapshot.carrierRate,
-                markupAmount: isTest ? 0 : snapshot.markup,
+                rateCardCost: isTest ? 0 : quoted.rateCardCost,
+                carrierQuotedCost: isTest ? 0 : quoted.carrierQuotedCost,
+                costPrice: isTest ? 0 : effectiveCost,
+                costStatus: isTest ? 'UNESTIMATED' : costStatus,
+                markupAmount: isTest ? 0 : signedMarkup,
                 remainingBalance: (isTest || shipment.paid)
                     ? 0
                     : Math.max(0, Number((Number(snapshot.totalPrice || 0) - Number(shipment.totalPaid || 0)).toFixed(4)))
