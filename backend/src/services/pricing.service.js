@@ -47,7 +47,7 @@ class PricingService {
         const carrierPolicy = byCarrier?.[normalizedCarrier] || {};
 
         const defaultPolicy = (normalizedCarrier === 'OTE' || normalizedCarrier === 'OTE_KW')
-            ? { pricingModel: 'FIXED_FEE', fixedFee: 25, currency: 'AED' }
+            ? { pricingModel: 'FIXED_FEE', fixedFee: 25, currency: 'KWD' }
             : { pricingModel: 'STANDARD', fixedFee: null, currency: fallbackCurrency || 'KWD' };
 
         const rateCardId = carrierPolicy.rateCardId ? String(carrierPolicy.rateCardId).trim().toUpperCase() : null;

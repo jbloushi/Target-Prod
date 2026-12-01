@@ -1,14 +1,20 @@
 const PricingService = require('../src/services/pricing.service');
 
 describe('PricingService OTE carrier pricing policy', () => {
-    it('defaults OTE fee to 25 AED when user has no override', () => {
+    it('defaults OTE and OTE_KW fee to 25 KWD when user has no override', () => {
         const policy = PricingService.resolveCarrierPricingPolicy({}, 'OTE');
-
         expect(policy).toEqual({
             fixedFee: 25,
-            currency: 'AED'
+            currency: 'KWD'
         });
         expect(PricingService.applyCarrierBasePricePolicy(7.5, {}, 'OTE')).toBe(25);
+
+        const kwPolicy = PricingService.resolveCarrierPricingPolicy({}, 'OTE_KW');
+        expect(kwPolicy).toEqual({
+            fixedFee: 25,
+            currency: 'KWD'
+        });
+        expect(PricingService.applyCarrierBasePricePolicy(7.5, {}, 'OTE_KW')).toBe(25);
     });
 
     it('uses per-user OTE fee and currency override', () => {

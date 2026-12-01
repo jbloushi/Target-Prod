@@ -285,11 +285,15 @@ exports.createShipment = async (req, res) => {
             logger.warn(`API Shipment pricing snapshot fallback: ${priceErr.message}`);
         }
 
+        const PricingService = require('../services/pricing.service');
+        const otePolicy = isOteCarrier
+            ? PricingService.resolveCarrierPricingPolicy(apiUser, resolvedCarrierCode, 'KWD')
+            : null;
         const preBookingPrice = isOteCarrier
-            ? 25
+            ? Number(otePolicy?.fixedFee ?? 25)
             : Number(pricingSnapshot?.totalPrice || 0);
         const preBookingCurrency = isOteCarrier
-            ? 'AED'
+            ? (otePolicy?.currency || 'KWD')
             : (pricingSnapshot?.currency || 'KWD');
 
         // Enforce unified credit limit check on autoBook: true API bookings before booking
@@ -380,13 +384,13 @@ exports.createShipment = async (req, res) => {
         }
 
         const bookingPrice = isOteCarrier
-            ? 25
+            ? Number(otePolicy?.fixedFee ?? 25)
             : Number(pricingSnapshot?.totalPrice || result.totalPrice || 0);
         const carrierCost = Number(pricingSnapshot?.carrierRate ?? result.costPrice ?? result.carrierRate ?? 0);
         const markupAmount = pricingSnapshot?.markup !== undefined && pricingSnapshot?.markup !== null
             ? Number(pricingSnapshot.markup)
             : (bookingPrice > 0 && carrierCost > 0 ? Number((bookingPrice - carrierCost).toFixed(3)) : null);
-        const billingCurrency = isOteCarrier ? 'AED' : (pricingSnapshot?.currency || 'KWD');
+        const billingCurrency = isOteCarrier ? (otePolicy?.currency || 'KWD') : (pricingSnapshot?.currency || 'KWD');
 
         // Post-rate verification for autoBook if preBookingPrice was zero
         if (req.body.autoBook === true) {

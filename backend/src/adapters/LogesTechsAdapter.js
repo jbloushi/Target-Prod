@@ -535,7 +535,7 @@ class LogesTechsAdapter extends CarrierAdapter {
             serviceCode: 'STD',
             carrier: this.code,
             totalPrice: 0,
-            currency: 'AED',
+            currency: 'KWD',
             deliveryDate: null,
             optionalServices: []
         }];

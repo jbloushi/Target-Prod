@@ -263,7 +263,7 @@ class ShipmentBookingService {
         }
 
         const price = shipment.pricingSnapshot?.totalPrice ?? shipment.price ?? 0;
-        const shipmentCurrency = shipment.currency || shipment.pricingSnapshot?.currency || ((carrierCode === 'OTE' || carrierCode === 'OTE_KW') ? 'AED' : 'KWD');
+        const shipmentCurrency = shipment.currency || shipment.pricingSnapshot?.currency || 'KWD';
 
         const isTest = shipment.pricingSnapshot?.isTest === true ||
                        shipment.pricingSnapshot?.environment === 'test' ||

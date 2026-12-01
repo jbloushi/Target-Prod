@@ -178,7 +178,7 @@ export const AdminUsersV2Page = () => {
                   role: isOrgManager ? 'org_agent' : 'staff',
                   organizationId: isOrgManager ? currentUser?.organizationId : '',
                   active: true,
-                  carrierConfig: { preferredCarrier: 'DGR', traderType: 'business', pricingByCarrier: { OTE: { fixedFee: 25, currency: 'AED' } } },
+                  carrierConfig: { preferredCarrier: 'DGR', traderType: 'business', pricingByCarrier: { OTE: { fixedFee: 25, currency: 'KWD' }, OTE_KW: { fixedFee: 25, currency: 'KWD' } } },
                   markup: { type: 'PERCENTAGE', percentageValue: 15, flatValue: 0 },
                   optionalServiceMarkup: { insurance: { enabled: false, type: 'PERCENTAGE', percentageValue: 0, flatValue: 0 } },
                   accessScopes: [],
@@ -189,7 +189,8 @@ export const AdminUsersV2Page = () => {
         initialData.shippingAccess = normalizeShippingAccess(initialData);
         if (!initialData.carrierConfig) initialData.carrierConfig = { preferredCarrier: 'DGR', traderType: 'business' };
         if (!initialData.carrierConfig.pricingByCarrier) initialData.carrierConfig.pricingByCarrier = {};
-        if (!initialData.carrierConfig.pricingByCarrier.OTE) initialData.carrierConfig.pricingByCarrier.OTE = { fixedFee: 25, currency: 'AED' };
+        if (!initialData.carrierConfig.pricingByCarrier.OTE) initialData.carrierConfig.pricingByCarrier.OTE = { fixedFee: 25, currency: 'KWD' };
+        if (!initialData.carrierConfig.pricingByCarrier.OTE_KW) initialData.carrierConfig.pricingByCarrier.OTE_KW = { fixedFee: 25, currency: 'KWD' };
         if (!initialData.markup) initialData.markup = { type: 'PERCENTAGE', percentageValue: 15, flatValue: 0 };
         if (!initialData.optionalServiceMarkup) initialData.optionalServiceMarkup = { insurance: { enabled: false, type: 'PERCENTAGE', percentageValue: 0, flatValue: 0 } };
         initialData.accessScopes = initialData.accessScopes || [];
@@ -935,10 +936,10 @@ export const AdminUsersV2Page = () => {
                                         />
                                     </div>
                                     <div>
-                                        <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">{lang === 'ar' ? 'رسوم OTE UAE الثابتة' : 'OTE UAE Fixed Fee'}</label>
+                                        <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">{lang === 'ar' ? 'رسوم OTE UAE الثابتة (KWD)' : 'OTE UAE Fixed Fee (KWD)'}</label>
                                         <input
                                             type="number"
-                                            step="0.5"
+                                            step="0.25"
                                             dir="ltr"
                                             value={formData.carrierConfig?.pricingByCarrier?.OTE?.fixedFee ?? 25}
                                             onChange={(e) => setFormData({
@@ -947,7 +948,7 @@ export const AdminUsersV2Page = () => {
                                                     ...(formData.carrierConfig || {}),
                                                     pricingByCarrier: {
                                                         ...(formData.carrierConfig?.pricingByCarrier || {}),
-                                                        OTE: { ...(formData.carrierConfig?.pricingByCarrier?.OTE || { currency: 'AED' }), fixedFee: e.target.value }
+                                                        OTE: { ...(formData.carrierConfig?.pricingByCarrier?.OTE || {}), currency: 'KWD', fixedFee: e.target.value }
                                                     }
                                                 }
                                             })}
@@ -955,10 +956,10 @@ export const AdminUsersV2Page = () => {
                                         />
                                     </div>
                                     <div>
-                                        <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">{lang === 'ar' ? 'رسوم OTE KW الثابتة' : 'OTE KW Fixed Fee'}</label>
+                                        <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">{lang === 'ar' ? 'رسوم OTE KW الثابتة (KWD)' : 'OTE KW Fixed Fee (KWD)'}</label>
                                         <input
                                             type="number"
-                                            step="0.5"
+                                            step="0.25"
                                             dir="ltr"
                                             value={formData.carrierConfig?.pricingByCarrier?.OTE_KW?.fixedFee ?? 25}
                                             onChange={(e) => setFormData({
@@ -967,7 +968,7 @@ export const AdminUsersV2Page = () => {
                                                     ...(formData.carrierConfig || {}),
                                                     pricingByCarrier: {
                                                         ...(formData.carrierConfig?.pricingByCarrier || {}),
-                                                        OTE_KW: { ...(formData.carrierConfig?.pricingByCarrier?.OTE_KW || { currency: 'AED' }), fixedFee: e.target.value }
+                                                        OTE_KW: { ...(formData.carrierConfig?.pricingByCarrier?.OTE_KW || {}), currency: 'KWD', fixedFee: e.target.value }
                                                     }
                                                 }
                                             })}
