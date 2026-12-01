@@ -10,7 +10,14 @@ const eomStatementCronService = require('../services/eomStatementCron.service');
 const generalLedgerService = require('../services/generalLedger.service');
 const accountsPayableService = require('../services/accountsPayable.service');
 const treasuryService = require('../services/treasury.service');
-const { isOrgRole, isPlatformRole } = require('../middleware/rbac.policy');
+const {
+    isOrgRole,
+    isPlatformRole,
+    hasCapability,
+    isUserRateSuppressed,
+    redactShipmentRates,
+    redactShipmentCostData
+} = require('../middleware/rbac.policy');
 const { canAccessOrganization } = require('../middleware/authorize.middleware');
 const { handleControllerError } = require('../utils/controllerError');
 
@@ -371,11 +378,20 @@ exports.getShipmentAccounting = async (req, res) => {
             orderBy: { createdAt: 'desc' }
         });
 
+        const shipment = { ...accounting.shipment };
+        const canViewCostData = hasCapability(req.user?.role, 'VIEW_COST_DATA');
+        if (isUserRateSuppressed(req.user, shipment.organization)) {
+            redactShipmentRates(shipment);
+        } else if (!canViewCostData) {
+            redactShipmentCostData(shipment);
+        }
+
         res.status(200).json({
             success: true,
             data: {
                 ...accounting,
-                currency: getShipmentBillingCurrency(accounting.shipment, accounting.currency),
+                shipment,
+                currency: getShipmentBillingCurrency(shipment, accounting.currency),
                 allocations
             }
         });

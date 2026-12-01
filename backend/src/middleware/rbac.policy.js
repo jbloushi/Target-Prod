@@ -292,6 +292,10 @@ function redactShipmentRates(shipment) {
 
     shipment.price = null;
     shipment.costPrice = null;
+    shipment.rateCardCost = null;
+    shipment.carrierQuotedCost = null;
+    shipment.carrierBilledCost = null;
+    shipment.costStatus = null;
     shipment.estimatedCost = null;
     shipment.actualCost = null;
     shipment.markup = null;
@@ -313,6 +317,11 @@ function redactShipmentRates(shipment) {
             ...(shipment.pricingSnapshot.carrierPieces !== undefined ? { carrierPieces: shipment.pricingSnapshot.carrierPieces } : {}),
             totalPrice: null,
             carrierRate: null,
+            rateCardCost: null,
+            carrierQuotedCost: null,
+            carrierBilledCost: null,
+            markupBasis: null,
+            pricingBase: null,
             markup: null,
             baseRate: null,
             optionalServices: [],
@@ -389,6 +398,56 @@ function redactUserFinancials(userObj) {
     return userObj;
 }
 
+/**
+ * Strips wholesale cost, margin, and internal cost-layer fields from a shipment
+ * object for callers lacking VIEW_COST_DATA (preserving customer selling price).
+ * @param {object} shipment
+ * @param {{ deleteFields?: boolean }} [options]
+ * @returns {object}
+ */
+function redactShipmentCostData(shipment, { deleteFields = false } = {}) {
+    if (!shipment || typeof shipment !== 'object') return shipment;
+
+    const topLevelFields = [
+        'costPrice',
+        'rateCardCost',
+        'carrierQuotedCost',
+        'carrierBilledCost',
+        'costStatus',
+        'markupAmount',
+    ];
+    if (deleteFields) {
+        delete shipment.markup;
+        for (const field of topLevelFields) delete shipment[field];
+    } else {
+        for (const field of topLevelFields) shipment[field] = null;
+    }
+
+    if (shipment.pricingSnapshot && typeof shipment.pricingSnapshot === 'object') {
+        shipment.pricingSnapshot = { ...shipment.pricingSnapshot };
+        const snapshotFields = [
+            'carrierRate',
+            'rateCardCost',
+            'carrierQuotedCost',
+            'carrierBilledCost',
+            'markupBasis',
+            'pricingBase',
+            'markup',
+        ];
+        if (deleteFields) {
+            for (const field of snapshotFields) delete shipment.pricingSnapshot[field];
+            delete shipment.pricingSnapshot.baseRate;
+        } else {
+            for (const field of snapshotFields) shipment.pricingSnapshot[field] = null;
+            if (shipment.pricingSnapshot.baseRate !== undefined) {
+                shipment.pricingSnapshot.baseRate = null;
+            }
+        }
+    }
+
+    return shipment;
+}
+
 module.exports = {
     CAPABILITIES,
     ROLE_CAPABILITIES,
@@ -404,6 +463,7 @@ module.exports = {
     isOrganizationWhatsappEnabled,
     isUserRateSuppressed,
     redactShipmentRates,
+    redactShipmentCostData,
     redactOrganizationFinancials,
     redactUserFinancials,
 };

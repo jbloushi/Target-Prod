@@ -6,7 +6,8 @@ const { prisma } = require('../config/database');
 const logger = require('../utils/logger');
 const ShipmentLifecycleService = require('../services/ShipmentLifecycleService');
 const { handleControllerError } = require('../utils/controllerError');
-const { hasCapability, isPlatformRole, isUserRateSuppressed, redactShipmentRates } = require('../middleware/rbac.policy');
+const { hasCapability, isPlatformRole, isUserRateSuppressed, redactShipmentRates, redactShipmentCostData } = require('../middleware/rbac.policy');
+const { computeSignedMarkup } = require('../services/shipmentCost.service');
 const { canAccessShipment, scopeShipmentWhere, mergeScope } = require('../middleware/authorize.middleware');
 const { INTERNAL_SHIPMENT_STATUSES, SHIPMENT_STATUSES, normalizeStatus, isNegativeOrExceptionPhrase } = require('../constants/statusConstants');
 const { DELETABLE_SHIPMENT_STATUSES, buildShipmentDeleteBlockedMessage, hasCarrierBooking, canDeleteShipment } = require('../utils/shipmentDeletionPolicy');
@@ -719,14 +720,7 @@ exports.createShipment = async (req, res) => {
         if (suppressRates) {
             redactShipmentRates(shipment);
         } else if (!hasCapability(req.user?.role, 'VIEW_COST_DATA')) {
-            shipment.costPrice = null;
-            shipment.markupAmount = null;
-            if (shipment.pricingSnapshot && typeof shipment.pricingSnapshot === 'object') {
-                shipment.pricingSnapshot = { ...shipment.pricingSnapshot };
-                shipment.pricingSnapshot.carrierRate = null;
-                shipment.pricingSnapshot.markup = null;
-                if (shipment.pricingSnapshot.baseRate !== undefined) shipment.pricingSnapshot.baseRate = null;
-            }
+            redactShipmentCostData(shipment);
         }
 
         res.status(200).json({ success: true, data: shipment, message: 'Shipment created successfully' });
@@ -841,15 +835,8 @@ exports.getShipmentByTrackingNumber = async (req, res) => {
         // Capability checks
         if (suppressRates) {
             redactShipmentRates(shipment);
-        } else if (!hasCapability(req.user.role, 'VIEW_COST_DATA')) { 
-            shipment.costPrice = null; 
-            shipment.markupAmount = null;
-            if (shipment.pricingSnapshot && typeof shipment.pricingSnapshot === 'object') {
-                shipment.pricingSnapshot = { ...shipment.pricingSnapshot };
-                shipment.pricingSnapshot.carrierRate = null;
-                shipment.pricingSnapshot.markup = null;
-                if (shipment.pricingSnapshot.baseRate !== undefined) shipment.pricingSnapshot.baseRate = null;
-            }
+        } else if (!hasCapability(req.user.role, 'VIEW_COST_DATA')) {
+            redactShipmentCostData(shipment);
         }
         if (!hasCapability(req.user.role, 'VIEW_DOCUMENTS')) { 
             shipment.labelUrl = null; 
@@ -1155,15 +1142,7 @@ exports.getAllShipments = async (req, res) => {
             if (suppressRates) {
                 redactShipmentRates(s);
             } else if (!canViewCosts) {
-                delete s.costPrice;
-                delete s.markup;
-                delete s.markupAmount;
-                if (s.pricingSnapshot && typeof s.pricingSnapshot === 'object') {
-                    s.pricingSnapshot = { ...s.pricingSnapshot };
-                    delete s.pricingSnapshot.carrierRate;
-                    delete s.pricingSnapshot.markup;
-                    delete s.pricingSnapshot.baseRate;
-                }
+                redactShipmentCostData(s, { deleteFields: true });
             }
             if (!canViewDocs) {
                 delete s.labelUrl;
@@ -1330,17 +1309,29 @@ exports.updateShipment = async (req, res) => {
             updates.parcels = updates.packages;
         }
 
+        const canEditCostData = hasCapability(user.role, 'VIEW_COST_DATA');
+        if (!canEditCostData && updates.costPrice !== undefined && updates.costPrice !== '' && updates.costPrice !== null) {
+            return res.status(403).json({
+                success: false,
+                error: 'Permission denied to edit wholesale costPrice'
+            });
+        }
+
         // Allowed direct columns on Prisma Shipment model
         const baseAllowedFields = [
             'destination', 'origin', 'items', 'parcels', 'incoterm', 'currency',
             'serviceCode', 'status', 'carrierCode', 'shipmentType', 'packagingType',
             'documents', 'history', 'currentLocation', 'checkpoints', 'estimatedDelivery'
         ];
-        const staffPricingFields = ['pricingSnapshot', 'price', 'costPrice', 'markupAmount'];
+        const staffPricingFields = canEditCostData
+            ? ['pricingSnapshot', 'price', 'costPrice', 'markupAmount']
+            : ['price'];
         const allowedPrismaFields = isAdminOrStaff
             ? [...baseAllowedFields, ...staffPricingFields]
             : baseAllowedFields;
-        const manualEditableFields = ['price', 'costPrice', 'estimatedDelivery'];
+        const manualEditableFields = canEditCostData
+            ? ['price', 'costPrice', 'estimatedDelivery']
+            : ['price', 'estimatedDelivery'];
         const updateData = {};
         const normalizePartyPhone = (party) => {
             if (!party || typeof party !== 'object' || !party.phone) return party;
@@ -1460,9 +1451,9 @@ exports.updateShipment = async (req, res) => {
         // Always commit the updated origin blob
         updateData.origin = nextOrigin;
 
-        if (canManageManualFields && (updates.price !== undefined || updates.costPrice !== undefined)) {
+        if (canManageManualFields && (updates.price !== undefined || (canEditCostData && updates.costPrice !== undefined))) {
             const hasPriceUpdate = updates.price !== undefined && updates.price !== '' && updates.price !== null;
-            const hasCostUpdate = updates.costPrice !== undefined && updates.costPrice !== '' && updates.costPrice !== null;
+            const hasCostUpdate = canEditCostData && updates.costPrice !== undefined && updates.costPrice !== '' && updates.costPrice !== null;
 
             if (hasPriceUpdate && (!Number.isFinite(Number(updates.price)) || Number(updates.price) < 0)) {
                 const msg = 'Price must be a valid non-negative number.';
@@ -1474,8 +1465,9 @@ exports.updateShipment = async (req, res) => {
             }
 
             const price = hasPriceUpdate ? Number(updates.price) : Number(shipment.price ?? 0);
-            const costPrice = hasCostUpdate ? Number(updates.costPrice) : Number(shipment.costPrice ?? 0);
-            const markupAmount = Number(Math.max(0, price - costPrice).toFixed(3));
+            const existingCost = shipment.costPrice != null ? Number(shipment.costPrice) : null;
+            const costPrice = hasCostUpdate ? Number(updates.costPrice) : existingCost;
+            const markupAmount = costPrice !== null ? computeSignedMarkup(price, costPrice, 3) : null;
 
             if (hasPriceUpdate) {
                 updateData.price = price;
@@ -1486,11 +1478,13 @@ exports.updateShipment = async (req, res) => {
             if (hasCostUpdate) {
                 updateData.costPrice = costPrice;
             }
-            updateData.markupAmount = markupAmount;
+            if (markupAmount !== null) {
+                updateData.markupAmount = markupAmount;
+            }
             updateData.pricingSnapshot = {
                 ...(shipment.pricingSnapshot || {}),
-                carrierRate: costPrice,
-                markup: markupAmount,
+                ...(costPrice !== null ? { carrierRate: costPrice } : {}),
+                ...(markupAmount !== null ? { markup: markupAmount } : {}),
                 totalPrice: price,
                 currency: updates.currency || shipment.currency || 'KWD',
                 policySource: 'manual',
@@ -1736,7 +1730,9 @@ exports.updateShipment = async (req, res) => {
 
         const responseShipment = isUserRateSuppressed(req.user)
             ? redactShipmentRates({ ...updatedShipment })
-            : updatedShipment;
+            : (!hasCapability(req.user?.role, 'VIEW_COST_DATA')
+                ? redactShipmentCostData({ ...updatedShipment })
+                : updatedShipment);
 
         res.status(200).json({
             success: true,

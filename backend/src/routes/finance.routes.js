@@ -61,7 +61,7 @@ router.post('/invoices/:invoiceId/send-whatsapp', authorizeAny('MANAGE_PAYMENTS'
 router.post('/allocations/:allocationId/reverse', authorize('REVERSE_PAYMENTS'), requireIdempotency, financeController.reverseAllocation);
 
 // Reports & Analytics
-router.get('/reports/profitability', authorize('VIEW_FINANCE'), financeController.getProfitabilityReport);
+router.get('/reports/profitability', authorize('VIEW_COST_DATA'), financeController.getProfitabilityReport);
 router.get('/reports/sla-performance', authorize('VIEW_FINANCE'), financeController.getSlaPerformanceReport);
 
 // COD Cash-Clearing & Driver Remittance
@@ -73,7 +73,7 @@ router.post('/cod/confirm-remittance', authorize('MANAGE_PAYMENTS'), requireIdem
 router.post('/cod/settle-merchant', authorize('MANAGE_PAYMENTS'), requireIdempotency, financeController.settleMerchantCod);
 
 // Carrier Invoice CSV Reconciliation
-router.post('/reconciliation/carrier-invoice', authorize('VIEW_FINANCE'), financeController.reconcileCarrierInvoice);
+router.post('/reconciliation/carrier-invoice', authorize('VIEW_COST_DATA'), financeController.reconcileCarrierInvoice);
 router.post('/reconciliation/adjustments', authorize('MANAGE_PAYMENTS'), requireIdempotency, financeController.postCarrierReconciliationAdjustments);
 
 // Multi-Currency Exchange Rates & FX
@@ -105,10 +105,10 @@ router.get('/reports/income-statement', authorize('VIEW_FINANCE'), financeContro
 // --- Accounts Payable (AP) ---
 router.get('/ap/vendors', authorize('VIEW_FINANCE'), financeController.listVendors);
 router.post('/ap/vendors', authorize('MANAGE_PAYMENTS'), requireIdempotency, financeController.createVendor);
-router.get('/ap/bills', authorize('VIEW_FINANCE'), financeController.listBills);
+router.get('/ap/bills', authorize('VIEW_COST_DATA'), financeController.listBills);
 router.post('/ap/bills', authorize('MANAGE_PAYMENTS'), requireIdempotency, financeController.createBill);
 router.post('/ap/bills/:id/pay', authorize('MANAGE_PAYMENTS'), requireIdempotency, financeController.payBill);
-router.post('/ap/reconcile', authorize('VIEW_FINANCE'), financeController.reconcileCarrierBill);
+router.post('/ap/reconcile', authorize('VIEW_COST_DATA'), financeController.reconcileCarrierBill);
 
 // --- Treasury & Bank Accounts ---
 router.get('/treasury/accounts', authorize('VIEW_FINANCE'), financeController.listBankAccounts);
