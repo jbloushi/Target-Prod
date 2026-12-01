@@ -767,7 +767,10 @@ exports.updateProfile = async (req, res) => {
 exports.updateUser = async (req, res) => {
     try {
         const userId = req.params.id;
-        let { name, email, phone, role, organizationId, organization, carrierConfig, markup, optionalServiceMarkup, creditLimit, shippingAccess, chatwootUserId, chatwootEmail, chatwootAccessToken } = req.body;
+        let { name, email, phone, role, active, organizationId, organization, carrierConfig, markup, optionalServiceMarkup, creditLimit, shippingAccess, chatwootUserId, chatwootEmail, chatwootAccessToken } = req.body;
+        if (shippingAccess === undefined && req.body?.agentPolicy?.shippingAccess !== undefined) {
+            shippingAccess = req.body.agentPolicy.shippingAccess;
+        }
 
         const isAdmin = ['admin', 'superadmin'].includes(req.user?.role);
         if (!isAdmin && ['admin', 'superadmin'].includes(role)) {
@@ -792,6 +795,7 @@ exports.updateUser = async (req, res) => {
         if (email !== undefined) updateData.email = email.toLowerCase();
         if (phone !== undefined) updateData.phone = phone;
         if (role !== undefined) updateData.role = role;
+        if (active !== undefined && !isOrgUserManager(req.user)) updateData.active = Boolean(active);
         if (req.body.password && String(req.body.password).trim().length >= 8) {
             updateData.password = await hashPassword(String(req.body.password).trim());
         }

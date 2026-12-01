@@ -191,8 +191,12 @@ export const AdminUsersV2Page = () => {
         if (!initialData.carrierConfig.pricingByCarrier) initialData.carrierConfig.pricingByCarrier = {};
         if (!initialData.carrierConfig.pricingByCarrier.OTE) initialData.carrierConfig.pricingByCarrier.OTE = { fixedFee: 25, currency: 'KWD' };
         if (!initialData.carrierConfig.pricingByCarrier.OTE_KW) initialData.carrierConfig.pricingByCarrier.OTE_KW = { fixedFee: 25, currency: 'KWD' };
-        if (!initialData.markup) initialData.markup = { type: 'PERCENTAGE', percentageValue: 15, flatValue: 0 };
-        if (!initialData.optionalServiceMarkup) initialData.optionalServiceMarkup = { insurance: { enabled: false, type: 'PERCENTAGE', percentageValue: 0, flatValue: 0 } };
+        if (!initialData.markup) {
+            initialData.markup = initialData.agentPolicy?.markupOverride || { type: 'PERCENTAGE', percentageValue: 15, flatValue: 0 };
+        }
+        if (!initialData.optionalServiceMarkup) {
+            initialData.optionalServiceMarkup = initialData.agentPolicy?.optionalServiceMarkup || { insurance: { enabled: false, type: 'PERCENTAGE', percentageValue: 0, flatValue: 0 } };
+        }
         initialData.accessScopes = initialData.accessScopes || [];
         initialData.chatwootUserId = targetUser?.chatwootUserId || '';
         initialData.chatwootEmail = targetUser?.chatwootEmail || '';
@@ -244,12 +248,22 @@ export const AdminUsersV2Page = () => {
                 }
             }
             if (canFullAdmin) {
-                payload.agentPolicy = {
-                    ...(editingUser?.agentPolicy || {}),
-                    shippingAccess: formData.shippingAccess
-                };
+                const rawPricing = formData.carrierConfig?.pricingByCarrier || {};
+                const normalizedPricing = { ...rawPricing };
+                ['OTE', 'OTE_KW'].forEach((k) => {
+                    if (normalizedPricing[k]) {
+                        const fee = Number(normalizedPricing[k].fixedFee);
+                        normalizedPricing[k] = {
+                            ...normalizedPricing[k],
+                            currency: 'KWD',
+                            fixedFee: Number.isFinite(fee) && fee >= 0 ? fee : 25
+                        };
+                    }
+                });
+                payload.shippingAccess = formData.shippingAccess;
                 payload.carrierConfig = {
                     ...(formData.carrierConfig || {}),
+                    pricingByCarrier: normalizedPricing,
                     preferredCarrier: formData.shippingAccess?.carrierCode || 'DGR',
                     serviceCode: formData.shippingAccess?.serviceCode || ''
                 };
