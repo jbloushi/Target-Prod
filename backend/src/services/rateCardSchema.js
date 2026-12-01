@@ -65,6 +65,7 @@ function legacyCardToSection(card = {}) {
         cells,
         costCells: card.costCells || {},
         overMaxPerKg: card.over30KgPerKgRate || {},
+        overMaxCostPerKg: card.overMaxCostPerKg || {},
     };
 }
 
@@ -78,6 +79,7 @@ function sectionToLegacyCard(card = {}, section = {}) {
         : [];
     const columns = Array.isArray(section.columns) ? section.columns : [];
     const cells = section.cells || {};
+    const costCells = section.costCells || {};
 
     const countryZones = {};
     const zoneLabels = {};
@@ -94,18 +96,26 @@ function sectionToLegacyCard(card = {}, section = {}) {
     const brackets = rows.map((w) => {
         const wKey = String(w);
         const rowCells = cells[wKey] || cells[w.toFixed(1)] || {};
+        const rowCostCells = costCells[wKey] || costCells[w.toFixed(1)] || {};
         const rates = {};
+        const costRates = {};
         for (const col of columns) {
             const k = String(col.key);
             if (rowCells[k] !== undefined && rowCells[k] !== null && rowCells[k] !== '') {
                 rates[k] = Number(rowCells[k]);
             }
+            if (rowCostCells[k] !== undefined && rowCostCells[k] !== null && rowCostCells[k] !== '') {
+                costRates[k] = Number(rowCostCells[k]);
+            }
         }
-        return { weight: w, rates };
+        return Object.keys(costRates).length > 0
+            ? { weight: w, rates, costRates }
+            : { weight: w, rates };
     });
 
     const maxBracketWeight = rows.length > 0 ? rows[rows.length - 1] : 30.0;
     const weightStep = rows.length >= 2 ? Number((rows[1] - rows[0]).toFixed(3)) : 0.5;
+    const pricingMode = card.pricingMode || 'SELLING_PRICE';
 
     return {
         id: card.code || card.id,
@@ -114,8 +124,8 @@ function sectionToLegacyCard(card = {}, section = {}) {
         carrierCode: String(section.carrierCode || 'DGR').toUpperCase(),
         serviceCode: section.serviceCode || undefined,
         currency: card.currency || 'KWD',
-        pricingMode: card.pricingMode || 'SELLING_PRICE',
-        isSellingPrice: (card.pricingMode || 'SELLING_PRICE') === 'SELLING_PRICE',
+        pricingMode,
+        isSellingPrice: pricingMode === 'SELLING_PRICE',
         maxBracketWeight,
         weightStep: weightStep > 0 ? weightStep : 0.5,
         volumetricDivisor: section.volumetricDivisor || 5000,
@@ -125,6 +135,7 @@ function sectionToLegacyCard(card = {}, section = {}) {
         zoneSublabels,
         brackets,
         over30KgPerKgRate: section.overMaxPerKg || {},
+        overMaxCostPerKg: section.overMaxCostPerKg || {},
     };
 }
 
@@ -227,17 +238,19 @@ function validateSections(sections, { requireNonEmpty = false } = {}) {
             return out;
         };
 
-        const cleanOverMax = {};
-        if (sec.overMaxPerKg && typeof sec.overMaxPerKg === 'object') {
-            for (const [k, v] of Object.entries(sec.overMaxPerKg)) {
+        const normalizeOverMaxMap = (rawMap, label) => {
+            const out = {};
+            if (!rawMap || typeof rawMap !== 'object') return out;
+            for (const [k, v] of Object.entries(rawMap)) {
                 if (v === undefined || v === null || v === '') continue;
                 const num = Number(v);
                 if (!Number.isFinite(num) || num < 0) {
-                    throw new Error(`Invalid over-max rate '${v}' for zone '${k}'.`);
+                    throw new Error(`Invalid ${label} '${v}' for zone '${k}'.`);
                 }
-                cleanOverMax[String(k)] = Number(num.toFixed(3));
+                out[String(k)] = Number(num.toFixed(3));
             }
-        }
+            return out;
+        };
 
         return {
             id: secId,
@@ -252,7 +265,8 @@ function validateSections(sections, { requireNonEmpty = false } = {}) {
             rows: cleanRows,
             cells: normalizeCellMap(sec.cells, 'price'),
             costCells: normalizeCellMap(sec.costCells, 'cost'),
-            overMaxPerKg: cleanOverMax,
+            overMaxPerKg: normalizeOverMaxMap(sec.overMaxPerKg, 'over-max rate'),
+            overMaxCostPerKg: normalizeOverMaxMap(sec.overMaxCostPerKg, 'over-max cost rate'),
         };
     });
 }
@@ -285,19 +299,22 @@ function diffRateCardSections(oldSections = [], newSections = []) {
         for (const w of allWeights) {
             const wKey = String(w);
             for (const cKey of allCols) {
-                const oldVal = oldSec?.cells?.[wKey]?.[cKey] ?? null;
-                const newVal = newSec?.cells?.[wKey]?.[cKey] ?? null;
-                if (oldVal !== newVal) {
-                    changes.push({
-                        sectionId: secKey,
-                        sectionTitle,
-                        carrierCode,
-                        weightKg: w,
-                        columnKey: cKey,
-                        columnLabel: colLabelMap.get(cKey) || cKey,
-                        oldValue: oldVal,
-                        newValue: newVal,
-                    });
+                for (const field of ['cells', 'costCells']) {
+                    const oldVal = oldSec?.[field]?.[wKey]?.[cKey] ?? null;
+                    const newVal = newSec?.[field]?.[wKey]?.[cKey] ?? null;
+                    if (oldVal !== newVal) {
+                        changes.push({
+                            sectionId: secKey,
+                            sectionTitle,
+                            carrierCode,
+                            field,
+                            weightKg: w,
+                            columnKey: cKey,
+                            columnLabel: colLabelMap.get(cKey) || cKey,
+                            oldValue: oldVal,
+                            newValue: newVal,
+                        });
+                    }
                 }
             }
         }

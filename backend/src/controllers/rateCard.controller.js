@@ -125,7 +125,7 @@ exports.createRateCard = async (req, res) => {
         let initialSections = [];
         let baseName = String(name || '').trim();
         let baseCurrency = String(currency || 'KWD').trim().toUpperCase().slice(0, 3);
-        let baseMode = pricingMode === 'BASE_COST' ? 'BASE_COST' : 'SELLING_PRICE';
+        let baseMode = RateCardService.normalizePricingMode(pricingMode);
         let baseNotes = String(notes || '');
 
         if (fromId) {
@@ -226,7 +226,7 @@ exports.updateRateCard = async (req, res) => {
         }
 
         const nextCurrency = currency !== undefined ? String(currency).trim().toUpperCase().slice(0, 3) : card.currency;
-        const nextMode = pricingMode !== undefined ? (pricingMode === 'BASE_COST' ? 'BASE_COST' : 'SELLING_PRICE') : card.pricingMode;
+        const nextMode = pricingMode !== undefined ? RateCardService.normalizePricingMode(pricingMode) : card.pricingMode;
         const nextNotes = notes !== undefined ? (notes ? String(notes) : null) : card.notes;
 
         const diff = diffRateCardSections(card.sections || [], nextSections);

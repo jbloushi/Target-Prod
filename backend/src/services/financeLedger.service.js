@@ -1052,10 +1052,50 @@ const recordCarrierPayable = async ({ organizationId, shipmentId, carrierCode, c
     );
 };
 
+const resolvePeriodDateRange = (period) => {
+    if (!period || period === 'all') return null;
+    const now = new Date();
+    switch (period) {
+        case 'today': {
+            const gte = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, 0, 0, 0);
+            const lte = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 23, 59, 59, 999);
+            return { gte, lte };
+        }
+        case '7days': {
+            const gte = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
+            return { gte };
+        }
+        case '30days': {
+            const gte = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000);
+            return { gte };
+        }
+        case 'this_month': {
+            const gte = new Date(now.getFullYear(), now.getMonth(), 1, 0, 0, 0, 0);
+            return { gte };
+        }
+        case 'this_year': {
+            const gte = new Date(now.getFullYear(), 0, 1, 0, 0, 0, 0);
+            return { gte };
+        }
+        default:
+            return null;
+    }
+};
+
 /**
- * Generates an itemized shipment profitability report with real carrier wholesale cost and revenue.
+ * Generates an itemized shipment profitability report with 3-way carrier cost layers and variance.
  */
-const getProfitabilityReport = async ({ organizationId, startDate, endDate, carrierCode, page = 1, limit = 50 }) => {
+const getProfitabilityReport = async ({
+    organizationId,
+    startDate,
+    endDate,
+    period,
+    search,
+    carrierCode,
+    costStatus,
+    page = 1,
+    limit = 50
+}) => {
     const where = {
         status: { not: 'draft' }
     };
@@ -1066,10 +1106,28 @@ const getProfitabilityReport = async ({ organizationId, startDate, endDate, carr
     if (carrierCode) {
         where.carrierCode = carrierCode;
     }
+    if (costStatus && costStatus !== 'all') {
+        where.costStatus = costStatus;
+    }
     if (startDate || endDate) {
         where.createdAt = {};
         if (startDate) where.createdAt.gte = new Date(startDate);
         if (endDate) where.createdAt.lte = new Date(endDate);
+    } else if (period) {
+        const range = resolvePeriodDateRange(period);
+        if (range) {
+            where.createdAt = range;
+        }
+    }
+    if (search && String(search).trim()) {
+        const q = String(search).trim();
+        where.OR = [
+            { trackingNumber: { contains: q } },
+            { dhlTrackingNumber: { contains: q } },
+            { carrierShipmentId: { contains: q } },
+            { organization: { name: { contains: q } } },
+            { user: { name: { contains: q } } }
+        ];
     }
 
     const parsedPage = Math.max(parseInt(page, 10) || 1, 1);
@@ -1087,6 +1145,10 @@ const getProfitabilityReport = async ({ organizationId, startDate, endDate, carr
                 status: true,
                 price: true,
                 costPrice: true,
+                rateCardCost: true,
+                carrierQuotedCost: true,
+                carrierBilledCost: true,
+                costStatus: true,
                 markupAmount: true,
                 currency: true,
                 pricingSnapshot: true,
@@ -1111,17 +1173,85 @@ const getProfitabilityReport = async ({ organizationId, startDate, endDate, carr
     let totalRevenue = new Decimal(0);
     let totalCost = new Decimal(0);
     let totalProfit = new Decimal(0);
+    let netCostVariance = new Decimal(0);
+    let unestimatedCount = 0;
+    let reconciledCount = 0;
 
     const rows = shipments.map(s => {
         const rev = normalizeAmount(s.pricingSnapshot?.totalPrice ?? s.price ?? 0);
-        // If costPrice is explicitly stored, use it; otherwise fallback to pricingSnapshot.carrierRate
-        const cost = normalizeAmount(s.costPrice ?? s.pricingSnapshot?.carrierRate ?? 0);
-        const profit = rev.minus(cost);
-        const marginPct = rev.gt(0) ? profit.dividedBy(rev).times(100) : new Decimal(0);
+        const snap = s.pricingSnapshot || {};
+        const pricingMode = snap.pricingMode || null;
+        const markupBasis = snap.markupBasis || pricingMode || null;
+        const rateCardId = snap.rateCardId || null;
+
+        const rateCardCost = s.rateCardCost != null
+            ? toApiAmount(s.rateCardCost)
+            : (snap.rateCardCost != null ? toApiAmount(snap.rateCardCost) : null);
+        const carrierQuotedCost = s.carrierQuotedCost != null
+            ? toApiAmount(s.carrierQuotedCost)
+            : (snap.carrierQuotedCost != null ? toApiAmount(snap.carrierQuotedCost) : null);
+        const carrierBilledCost = s.carrierBilledCost != null
+            ? toApiAmount(s.carrierBilledCost)
+            : null;
+
+        const isLegacySellingPriceConflated = pricingMode === 'SELLING_PRICE'
+            && rateCardCost == null
+            && carrierQuotedCost == null
+            && carrierBilledCost == null
+            && s.costPrice != null
+            && toApiAmount(s.costPrice) === toApiAmount(rev);
+
+        const legacyCost = (s.costStatus === 'UNESTIMATED' || isLegacySellingPriceConflated)
+            ? null
+            : (s.costPrice != null
+                ? toApiAmount(s.costPrice)
+                : (snap.carrierRate != null && pricingMode !== 'SELLING_PRICE' ? toApiAmount(snap.carrierRate) : null));
+
+        const effectiveCostVal = carrierBilledCost ?? carrierQuotedCost ?? rateCardCost ?? legacyCost;
+        const effectiveCostDec = effectiveCostVal != null ? normalizeAmount(effectiveCostVal) : null;
+
+        const derivedCostStatus = s.costStatus || (
+            carrierBilledCost != null
+                ? 'RECONCILED'
+                : (carrierQuotedCost != null
+                    ? 'QUOTED'
+                    : (rateCardCost != null
+                        ? 'ESTIMATED_TARIFF'
+                        : (effectiveCostVal != null ? 'QUOTED' : 'UNESTIMATED')))
+        );
+
+        if (derivedCostStatus === 'UNESTIMATED') unestimatedCount++;
+        if (derivedCostStatus === 'RECONCILED') reconciledCount++;
+
+        const quoteVariance = (carrierQuotedCost != null && rateCardCost != null)
+            ? Number((carrierQuotedCost - rateCardCost).toFixed(3))
+            : null;
+        const accruedRef = carrierQuotedCost ?? rateCardCost;
+        const billingVariance = (carrierBilledCost != null && accruedRef != null)
+            ? Number((carrierBilledCost - accruedRef).toFixed(3))
+            : null;
+        const tariffVariance = (carrierBilledCost != null && rateCardCost != null)
+            ? Number((carrierBilledCost - rateCardCost).toFixed(3))
+            : null;
+
+        const grossMarginDec = effectiveCostDec != null ? rev.minus(effectiveCostDec) : null;
+        const marginPct = (grossMarginDec != null && rev.gt(0))
+            ? Number(grossMarginDec.dividedBy(rev).times(100).toFixed(1))
+            : null;
 
         totalRevenue = totalRevenue.plus(rev);
-        totalCost = totalCost.plus(cost);
-        totalProfit = totalProfit.plus(profit);
+        if (effectiveCostDec != null) {
+            totalCost = totalCost.plus(effectiveCostDec);
+        }
+        if (grossMarginDec != null) {
+            totalProfit = totalProfit.plus(grossMarginDec);
+        }
+        const rowVariance = billingVariance ?? quoteVariance ?? 0;
+        netCostVariance = netCostVariance.plus(rowVariance);
+
+        const sellingPrice = toApiAmount(rev);
+        const effectiveCost = effectiveCostDec != null ? toApiAmount(effectiveCostDec) : null;
+        const grossMargin = grossMarginDec != null ? toApiAmount(grossMarginDec) : null;
 
         return {
             id: s.id,
@@ -1131,11 +1261,26 @@ const getProfitabilityReport = async ({ organizationId, startDate, endDate, carr
             status: s.status,
             customerName: s.organization?.name || s.user?.name || 'Individual',
             createdAt: s.createdAt,
-            currency: normalizeCurrencyCode(s.currency || s.pricingSnapshot?.currency),
-            revenue: toApiAmount(rev),
-            cost: toApiAmount(cost),
-            profit: toApiAmount(profit),
-            marginPercent: Number(marginPct.toFixed(1)),
+            currency: normalizeCurrencyCode(s.currency || snap.currency),
+            pricingMode,
+            markupBasis,
+            rateCardId,
+            costStatus: derivedCostStatus,
+            sellingPrice,
+            rateCardCost,
+            carrierQuotedCost,
+            carrierBilledCost,
+            effectiveCost,
+            quoteVariance,
+            billingVariance,
+            tariffVariance,
+            grossMargin,
+            marginPct,
+            // Legacy aliases preserved for backward compatibility
+            revenue: sellingPrice,
+            cost: effectiveCost ?? 0,
+            profit: grossMargin ?? sellingPrice,
+            marginPercent: marginPct ?? (rev.gt(0) && effectiveCost == null ? 100 : 0),
             paid: s.paid,
             totalPaid: toApiAmount(s.totalPaid || 0),
             remainingBalance: toApiAmount(s.remainingBalance ?? rev)
@@ -1152,8 +1297,13 @@ const getProfitabilityReport = async ({ organizationId, startDate, endDate, carr
             totalShipments: totalCount,
             totalRevenue: toApiAmount(totalRevenue),
             totalCost: toApiAmount(totalCost),
+            totalEffectiveCost: toApiAmount(totalCost),
             totalProfit: toApiAmount(totalProfit),
-            overallMarginPercent: Number(overallMargin.toFixed(1))
+            totalGrossMargin: toApiAmount(totalProfit),
+            overallMarginPercent: Number(overallMargin.toFixed(1)),
+            unestimatedCount,
+            reconciledCount,
+            netCostVariance: toApiAmount(netCostVariance)
         },
         pagination: {
             total: totalCount,

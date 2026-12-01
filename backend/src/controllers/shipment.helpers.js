@@ -16,6 +16,8 @@ const {
     isStatusAhead
 } = require('../constants/statusConstants');
 
+const PricingService = require('../services/pricing.service');
+
 const DEFAULT_MARKUP = { type: 'PERCENTAGE', percentageValue: 15, flatValue: 0 };
 
 const hasMarkupShape = (markup) => Boolean(markup && typeof markup === 'object' && markup.type);
@@ -24,104 +26,41 @@ const hasMarkupShape = (markup) => Boolean(markup && typeof markup === 'object' 
  * Resolves the effective carrier policy (allowed carriers and markup) 
  * for a specific user/organization context.
  */
-const resolveEffectiveCarrierPolicy = ({ targetUser, carrierCode, availableCarrierCodes }) => {
+const resolveEffectiveCarrierPolicy = ({ targetUser, carrierCode, availableCarrierCodes, context = {} }) => {
     const normalizedCarrier = (carrierCode || '').toUpperCase();
     const org = targetUser?.organization;
     const assignedCarrier = targetUser?.agentPolicy?.shippingAccess?.carrierCode
         ? String(targetUser.agentPolicy.shippingAccess.carrierCode).toUpperCase()
         : null;
 
+    let effectiveAllowed;
     if (assignedCarrier) {
         if (normalizedCarrier && normalizedCarrier !== assignedCarrier) {
             const deniedError = new Error(`Carrier ${normalizedCarrier} is not allowed for this account`);
             deniedError.statusCode = 403;
             throw deniedError;
         }
+        effectiveAllowed = [assignedCarrier];
+    } else {
+        const orgAllowed = Array.isArray(org?.allowedCarriers) && org.allowedCarriers.length > 0
+            ? org.allowedCarriers.map((c) => String(c).toUpperCase())
+            : availableCarrierCodes;
 
-        const carrierPricing = targetUser?.carrierConfig?.pricingByCarrier?.[assignedCarrier]
-            || targetUser?.agentPolicy?.carrierPricing?.[assignedCarrier];
-        if (carrierPricing?.rateCardId || carrierPricing?.pricingModel === 'RATE_CARD') {
-            try {
-                const RateCardService = require('../services/RateCardService');
-                const card = RateCardService.getRateCard(carrierPricing.rateCardId);
-                if (card?.pricingMode === 'SELLING_PRICE' || card?.isSellingPrice) {
-                    return {
-                        effectiveAllowed: [assignedCarrier],
-                        markup: { type: 'FLAT', flatValue: 0, percentageValue: 0 },
-                        policySource: 'contract_rate_card'
-                    };
-                }
-            } catch (_) {}
+        const userAllowed = Array.isArray(targetUser?.agentPolicy?.allowedCarriers) && targetUser.agentPolicy.allowedCarriers.length > 0
+            ? targetUser.agentPolicy.allowedCarriers.map((c) => String(c).toUpperCase())
+            : orgAllowed;
+
+        effectiveAllowed = orgAllowed.filter((code) => userAllowed.includes(code));
+
+        if (normalizedCarrier && !effectiveAllowed.includes(normalizedCarrier)) {
+            const deniedError = new Error(`Carrier ${normalizedCarrier} is not allowed for this account`);
+            deniedError.statusCode = 403;
+            throw deniedError;
         }
-
-        return {
-            effectiveAllowed: [assignedCarrier],
-            markup: hasMarkupShape(targetUser?.agentPolicy?.markupOverride)
-                ? targetUser.agentPolicy.markupOverride
-                : (hasMarkupShape(org?.markup) ? org.markup : DEFAULT_MARKUP),
-            policySource: hasMarkupShape(targetUser?.agentPolicy?.markupOverride)
-                ? 'agent_default'
-                : (hasMarkupShape(org?.markup) ? 'org_default' : 'platform_default')
-        };
     }
 
-    // 1. Resolve Allowed Carriers (Hierarchy: User Agent Policy -> Org Policy -> All)
-    const orgAllowed = Array.isArray(org?.allowedCarriers) && org.allowedCarriers.length > 0
-        ? org.allowedCarriers.map((c) => String(c).toUpperCase())
-        : availableCarrierCodes;
-
-    const userAllowed = Array.isArray(targetUser?.agentPolicy?.allowedCarriers) && targetUser.agentPolicy.allowedCarriers.length > 0
-        ? targetUser.agentPolicy.allowedCarriers.map((c) => String(c).toUpperCase())
-        : orgAllowed;
-
-    const effectiveAllowed = orgAllowed.filter((code) => userAllowed.includes(code));
-
-    if (normalizedCarrier && !effectiveAllowed.includes(normalizedCarrier)) {
-        const deniedError = new Error(`Carrier ${normalizedCarrier} is not allowed for this account`);
-        deniedError.statusCode = 403;
-        throw deniedError;
-    }
-
-    // 2. Resolve Markup (Hierarchy: Agent Policy -> User Default -> Org Carrier -> Org Default -> Platform Default)
-    let markup = DEFAULT_MARKUP;
-    let policySource = 'platform_default';
-
-    if (hasMarkupShape(org?.markup)) {
-        markup = org.markup;
-        policySource = 'org_default';
-    }
-
-    const orgCarrierMarkup = org?.markup?.byCarrier?.[normalizedCarrier];
-    if (hasMarkupShape(orgCarrierMarkup)) {
-        markup = orgCarrierMarkup;
-        policySource = 'org_carrier';
-    }
-
-    if (hasMarkupShape(targetUser?.markup)) {
-        markup = targetUser.markup;
-        policySource = 'user_default';
-    }
-
-    const agentMarkup = targetUser?.agentPolicy?.markupOverride;
-    if (hasMarkupShape(agentMarkup)) {
-        markup = agentMarkup;
-        policySource = 'agent_default';
-    }
-
-    const carrierPricing = targetUser?.carrierConfig?.pricingByCarrier?.[normalizedCarrier]
-        || targetUser?.agentPolicy?.carrierPricing?.[normalizedCarrier];
-    if (carrierPricing?.rateCardId || carrierPricing?.pricingModel === 'RATE_CARD') {
-        try {
-            const RateCardService = require('../services/RateCardService');
-            const card = RateCardService.getRateCard(carrierPricing.rateCardId);
-            if (card?.pricingMode === 'SELLING_PRICE' || card?.isSellingPrice) {
-                markup = { type: 'FLAT', flatValue: 0, percentageValue: 0 };
-                policySource = 'contract_rate_card';
-            }
-        } catch (_) {}
-    }
-
-    return { effectiveAllowed, markup, policySource };
+    const { markup, source, markupBasis } = PricingService.resolveMarkup(targetUser, org, normalizedCarrier, context);
+    return { effectiveAllowed, markup, policySource: source, markupBasis };
 };
 
 /**

@@ -369,36 +369,13 @@ class PricingService {
      * @returns {Object} { markup, source }
      * @business_rule Hierarchy: 1. Agent-Carrier Override > 2. Agent Default > 3. Org-Carrier Override > 4. Org Default > 5. System Fallback (15%).
      */
-    static resolveMarkup(user, organization, carrierCode, context = {}) {
+    static _resolveLegacyMarkup(user, organization, carrierCode) {
         const normalizedCarrier = String(carrierCode || '').toUpperCase();
 
-        if (context?.isFallback || context?.pricingMode === 'SELLING_PRICE' || context?.rateCardResult?.pricingMode === 'SELLING_PRICE') {
-            return {
-                markup: { type: 'FLAT', flatValue: 0, percentageValue: 0 },
-                source: 'fallback_selling_price'
-            };
-        }
-
-        // 0. Contract Rate Card Override (If selling price rate card is active, markup is 0)
-        // Use the same carrier pricing resolver so markup and base-rate resolution never diverge.
-        const carrierPricing = this.resolveCarrierPricingPolicy(user, normalizedCarrier);
-
-        if (carrierPricing?.rateCardId || carrierPricing?.pricingModel === 'RATE_CARD') {
-            try {
-                const RateCardService = require('./RateCardService');
-                const card = RateCardService.getRateCard(carrierPricing.rateCardId);
-                if (card?.pricingMode === 'SELLING_PRICE' || card?.isSellingPrice) {
-                    return {
-                        markup: { type: 'FLAT', flatValue: 0, percentageValue: 0 },
-                        source: 'contract_rate_card'
-                    };
-                }
-            } catch (_) {}
-        }
-
         // 1. Agent Carrier Override
-        if (user?.agentPolicy?.markupByCarrier?.[carrierCode]) {
-            const m = this.normalizeMarkupConfig(user.agentPolicy.markupByCarrier[carrierCode]);
+        const agentCarrier = user?.agentPolicy?.markupByCarrier?.[normalizedCarrier] || user?.agentPolicy?.markupByCarrier?.[carrierCode];
+        if (agentCarrier) {
+            const m = this.normalizeMarkupConfig(agentCarrier);
             if (m) return { markup: m, source: 'agent_carrier' };
         }
 
@@ -415,8 +392,9 @@ class PricingService {
         }
 
         // 4. Org Carrier Override
-        if (organization?.markup?.byCarrier?.[carrierCode]) {
-            const m = this.normalizeMarkupConfig(organization.markup.byCarrier[carrierCode]);
+        const orgCarrier = organization?.markup?.byCarrier?.[normalizedCarrier] || organization?.markup?.byCarrier?.[carrierCode];
+        if (orgCarrier) {
+            const m = this.normalizeMarkupConfig(orgCarrier);
             if (m) return { markup: m, source: 'org_carrier' };
         }
 
@@ -430,6 +408,117 @@ class PricingService {
         return {
             markup: { type: 'PERCENTAGE', percentageValue: 15, flatValue: 0 },
             source: 'platform_default'
+        };
+    }
+
+    static _resolveScopedMarkup(user, organization, carrierCode, { byCarrierKey, defaultKey, sourcePrefix }) {
+        const normalizedCarrier = String(carrierCode || '').toUpperCase();
+
+        const userCarrierMap = user?.agentPolicy?.[byCarrierKey];
+        const userCarrierCfg = userCarrierMap?.[normalizedCarrier] || userCarrierMap?.[carrierCode];
+        if (userCarrierCfg) {
+            const m = this.normalizeMarkupConfig(userCarrierCfg);
+            if (m) return { markup: m, source: `${sourcePrefix}_agent_carrier` };
+        }
+
+        if (user?.agentPolicy?.[defaultKey]) {
+            const m = this.normalizeMarkupConfig(user.agentPolicy[defaultKey]);
+            if (m) return { markup: m, source: `${sourcePrefix}_agent_default` };
+        }
+
+        const orgCarrierMap = organization?.markup?.[byCarrierKey];
+        const orgCarrierCfg = orgCarrierMap?.[normalizedCarrier] || orgCarrierMap?.[carrierCode];
+        if (orgCarrierCfg) {
+            const m = this.normalizeMarkupConfig(orgCarrierCfg);
+            if (m) return { markup: m, source: `${sourcePrefix}_org_carrier` };
+        }
+
+        if (organization?.markup?.[defaultKey]) {
+            const m = this.normalizeMarkupConfig(organization.markup[defaultKey]);
+            if (m) return { markup: m, source: `${sourcePrefix}_org_default` };
+        }
+
+        return null;
+    }
+
+    static _resolveMarkupBasis(user, normalizedCarrier, context = {}) {
+        if (context?.markupBasis) {
+            return context.markupBasis;
+        }
+        if (context?.isFallback || context?.pricingMode === 'SELLING_PRICE' || context?.rateCardResult?.pricingMode === 'SELLING_PRICE') {
+            return 'SELLING_PRICE';
+        }
+        const ctxMode = String(context?.pricingMode || context?.rateCardResult?.pricingMode || '').toUpperCase();
+        if (ctxMode === 'RATE_CARD_COST' || ctxMode === 'BASE_COST') {
+            return 'RATE_CARD_COST';
+        }
+        if (context?.pricingModel === 'FIXED_FEE') {
+            return 'FIXED_FEE';
+        }
+
+        const carrierPricing = this.resolveCarrierPricingPolicy(user, normalizedCarrier);
+        if (carrierPricing?.rateCardId || carrierPricing?.pricingModel === 'RATE_CARD') {
+            try {
+                const RateCardService = require('./RateCardService');
+                const card = RateCardService.getRateCard(carrierPricing.rateCardId, normalizedCarrier)
+                    || RateCardService.getRateCard(carrierPricing.rateCardId);
+                if (card?.pricingMode === 'SELLING_PRICE' || card?.isSellingPrice) {
+                    return 'SELLING_PRICE';
+                }
+                if (RateCardService.isCostPricingMode?.(card?.pricingMode)) {
+                    return 'RATE_CARD_COST';
+                }
+            } catch (_) {}
+        }
+
+        if (carrierPricing?.pricingModel === 'FIXED_FEE') {
+            return 'FIXED_FEE';
+        }
+
+        return 'CARRIER_RATE';
+    }
+
+    static resolveMarkup(user, organization, carrierCode, context = {}) {
+        const normalizedCarrier = String(carrierCode || '').toUpperCase();
+        const markupBasis = this._resolveMarkupBasis(user, normalizedCarrier, context);
+
+        if (markupBasis === 'SELLING_PRICE') {
+            return {
+                markup: { type: 'FLAT', flatValue: 0, percentageValue: 0 },
+                source: context?.isFallback ? 'fallback_selling_price' : 'contract_rate_card',
+                markupBasis,
+            };
+        }
+
+        if (markupBasis === 'FIXED_FEE') {
+            return {
+                markup: { type: 'FLAT', flatValue: 0, percentageValue: 0 },
+                source: 'fixed_fee_policy',
+                markupBasis,
+            };
+        }
+
+        if (markupBasis === 'RATE_CARD_COST') {
+            const scoped = this._resolveScopedMarkup(user, organization, carrierCode, {
+                byCarrierKey: 'rateCardMarkupByCarrier',
+                defaultKey: 'rateCardMarkup',
+                sourcePrefix: 'rate_card',
+            });
+            if (scoped) return { ...scoped, markupBasis };
+        }
+
+        if (markupBasis === 'CARRIER_RATE') {
+            const scoped = this._resolveScopedMarkup(user, organization, carrierCode, {
+                byCarrierKey: 'carrierMarkupByCarrier',
+                defaultKey: 'carrierMarkup',
+                sourcePrefix: 'carrier',
+            });
+            if (scoped) return { ...scoped, markupBasis };
+        }
+
+        return {
+            ...this._resolveLegacyMarkup(user, organization, carrierCode),
+            markupBasis,
         };
     }
 
@@ -491,10 +580,10 @@ class PricingService {
             const currencyRateService = require('./currencyRate.service');
             carrierDecimal = currencyRateService.convert(carrierDecimal, sourceCurrency, currency);
         }
-        const effectiveCarrierRate = Number(carrierDecimal.toFixed(3));
+        const pricingBase = Number(carrierDecimal.toFixed(3));
         const mConfig = typeof markupInput === 'number' ? { type: 'PERCENTAGE', percentageValue: markupInput } : markupInput;
 
-        const { finalPrice, markupAmount } = this.calculateFinalPrice(effectiveCarrierRate, mConfig, currency);
+        const { finalPrice, markupAmount } = this.calculateFinalPrice(pricingBase, mConfig, currency);
 
         const sMarkup = new Decimal(markupAmount);
         let sFinal = new Decimal(finalPrice);
@@ -511,24 +600,41 @@ class PricingService {
             }
         }
 
+        const metaMode = String(extraMeta?.pricingMode || '').toUpperCase();
+        const markupBasis = extraMeta?.markupBasis
+            || (metaMode === 'SELLING_PRICE' ? 'SELLING_PRICE'
+                : (metaMode === 'RATE_CARD_COST' || metaMode === 'BASE_COST') ? 'RATE_CARD_COST'
+                    : 'CARRIER_RATE');
+
+        const rateCardCost = extraMeta?.rateCardCost !== undefined && extraMeta?.rateCardCost !== null
+            ? this.normalizeAmount(extraMeta.rateCardCost)
+            : null;
+        const carrierQuotedCost = extraMeta?.carrierQuotedCost !== undefined && extraMeta?.carrierQuotedCost !== null
+            ? this.normalizeAmount(extraMeta.carrierQuotedCost)
+            : (markupBasis === 'CARRIER_RATE' ? pricingBase : null);
+
         const secret = process.env.PRICING_HMAC_SECRET || 'target-logistics-pricing-hmac-secret-2026';
 
-        // Tamper detection HMAC hash: binds rates, markup, optional services, and total to currency
-        const payload = `${carrierDecimal.toFixed(3)}|${sMarkup.toFixed(3)}|${optServicesDec.toFixed(3)}|${sFinal.toFixed(3)}|${currency}`;
+        // Tamper detection HMAC hash (v3): binds pricingBase, markup, optional services, total, currency, and markupBasis
+        const payload = `${carrierDecimal.toFixed(3)}|${sMarkup.toFixed(3)}|${optServicesDec.toFixed(3)}|${sFinal.toFixed(3)}|${currency}|${markupBasis}`;
         const rateHash = crypto
             .createHmac('sha256', secret)
             .update(payload)
             .digest('hex');
 
         const snapshot = {
-            carrierRate: Number(carrierDecimal.toFixed(3)),
+            pricingBase,
+            markupBasis,
+            rateCardCost,
+            carrierQuotedCost,
+            carrierRate: carrierQuotedCost !== null ? carrierQuotedCost : pricingBase,
             markup: Number(sMarkup.toFixed(3)),
             totalPrice: Number(sFinal.toFixed(3)),
             currency: currency,
             rateHash: rateHash,
             policySource: policySource,
             expiresAt: new Date(Date.now() + 86400000), // Valid for 24h
-            rulesVersion: 'v2'
+            rulesVersion: 'v3'
         };
 
         if (optServicesDec.greaterThan(0)) {
@@ -562,14 +668,27 @@ class PricingService {
         if (!snapshot.rateHash) return false;
 
         try {
-            const carrierDec = new Decimal(snapshot.carrierRate ?? 0);
+            const baseVal = snapshot.rulesVersion === 'v3'
+                ? (snapshot.pricingBase ?? snapshot.carrierRate ?? 0)
+                : (snapshot.carrierRate ?? 0);
+            const carrierDec = new Decimal(baseVal);
             const markupDec = new Decimal(snapshot.markup ?? 0);
             const totalDec = new Decimal(snapshot.totalPrice ?? 0);
             const optServicesDec = new Decimal(snapshot.optionalServicesTotal ?? 0);
             const currency = snapshot.currency || 'KWD';
             const secret = process.env.PRICING_HMAC_SECRET || 'target-logistics-pricing-hmac-secret-2026';
 
-            // 1. Primary HMAC with optional services
+            // 0. v3 HMAC with markupBasis
+            if (snapshot.rulesVersion === 'v3') {
+                const basis = snapshot.markupBasis || 'CARRIER_RATE';
+                const v3Payload = `${carrierDec.toFixed(3)}|${markupDec.toFixed(3)}|${optServicesDec.toFixed(3)}|${totalDec.toFixed(3)}|${currency}|${basis}`;
+                const v3Hmac = crypto.createHmac('sha256', secret).update(v3Payload).digest('hex');
+                if (this._safeCompare(snapshot.rateHash, v3Hmac)) {
+                    return true;
+                }
+            }
+
+            // 1. Primary HMAC with optional services (v2)
             const modernPayloadWithOpt = `${carrierDec.toFixed(3)}|${markupDec.toFixed(3)}|${optServicesDec.toFixed(3)}|${totalDec.toFixed(3)}|${currency}`;
             const modernHmacWithOpt = crypto.createHmac('sha256', secret).update(modernPayloadWithOpt).digest('hex');
             if (this._safeCompare(snapshot.rateHash, modernHmacWithOpt)) {
@@ -611,6 +730,141 @@ class PricingService {
         } catch (_) {
             return false;
         }
+    }
+
+    /**
+     * Unified pricing orchestrator for web quotes, drafts, booking refresh, and public API.
+     */
+    static quoteShipment({
+        user,
+        organization,
+        carrierCode,
+        countryCode,
+        destinationCountry,
+        weight,
+        packages,
+        volumetricDivisor,
+        serviceCode,
+        liveCarrierRate = null,
+        liveCarrierCurrency = null,
+        optionalServices = null,
+        optionalServicesTotal = 0,
+        extraMeta = {},
+    }) {
+        const normalizedCarrier = String(carrierCode || '').toUpperCase();
+        const destCountry = countryCode || destinationCountry;
+        const policy = this.resolveCarrierPricingPolicy(user, normalizedCarrier, liveCarrierCurrency || 'KWD');
+        const currency = policy.currency || liveCarrierCurrency || 'KWD';
+
+        const carrierQuotedCost = (liveCarrierRate !== undefined && liveCarrierRate !== null && Number(liveCarrierRate) > 0)
+            ? this.normalizeAmount(liveCarrierRate)
+            : null;
+
+        let rateCardResult = null;
+        let rateCardCost = null;
+        let pricingBase = 0;
+        let markupBasis = 'CARRIER_RATE';
+        let isFallback = false;
+
+        if (policy.pricingModel === 'RATE_CARD' && policy.rateCardId && destCountry) {
+            try {
+                const RateCardService = require('./RateCardService');
+                const calc = RateCardService.calculateRate({
+                    rateCardId: policy.rateCardId,
+                    carrierCode: normalizedCarrier,
+                    countryCode: destCountry,
+                    weight,
+                    packages,
+                    volumetricDivisor,
+                });
+                const cardCurrency = calc.currency || 'KWD';
+                let baseDec = new Decimal(calc.totalPrice || 0);
+                let costDec = calc.costRate !== null && calc.costRate !== undefined ? new Decimal(calc.costRate) : null;
+
+                if (cardCurrency && currency && cardCurrency !== currency) {
+                    const currencyRateService = require('./currencyRate.service');
+                    baseDec = currencyRateService.convert(baseDec, cardCurrency, currency);
+                    if (costDec !== null) {
+                        costDec = currencyRateService.convert(costDec, cardCurrency, currency);
+                    }
+                }
+
+                rateCardResult = calc;
+                pricingBase = Number(baseDec.toFixed(3));
+                rateCardCost = costDec !== null ? Number(costDec.toFixed(3)) : null;
+                markupBasis = RateCardService.isCostPricingMode?.(calc.pricingMode) ? 'RATE_CARD_COST' : 'SELLING_PRICE';
+            } catch (err) {
+                logger.warn(`RateCard calculation failed in quoteShipment for ${policy.rateCardId}: ${err.message}`);
+            }
+        }
+
+        if (!rateCardResult && (normalizedCarrier === 'OTE' || normalizedCarrier === 'OTE_KW' || policy.pricingModel === 'FIXED_FEE')) {
+            pricingBase = Number(policy.fixedFee ?? 25);
+            markupBasis = 'FIXED_FEE';
+        } else if (!rateCardResult) {
+            if (carrierQuotedCost !== null && carrierQuotedCost > 0) {
+                pricingBase = carrierQuotedCost;
+                markupBasis = 'CARRIER_RATE';
+            } else if (destCountry) {
+                const fallback = this.getFallbackRate({
+                    carrierCode: normalizedCarrier,
+                    serviceCode,
+                    destinationCountry: destCountry,
+                    weight,
+                    packages,
+                });
+                if (fallback && fallback.totalPrice > 0) {
+                    const RateCardService = require('./RateCardService');
+                    rateCardResult = fallback;
+                    pricingBase = fallback.totalPrice;
+                    rateCardCost = fallback.costRate ?? null;
+                    isFallback = true;
+                    markupBasis = RateCardService.isCostPricingMode?.(fallback.pricingMode) ? 'RATE_CARD_COST' : 'SELLING_PRICE';
+                }
+            }
+        }
+
+        const { markup, source: policySource } = this.resolveMarkup(user, organization, normalizedCarrier, {
+            markupBasis,
+            isFallback,
+            pricingMode: rateCardResult?.pricingMode,
+            pricingModel: policy.pricingModel,
+            rateCardResult,
+        });
+
+        const rateCardMeta = rateCardResult ? {
+            rateCardId: rateCardResult.rateCardId,
+            zone: rateCardResult.zone,
+            billableWeight: rateCardResult.billableWeight,
+            actualWeight: rateCardResult.actualWeight,
+            volumetricWeight: rateCardResult.volumetricWeight,
+            pricingMode: rateCardResult.pricingMode,
+            excessWeight: rateCardResult.excessWeight,
+            excessPerKgRate: rateCardResult.excessPerKgRate,
+        } : {};
+
+        const snapshot = this.createSnapshot(pricingBase, markup, currency, policySource, {
+            ...rateCardMeta,
+            ...extraMeta,
+            markupBasis,
+            rateCardCost,
+            carrierQuotedCost,
+            optionalServices,
+            optionalServicesTotal,
+        });
+
+        return {
+            policy,
+            snapshot,
+            markup,
+            policySource,
+            markupBasis,
+            rateCardResult,
+            pricingBase,
+            rateCardCost,
+            carrierQuotedCost,
+            isFallback,
+        };
     }
 
     /**

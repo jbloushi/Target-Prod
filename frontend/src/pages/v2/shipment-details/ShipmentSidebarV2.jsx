@@ -35,9 +35,40 @@ export const ShipmentSidebarV2 = ({
 
     const currency = shipment?.currency || 'KWD';
     const salePrice = Number(accountingSummary?.totalCharge || shipment?.price || 0);
-    const carrierCost = Number(shipment?.carrierCost ?? shipment?.costPrice ?? shipment?.manualCost ?? 0);
-    const grossMargin = salePrice - carrierCost;
-    const marginPercentage = salePrice > 0 ? ((grossMargin / salePrice) * 100) : 0;
+    const rateCardCost = shipment?.rateCardCost ?? shipment?.pricingSnapshot?.rateCardCost ?? null;
+    const carrierQuotedCost = shipment?.carrierQuotedCost ?? shipment?.pricingSnapshot?.carrierQuotedCost ?? null;
+    const carrierBilledCost = shipment?.carrierBilledCost ?? null;
+    const hasExplicitCost =
+        carrierBilledCost != null ||
+        carrierQuotedCost != null ||
+        rateCardCost != null ||
+        shipment?.carrierCost != null ||
+        shipment?.costPrice != null ||
+        shipment?.manualCost != null;
+    const carrierCost = hasExplicitCost
+        ? Number(
+              carrierBilledCost ??
+                  carrierQuotedCost ??
+                  rateCardCost ??
+                  shipment?.carrierCost ??
+                  shipment?.costPrice ??
+                  shipment?.manualCost ??
+                  0
+          )
+        : 0;
+    const grossMargin = hasExplicitCost ? salePrice - carrierCost : null;
+    const marginPercentage =
+        hasExplicitCost && salePrice > 0 ? ((grossMargin / salePrice) * 100) : 0;
+    const pricingBasis =
+        shipment?.pricingSnapshot?.markupBasis ||
+        shipment?.pricingSnapshot?.pricingMode ||
+        null;
+    const costVariance =
+        carrierBilledCost != null && (carrierQuotedCost != null || rateCardCost != null)
+            ? Number(carrierBilledCost) - Number(carrierQuotedCost ?? rateCardCost)
+            : carrierQuotedCost != null && rateCardCost != null
+            ? Number(carrierQuotedCost) - Number(rateCardCost)
+            : null;
 
     return (
         <aside className="space-y-5 min-w-0">
@@ -85,20 +116,63 @@ export const ShipmentSidebarV2 = ({
                     {/* Wholesale Cost & Margin: strictly guarded by VIEW_COST_DATA (admin & accounting ONLY) */}
                     {canViewCost && (
                         <div className="mt-2 pt-2.5 border-t border-dashed border-slate-200 dark:border-slate-700 space-y-1.5 bg-slate-50 dark:bg-slate-800/50 rounded-xl p-2.5">
-                            <div className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                                {isRTL ? 'التكلفة والهامش (داخلي)' : 'Internal Cost & Margin'}
+                            <div className="flex items-center justify-between gap-2">
+                                <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                                    {isRTL ? 'التكلفة والهامش (داخلي)' : 'Internal Cost & Margin'}
+                                </span>
+                                {pricingBasis && (
+                                    <span className="px-1.5 py-0.5 rounded bg-indigo-100 dark:bg-indigo-900/50 text-indigo-800 dark:text-indigo-200 text-[9.5px] font-extrabold">
+                                        {pricingBasis}
+                                    </span>
+                                )}
                             </div>
+                            {rateCardCost != null && (
+                                <div className="flex justify-between items-center text-[11px]">
+                                    <span className="text-slate-500 dark:text-slate-400">{isRTL ? 'تكلفة التعريفة:' : 'Rate Card Cost:'}</span>
+                                    <span className="font-mono font-semibold text-slate-700 dark:text-slate-200 tabular-nums">
+                                        {Number(rateCardCost).toFixed(3)} {currency}
+                                    </span>
+                                </div>
+                            )}
+                            {carrierQuotedCost != null && (
+                                <div className="flex justify-between items-center text-[11px]">
+                                    <span className="text-slate-500 dark:text-slate-400">{isRTL ? 'عرض الناقل:' : 'Carrier Quoted:'}</span>
+                                    <span className="font-mono font-semibold text-slate-700 dark:text-slate-200 tabular-nums">
+                                        {Number(carrierQuotedCost).toFixed(3)} {currency}
+                                    </span>
+                                </div>
+                            )}
+                            {carrierBilledCost != null && (
+                                <div className="flex justify-between items-center text-[11px]">
+                                    <span className="text-slate-500 dark:text-slate-400">{isRTL ? 'فاتورة الناقل:' : 'Carrier Billed:'}</span>
+                                    <span className="font-mono font-bold text-rose-600 dark:text-rose-400 tabular-nums">
+                                        {Number(carrierBilledCost).toFixed(3)} {currency}
+                                    </span>
+                                </div>
+                            )}
+                            {costVariance != null && (
+                                <div className="flex justify-between items-center text-[11px]">
+                                    <span className="text-slate-500 dark:text-slate-400">{isRTL ? 'التباين:' : 'Cost Variance:'}</span>
+                                    <span className={`font-mono font-bold tabular-nums ${costVariance > 0 ? 'text-rose-600 dark:text-rose-400' : 'text-emerald-600 dark:text-emerald-400'}`}>
+                                        {costVariance > 0 ? '+' : ''}{costVariance.toFixed(3)} {currency}
+                                    </span>
+                                </div>
+                            )}
                             <div className="flex justify-between items-center">
-                                <span className="text-slate-600 dark:text-slate-300">{isRTL ? 'تكلفة الناقل:' : 'Carrier Cost:'}</span>
+                                <span className="text-slate-600 dark:text-slate-300">{isRTL ? 'التكلفة المعتمدة:' : 'Effective Cost:'}</span>
                                 <span className="font-mono font-bold text-slate-900 dark:text-white tabular-nums">
-                                    {carrierCost.toFixed(3)} {currency}
+                                    {hasExplicitCost ? `${carrierCost.toFixed(3)} ${currency}` : (isRTL ? 'بانتظار التكلفة' : 'Cost Pending')}
                                 </span>
                             </div>
                             <div className="flex justify-between items-center">
                                 <span className="text-slate-600 dark:text-slate-300">{isRTL ? 'صافي الهامش:' : 'Gross Margin:'}</span>
-                                <span className={`font-mono font-bold tabular-nums ${grossMargin >= 0 ? 'text-emerald-700 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}`}>
-                                    {grossMargin >= 0 ? '+' : ''}{grossMargin.toFixed(3)} {currency} ({marginPercentage.toFixed(1)}%)
-                                </span>
+                                {grossMargin == null ? (
+                                    <span className="font-mono font-bold text-amber-600 dark:text-amber-400">—</span>
+                                ) : (
+                                    <span className={`font-mono font-bold tabular-nums ${grossMargin >= 0 ? 'text-emerald-700 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}`}>
+                                        {grossMargin >= 0 ? '+' : ''}{grossMargin.toFixed(3)} {currency} ({marginPercentage.toFixed(1)}%)
+                                    </span>
+                                )}
                             </div>
                         </div>
                     )}

@@ -43,9 +43,11 @@ export default function RateCardGridEditor({
     const [selection, setSelection] = useState({ r1: 0, c1: 0, r2: 0, c2: 0 });
     const [editingCell, setEditingCell] = useState(null); // { r, c, field: 'price'|'cost', draft: string }
     const [isDragging, setIsDragging] = useState(false);
-    const [showCost, setShowCost] = useState(false);
+    const [viewMode, setViewMode] = useState('selling'); // 'selling' | 'cost' | 'split'
     const [showCountriesPanel, setShowCountriesPanel] = useState(false);
     const [genRange, setGenRange] = useState({ from: '0.5', to: '10.0', step: '0.5' });
+
+    const effectiveViewMode = canViewCostData ? viewMode : 'selling';
 
     // Undo / Redo history stack scoped to current section
     const [history, setHistory] = useState([]);
@@ -144,36 +146,39 @@ export default function RateCardGridEditor({
 
     const clearSelectedCells = useCallback(() => {
         if (rows.length === 0 || columns.length === 0) return;
-        const nextCells = { ...cells };
-        const nextCost = { ...costCells };
+        const clearSelling = effectiveViewMode !== 'cost';
+        const clearCost = effectiveViewMode === 'cost' || effectiveViewMode === 'split';
+        const nextCells = clearSelling ? { ...cells } : cells;
+        const nextCost = clearCost ? { ...costCells } : costCells;
         for (let r = normBounds.minR; r <= normBounds.maxR; r++) {
             const w = rows[r];
             if (w === undefined) continue;
             const wKey = String(w);
-            const rowObj = { ...(nextCells[wKey] || {}) };
-            const costObj = { ...(nextCost[wKey] || {}) };
+            const rowObj = clearSelling ? { ...(nextCells[wKey] || {}) } : null;
+            const costObj = clearCost ? { ...(nextCost[wKey] || {}) } : null;
             for (let c = normBounds.minC; c <= normBounds.maxC; c++) {
                 const col = columns[c];
                 if (!col) continue;
-                delete rowObj[col.key];
-                delete costObj[col.key];
+                if (rowObj) delete rowObj[col.key];
+                if (costObj) delete costObj[col.key];
             }
-            nextCells[wKey] = rowObj;
-            nextCost[wKey] = costObj;
+            if (rowObj) nextCells[wKey] = rowObj;
+            if (costObj) nextCost[wKey] = costObj;
         }
         commitSection({ ...section, cells: nextCells, costCells: nextCost });
-    }, [cells, columns, commitSection, costCells, normBounds, rows, section]);
+    }, [cells, columns, commitSection, costCells, effectiveViewMode, normBounds, rows, section]);
 
     const handleCopy = useCallback(
         async (e) => {
             if (editingCell) return;
+            const sourceMap = effectiveViewMode === 'cost' ? costCells : cells;
             const lines = [];
             for (let r = normBounds.minR; r <= normBounds.maxR; r++) {
                 const wKey = String(rows[r]);
                 const rowVals = [];
                 for (let c = normBounds.minC; c <= normBounds.maxC; c++) {
                     const col = columns[c];
-                    const val = col ? cells[wKey]?.[col.key] : '';
+                    const val = col ? sourceMap[wKey]?.[col.key] : '';
                     rowVals.push(val !== undefined && val !== null ? format3(val) : '');
                 }
                 lines.push(rowVals.join('\t'));
@@ -186,7 +191,7 @@ export default function RateCardGridEditor({
                 await navigator.clipboard.writeText(tsv).catch(() => {});
             }
         },
-        [cells, columns, editingCell, normBounds, rows]
+        [cells, columns, costCells, editingCell, effectiveViewMode, normBounds, rows]
     );
 
     const handlePaste = useCallback(
@@ -204,15 +209,16 @@ export default function RateCardGridEditor({
 
             if (pastedRows.length === 0) return;
 
+            const targetKey = effectiveViewMode === 'cost' ? 'costCells' : 'cells';
             const startR = normBounds.minR;
             const startC = normBounds.minC;
-            const nextCells = { ...cells };
+            const nextMap = { ...(effectiveViewMode === 'cost' ? costCells : cells) };
 
             pastedRows.forEach((line, dr) => {
                 const r = startR + dr;
                 if (r >= rows.length) return;
                 const wKey = String(rows[r]);
-                const rowObj = { ...(nextCells[wKey] || {}) };
+                const rowObj = { ...(nextMap[wKey] || {}) };
                 const vals = line.split('\t');
                 vals.forEach((raw, dc) => {
                     const c = startC + dc;
@@ -226,12 +232,12 @@ export default function RateCardGridEditor({
                         rowObj[col.key] = Number.isFinite(num) ? Number(num.toFixed(3)) : clean;
                     }
                 });
-                nextCells[wKey] = rowObj;
+                nextMap[wKey] = rowObj;
             });
 
-            commitSection({ ...section, cells: nextCells });
+            commitSection({ ...section, [targetKey]: nextMap });
         },
-        [cells, columns, commitSection, editingCell, normBounds, rows, section]
+        [cells, columns, commitSection, costCells, editingCell, effectiveViewMode, normBounds, rows, section]
     );
 
     const moveSelection = useCallback(
@@ -270,8 +276,10 @@ export default function RateCardGridEditor({
                 e.preventDefault();
                 const r = selection.r1;
                 const c = selection.c1;
-                const val = cells[String(rows[r])]?.[columns[c]?.key];
-                setEditingCell({ r, c, field: 'price', draft: val !== undefined ? String(val) : '' });
+                const field = effectiveViewMode === 'cost' ? 'cost' : 'price';
+                const sourceMap = field === 'cost' ? costCells : cells;
+                const val = sourceMap[String(rows[r])]?.[columns[c]?.key];
+                setEditingCell({ r, c, field, draft: val !== undefined ? String(val) : '' });
                 return;
             }
             if (e.key === 'Delete' || e.key === 'Backspace') {
@@ -281,10 +289,11 @@ export default function RateCardGridEditor({
             }
             if (/^[0-9.]$/.test(e.key) && !e.ctrlKey && !e.metaKey && !e.altKey) {
                 e.preventDefault();
-                setEditingCell({ r: selection.r1, c: selection.c1, field: 'price', draft: e.key });
+                const field = effectiveViewMode === 'cost' ? 'cost' : 'price';
+                setEditingCell({ r: selection.r1, c: selection.c1, field, draft: e.key });
             }
         },
-        [cells, clearSelectedCells, columns, editingCell, handleRedo, handleUndo, moveSelection, rows, selection]
+        [cells, clearSelectedCells, columns, costCells, editingCell, effectiveViewMode, handleRedo, handleUndo, moveSelection, rows, selection]
     );
 
     useEffect(() => {
@@ -318,8 +327,10 @@ export default function RateCardGridEditor({
     const handleRemoveRow = (wToRemove) => {
         const nextRows = rows.filter((w) => w !== wToRemove);
         const nextCells = { ...cells };
+        const nextCostCells = { ...costCells };
         delete nextCells[String(wToRemove)];
-        commitSection({ ...section, rows: nextRows, cells: nextCells });
+        delete nextCostCells[String(wToRemove)];
+        commitSection({ ...section, rows: nextRows, cells: nextCells, costCells: nextCostCells });
     };
 
     const handleAddZone = () => {
@@ -349,7 +360,15 @@ export default function RateCardGridEditor({
             delete copy[target.key];
             nextCells[wKey] = copy;
         }
-        commitSection({ ...section, columns: nextCols, cells: nextCells });
+        const nextCostCells = {};
+        for (const [wKey, rowObj] of Object.entries(costCells)) {
+            const copy = { ...(rowObj || {}) };
+            delete copy[target.key];
+            nextCostCells[wKey] = copy;
+        }
+        const nextOverMax = { ...(section?.overMaxPerKg || {}) };
+        delete nextOverMax[target.key];
+        commitSection({ ...section, columns: nextCols, cells: nextCells, costCells: nextCostCells, overMaxPerKg: nextOverMax });
     };
 
     const handleUpdateZoneCountries = (idx, rawText) => {
@@ -454,15 +473,33 @@ export default function RateCardGridEditor({
 
                 <div className="flex items-center gap-2">
                     {canViewCostData && (
-                        <label className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-bold text-slate-700 dark:text-slate-200 cursor-pointer">
-                            <input
-                                type="checkbox"
-                                checked={showCost}
-                                onChange={(e) => setShowCost(e.target.checked)}
-                                className="rounded text-primary"
-                            />
-                            <span>{lang === 'ar' ? 'إظهار التكلفة والهامش' : 'Show cost'}</span>
-                        </label>
+                        <div className="inline-flex rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 p-0.5 text-[11px] font-bold">
+                            {[
+                                { id: 'selling', label: lang === 'ar' ? 'البيع' : 'Selling' },
+                                { id: 'cost', label: lang === 'ar' ? 'التكلفة' : 'Tariff Cost' },
+                                { id: 'split', label: lang === 'ar' ? 'الهامش' : 'Split Margin' },
+                            ].map((mode) => (
+                                <button
+                                    key={mode.id}
+                                    type="button"
+                                    onClick={() => {
+                                        setEditingCell(null);
+                                        setViewMode(mode.id);
+                                    }}
+                                    className={`px-2.5 py-1 rounded-lg transition-colors cursor-pointer ${
+                                        effectiveViewMode === mode.id
+                                            ? mode.id === 'cost'
+                                                ? 'bg-violet-600 text-white'
+                                                : mode.id === 'split'
+                                                    ? 'bg-emerald-600 text-white'
+                                                    : 'bg-primary text-white'
+                                            : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                                    }`}
+                                >
+                                    {mode.label}
+                                </button>
+                            ))}
+                        </div>
                     )}
 
                     <button
@@ -556,12 +593,16 @@ export default function RateCardGridEditor({
                                             {Number(w).toFixed(1)}
                                         </td>
                                         {columns.map((col, cIdx) => {
-                                            const rawVal = cells[wKey]?.[col.key];
-                                            const baseVal = baselineSection?.cells?.[wKey]?.[col.key];
+                                            const primaryField = effectiveViewMode === 'cost' ? 'cost' : 'price';
+                                            const primaryMap = primaryField === 'cost' ? costCells : cells;
+                                            const baselineMap = primaryField === 'cost' ? baselineSection?.costCells : baselineSection?.cells;
+
+                                            const rawVal = primaryMap[wKey]?.[col.key];
+                                            const baseVal = baselineMap?.[wKey]?.[col.key];
                                             const isDirty = baseVal !== rawVal && !(baseVal === undefined && (rawVal === undefined || rawVal === ''));
                                             const isInvalid = !isValidNonNeg(rawVal);
 
-                                            const prevVal = prevWKey ? cells[prevWKey]?.[col.key] : undefined;
+                                            const prevVal = prevWKey ? primaryMap[prevWKey]?.[col.key] : undefined;
                                             const isDescending =
                                                 isValidNonNeg(rawVal) &&
                                                 rawVal !== undefined &&
@@ -577,18 +618,19 @@ export default function RateCardGridEditor({
                                                 cIdx >= normBounds.minC &&
                                                 cIdx <= normBounds.maxC;
                                             const isEditingThis =
-                                                editingCell && editingCell.r === rIdx && editingCell.c === cIdx && editingCell.field === 'price';
+                                                editingCell && editingCell.r === rIdx && editingCell.c === cIdx && editingCell.field === primaryField;
 
+                                            const sellingVal = cells[wKey]?.[col.key];
                                             const costVal = costCells[wKey]?.[col.key];
                                             const margin =
-                                                showCost &&
-                                                rawVal !== undefined &&
-                                                rawVal !== '' &&
+                                                effectiveViewMode === 'split' &&
+                                                sellingVal !== undefined &&
+                                                sellingVal !== '' &&
                                                 costVal !== undefined &&
                                                 costVal !== '' &&
-                                                Number.isFinite(Number(rawVal)) &&
+                                                Number.isFinite(Number(sellingVal)) &&
                                                 Number.isFinite(Number(costVal))
-                                                    ? Number(rawVal) - Number(costVal)
+                                                    ? Number(sellingVal) - Number(costVal)
                                                     : null;
 
                                             const colTheme = COLUMN_THEMES[cIdx % COLUMN_THEMES.length];
@@ -618,7 +660,7 @@ export default function RateCardGridEditor({
                                                         setEditingCell({
                                                             r: rIdx,
                                                             c: cIdx,
-                                                            field: 'price',
+                                                            field: primaryField,
                                                             draft: rawVal !== undefined ? String(rawVal) : '',
                                                         })
                                                     }
@@ -636,19 +678,19 @@ export default function RateCardGridEditor({
                                                                 setEditingCell((prev) => ({ ...prev, draft: e.target.value }))
                                                             }
                                                             onBlur={() => {
-                                                                setCellValue(rIdx, cIdx, editingCell.draft, 'price');
+                                                                setCellValue(rIdx, cIdx, editingCell.draft, primaryField);
                                                                 setEditingCell(null);
                                                             }}
                                                             onKeyDown={(e) => {
                                                                 if (e.key === 'Enter') {
                                                                     e.preventDefault();
-                                                                    setCellValue(rIdx, cIdx, editingCell.draft, 'price');
+                                                                    setCellValue(rIdx, cIdx, editingCell.draft, primaryField);
                                                                     setEditingCell(null);
                                                                     moveSelection(1, 0, false);
                                                                     gridRef.current?.focus();
                                                                 } else if (e.key === 'Tab') {
                                                                     e.preventDefault();
-                                                                    setCellValue(rIdx, cIdx, editingCell.draft, 'price');
+                                                                    setCellValue(rIdx, cIdx, editingCell.draft, primaryField);
                                                                     setEditingCell(null);
                                                                     moveSelection(0, e.shiftKey ? -1 : 1, false);
                                                                     gridRef.current?.focus();
@@ -661,12 +703,16 @@ export default function RateCardGridEditor({
                                                             className="w-full text-center bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 focus:outline-none"
                                                         />
                                                     ) : (
-                                                        <div className="font-semibold text-slate-900 dark:text-slate-100 min-h-[18px]">
+                                                        <div className={`font-semibold min-h-[18px] ${
+                                                            primaryField === 'cost'
+                                                                ? 'text-violet-700 dark:text-violet-300'
+                                                                : 'text-slate-900 dark:text-slate-100'
+                                                        }`}>
                                                             {rawVal !== undefined && rawVal !== '' ? format3(rawVal) : '—'}
                                                         </div>
                                                     )}
 
-                                                    {showCost && canViewCostData && (
+                                                    {effectiveViewMode === 'split' && canViewCostData && (
                                                         <div className="mt-1 pt-1 border-t border-slate-200/70 dark:border-slate-700/70 flex items-center justify-between gap-1 text-[10px]">
                                                             <input
                                                                 type="text"
@@ -701,9 +747,13 @@ export default function RateCardGridEditor({
                     </table>
                     <div className="px-3 py-2 text-[11px] text-slate-500 dark:text-slate-400 bg-slate-50 dark:bg-slate-800/40 flex flex-wrap items-center justify-between gap-2">
                         <span>
-                            {lang === 'ar'
-                                ? `الأسعار بـ ${currency} • Ctrl+C / Ctrl+V للنسخ واللصق مع Excel • الأسهم للتنقل`
-                                : `Prices in ${currency} • Ctrl+C / Ctrl+V works with Excel & Sheets • Arrows/Tab to navigate`}
+                            {effectiveViewMode === 'cost'
+                                ? (lang === 'ar'
+                                    ? `وضع التكلفة (${currency}) • Ctrl+C / Ctrl+V ينسخ ويلصق خلايا التكلفة (costCells) مع Excel`
+                                    : `Tariff Cost mode (${currency}) • Ctrl+C / Ctrl+V copies & pastes costCells with Excel & Sheets`)
+                                : (lang === 'ar'
+                                    ? `الأسعار بـ ${currency} • Ctrl+C / Ctrl+V للنسخ واللصق مع Excel • الأسهم للتنقل`
+                                    : `Prices in ${currency} • Ctrl+C / Ctrl+V works with Excel & Sheets • Arrows/Tab to navigate`)}
                         </span>
                         <div className="flex items-center gap-3">
                             <span className="inline-flex items-center gap-1"><span className="w-2.5 h-2.5 rounded-xs bg-sky-200 inline-block" /> {lang === 'ar' ? 'معدّل' : 'Edited'}</span>

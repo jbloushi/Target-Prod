@@ -11,6 +11,7 @@ const STANDARD_ACCOUNTS = [
 
   // LIABILITIES (2xxx)
   { code: '2010', name: 'Accounts Payable - Carriers', type: 'LIABILITY', subType: 'AP', currency: 'KWD', isSystem: true, description: 'Amounts owed to DHL, LogesTechs, airlines, and linehaul' },
+  { code: '2015', name: 'Accrued Carrier AP (Unbilled)', type: 'LIABILITY', subType: 'AP', currency: 'KWD', isSystem: true, description: 'Estimated carrier liability accrued at booking awaiting carrier vendor bill' },
   { code: '2020', name: 'Accounts Payable - Trade Vendors', type: 'LIABILITY', subType: 'AP', currency: 'KWD', isSystem: true, description: 'Suppliers, fuel, equipment leasing, and facility rent' },
   { code: '2100', name: 'Merchant COD Escrow Payable', type: 'LIABILITY', subType: 'CUSTODIAL_ESCROW', currency: 'KWD', isSystem: true, description: 'Fiduciary funds collected from consignees awaiting payout to merchants' },
   { code: '2200', name: 'VAT & Sales Tax Output Payable', type: 'LIABILITY', subType: 'TAX', currency: 'KWD', isSystem: true, description: 'Collected tax liabilities' },
@@ -29,6 +30,7 @@ const STANDARD_ACCOUNTS = [
   { code: '5010', name: 'Carrier Wholesale Cost - DHL Express', type: 'COGS', subType: 'DIRECT_COST', currency: 'KWD', isSystem: true, description: 'Direct freight costs invoiced by DHL' },
   { code: '5020', name: 'Carrier Wholesale Cost - LogesTechs', type: 'COGS', subType: 'DIRECT_COST', currency: 'KWD', isSystem: true, description: 'Direct freight costs invoiced by LogesTechs' },
   { code: '5030', name: 'Linehaul & Vehicle Fuel Cost', type: 'COGS', subType: 'DIRECT_COST', currency: 'KWD', isSystem: true, description: 'Fuel and transport operating direct costs' },
+  { code: '5090', name: 'Carrier Cost Variance', type: 'COGS', subType: 'DIRECT_COST', currency: 'KWD', isSystem: true, description: 'Net variance between accrued booking cost and actual billed carrier cost' },
 
   // OPERATING EXPENSES (6xxx)
   { code: '6010', name: 'Staff Salaries & Driver Payroll', type: 'EXPENSE', subType: 'EXPENSE', currency: 'KWD', isSystem: true, description: 'Logistics operations and driver payroll' },

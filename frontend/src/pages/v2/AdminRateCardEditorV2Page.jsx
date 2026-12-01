@@ -335,6 +335,17 @@ export const AdminRateCardEditorV2Page = () => {
                                                 {card.status}
                                             </span>
                                             <span className="text-xs font-mono text-slate-500">v{card.version}</span>
+                                            {canViewCostData && (
+                                                <span className={`px-2 py-0.5 rounded-lg text-[10px] font-black uppercase ${
+                                                    card.pricingMode === 'RATE_CARD_COST' || card.pricingMode === 'BASE_COST'
+                                                        ? 'bg-violet-50 dark:bg-violet-950/40 text-violet-700 dark:text-violet-300 border border-violet-200 dark:border-violet-800'
+                                                        : 'bg-sky-50 dark:bg-sky-950/40 text-sky-700 dark:text-sky-300 border border-sky-200 dark:border-sky-800'
+                                                }`}>
+                                                    {card.pricingMode === 'RATE_CARD_COST' || card.pricingMode === 'BASE_COST'
+                                                        ? (lang === 'ar' ? 'تكلفة البطاقة + هامش' : 'RATE CARD COST')
+                                                        : (lang === 'ar' ? 'سعر البيع' : 'SELLING PRICE')}
+                                                </span>
+                                            )}
                                         </div>
                                     </div>
                                 </div>
@@ -408,7 +419,7 @@ export const AdminRateCardEditorV2Page = () => {
                             </div>
 
                             {/* Card Metadata */}
-                            <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 pt-3 border-t border-slate-100 dark:border-slate-800">
+                            <div className={`grid grid-cols-1 ${canViewCostData ? 'sm:grid-cols-5' : 'sm:grid-cols-4'} gap-3 pt-3 border-t border-slate-100 dark:border-slate-800`}>
                                 <div className="sm:col-span-2">
                                     <label className="block text-[11px] font-bold text-slate-500 mb-1">{lang === 'ar' ? 'اسم البطاقة' : 'Card Name'}</label>
                                     <input
@@ -442,6 +453,19 @@ export const AdminRateCardEditorV2Page = () => {
                                         <option value="AED">AED</option>
                                     </select>
                                 </div>
+                                {canViewCostData && (
+                                    <div>
+                                        <label className="block text-[11px] font-bold text-slate-500 mb-1">{lang === 'ar' ? 'وضع التسعير' : 'Pricing Mode'}</label>
+                                        <select
+                                            value={card.pricingMode === 'BASE_COST' ? 'RATE_CARD_COST' : (card.pricingMode || 'SELLING_PRICE')}
+                                            onChange={(e) => setCard((p) => ({ ...p, pricingMode: e.target.value }))}
+                                            className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-bold text-slate-900 dark:text-slate-100"
+                                        >
+                                            <option value="SELLING_PRICE">{lang === 'ar' ? 'سعر البيع (Selling)' : 'Selling Price'}</option>
+                                            <option value="RATE_CARD_COST">{lang === 'ar' ? 'تكلفة البطاقة (Cost)' : 'Rate Card Cost'}</option>
+                                        </select>
+                                    </div>
+                                )}
                             </div>
                         </div>
 
@@ -549,6 +573,50 @@ export const AdminRateCardEditorV2Page = () => {
                                     </div>
                                 </div>
 
+                                {(activeSection.columns || []).length > 0 && (
+                                    <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-800 space-y-2">
+                                        <div className="flex items-center justify-between gap-2">
+                                            <span className="text-[11px] font-bold text-slate-600 dark:text-slate-300">
+                                                {lang === 'ar'
+                                                    ? `سعر الكيلو الإضافي فوق الحد الأقصى (${card.currency || 'KWD'}/kg)`
+                                                    : `Over-Max Weight Rate per Additional kg (${card.currency || 'KWD'}/kg)`}
+                                            </span>
+                                            <span className="text-[10px] text-slate-400">
+                                                {lang === 'ar' ? 'يُطبق فوق أعلى وزن في الجدول' : 'Applied above max weight row'}
+                                            </span>
+                                        </div>
+                                        <div className="flex flex-wrap gap-2" dir="ltr">
+                                            {(activeSection.columns || []).map((col) => {
+                                                const val = activeSection.overMaxPerKg?.[col.key] ?? '';
+                                                return (
+                                                    <label key={col.key} className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-[11px]">
+                                                        <span className="font-bold text-slate-600 dark:text-slate-300">{col.label || col.key}:</span>
+                                                        <input
+                                                            type="number"
+                                                            step="0.001"
+                                                            min="0"
+                                                            placeholder="0.000"
+                                                            value={val}
+                                                            onChange={(e) => {
+                                                                const raw = e.target.value;
+                                                                const nextOver = { ...(activeSection.overMaxPerKg || {}) };
+                                                                if (raw === '') {
+                                                                    delete nextOver[col.key];
+                                                                } else {
+                                                                    const n = Number(raw);
+                                                                    if (Number.isFinite(n) && n >= 0) nextOver[col.key] = n;
+                                                                }
+                                                                updateActiveSection({ overMaxPerKg: nextOver }, true);
+                                                            }}
+                                                            className="w-20 font-mono text-xs bg-transparent text-slate-900 dark:text-slate-100 focus:outline-none text-end"
+                                                        />
+                                                    </label>
+                                                );
+                                            })}
+                                        </div>
+                                    </div>
+                                )}
+
                                 <RateCardGridEditor
                                     section={activeSection}
                                     baselineSection={baselineSection}
@@ -602,6 +670,7 @@ export const AdminRateCardEditorV2Page = () => {
                                     <thead className="bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
                                         <tr>
                                             <th className="px-2.5 py-1.5 text-start">Section</th>
+                                            <th className="px-2.5 py-1.5">Layer</th>
                                             <th className="px-2.5 py-1.5">kg</th>
                                             <th className="px-2.5 py-1.5">Zone</th>
                                             <th className="px-2.5 py-1.5">Old</th>
@@ -609,15 +678,30 @@ export const AdminRateCardEditorV2Page = () => {
                                         </tr>
                                     </thead>
                                     <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                                        {pushConfirm.diff.changes.slice(0, 50).map((c, i) => (
-                                            <tr key={i}>
-                                                <td className="px-2.5 py-1 font-sans">{c.sectionTitle}</td>
-                                                <td className="px-2.5 py-1 text-center">{Number(c.weightKg).toFixed(1)}</td>
-                                                <td className="px-2.5 py-1 text-center">{c.columnLabel}</td>
-                                                <td className="px-2.5 py-1 text-center text-rose-600">{c.oldValue !== null ? Number(c.oldValue).toFixed(3) : '—'}</td>
-                                                <td className="px-2.5 py-1 text-center text-emerald-600 font-bold">{c.newValue !== null ? Number(c.newValue).toFixed(3) : '—'}</td>
-                                            </tr>
-                                        ))}
+                                        {pushConfirm.diff.changes
+                                            .filter((c) => canViewCostData || (c.field !== 'costCells' && !c.isCost))
+                                            .slice(0, 50)
+                                            .map((c, i) => {
+                                                const isCostChange = c.field === 'costCells' || c.isCost;
+                                                return (
+                                                    <tr key={i}>
+                                                        <td className="px-2.5 py-1 font-sans">{c.sectionTitle}</td>
+                                                        <td className="px-2.5 py-1 text-center">
+                                                            <span className={`px-1.5 py-0.5 rounded text-[10px] font-sans font-bold ${
+                                                                isCostChange
+                                                                    ? 'bg-violet-100 dark:bg-violet-950/50 text-violet-700 dark:text-violet-300'
+                                                                    : 'bg-sky-100 dark:bg-sky-950/50 text-sky-700 dark:text-sky-300'
+                                                            }`}>
+                                                                {isCostChange ? 'Cost' : 'Selling'}
+                                                            </span>
+                                                        </td>
+                                                        <td className="px-2.5 py-1 text-center">{Number(c.weightKg).toFixed(1)}</td>
+                                                        <td className="px-2.5 py-1 text-center">{c.columnLabel}</td>
+                                                        <td className="px-2.5 py-1 text-center text-rose-600">{c.oldValue !== null && c.oldValue !== undefined ? Number(c.oldValue).toFixed(3) : '—'}</td>
+                                                        <td className="px-2.5 py-1 text-center text-emerald-600 font-bold">{c.newValue !== null && c.newValue !== undefined ? Number(c.newValue).toFixed(3) : '—'}</td>
+                                                    </tr>
+                                                );
+                                            })}
                                     </tbody>
                                 </table>
                             </div>

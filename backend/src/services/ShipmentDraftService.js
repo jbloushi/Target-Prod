@@ -463,42 +463,26 @@ class ShipmentDraftService {
         const optionalServicesTotal = optionalServices.reduce((sum, service) => {
             return sum.plus(new Decimal(service.totalPrice || 0));
         }, new Decimal(0));
+        const optServicesTotalNum = Number(optionalServicesTotal.toFixed(3));
 
-        // 3. Resolve Markup & Create Snapshot
-        const { markup, source } = PricingService.resolveMarkup(user, user.organization, carrierCode);
-        const baseCarrierRate = PricingService.applyCarrierBasePricePolicy(quote.totalPrice, user, carrierCode, {
+        // 3. Unified Pricing Orchestrator (signs optionalServicesTotal inside HMAC before returning)
+        const { snapshot } = PricingService.quoteShipment({
+            user,
+            organization: user.organization,
+            carrierCode,
             countryCode: data.receiver?.countryCode || data.receiver?.country,
+            weight: data.weight,
             packages: data.packages,
-            weight: data.weight
+            serviceCode,
+            liveCarrierRate: rateCardResult ? null : quote.totalPrice,
+            liveCarrierCurrency: quote.currency,
+            optionalServices,
+            optionalServicesTotal: optServicesTotalNum,
         });
-        const snapshot = PricingService.createSnapshot(
-            baseCarrierRate,
-            markup,
-            quoteCurrency,
-            source,
-            rateCardResult ? {
-                rateCardId: rateCardResult.rateCardId,
-                zone: rateCardResult.zone,
-                billableWeight: rateCardResult.billableWeight,
-                actualWeight: rateCardResult.actualWeight,
-                volumetricWeight: rateCardResult.volumetricWeight,
-                pricingMode: rateCardResult.pricingMode,
-                excessWeight: rateCardResult.excessWeight,
-                excessPerKgRate: rateCardResult.excessPerKgRate
-            } : {}
-        );
+
         snapshot.billingCurrency = quoteCurrency || 'KWD';
         snapshot.declaredCurrency = data.currency || quoteCurrency || 'KWD';
-
-        snapshot.optionalServices = optionalServices;
-        snapshot.optionalServicesTotal = Number(optionalServicesTotal.toFixed(3));
-
-        // Final Total = Snapshot (Base + Markup) + Optional Services
-        const baseTotal = new Decimal(snapshot.totalPrice);
-        const finalTotal = baseTotal.plus(optionalServicesTotal);
-
-        snapshot.estimatedShipmentCost = Number(baseTotal.toFixed(3));
-        snapshot.totalPrice = Number(finalTotal.toFixed(3));
+        snapshot.estimatedShipmentCost = Number(new Decimal(snapshot.totalPrice).minus(optionalServicesTotal).toFixed(3));
 
         return snapshot;
     }

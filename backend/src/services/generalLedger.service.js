@@ -763,22 +763,48 @@ const reopenAccountingPeriod = async (periodId) => {
 /**
  * Operational Auto-Posting: Shipment Booking
  * Dr 1100 Accounts Receivable (Customer Price)
- * Cr 4010 Freight Revenue (Customer Price)
- * Dr 5010 Carrier Direct Expense (Wholesale Rate)
- * Cr 2010 Accounts Payable - Carrier (Wholesale Rate)
+ * Cr 4010 International Freight Revenue / 4020 Domestic Last-Mile Revenue (Customer Price)
+ * When real wholesale cost > 0 (and not INTERNAL):
+ *   Dr 5010 DHL/Intl COGS / 5020 LogesTechs/OTE COGS (Accrued Wholesale Cost)
+ *   Cr 2015 Accrued Carrier AP (Unbilled) (Accrued Wholesale Cost)
  */
+const resolveRevenueAccountCode = (carrierCode, isDomestic = false) => {
+  const normalized = String(carrierCode || '').toUpperCase();
+  if (isDomestic || ['OTE', 'OTE_KW', 'LOGESTECHS', 'INTERNAL'].includes(normalized)) {
+    return '4020';
+  }
+  return '4010';
+};
+
+const resolveCarrierCogsAccountCode = (carrierCode) => {
+  const normalized = String(carrierCode || '').toUpperCase();
+  if (['OTE', 'OTE_KW', 'LOGESTECHS'].includes(normalized)) {
+    return '5020';
+  }
+  return '5010';
+};
+
 const postShipmentBookingEntry = async ({
   shipmentId,
   trackingNumber,
   organizationId,
   customerPrice = 0,
   carrierCost = 0,
+  rateCardCost = null,
+  carrierQuotedCost = null,
   carrierCode = 'INTERNAL',
+  isDomestic = false,
   currency = BASE_CURRENCY,
   createdById
 }, txClient = prisma) => {
   const custPrice = roundDec(customerPrice);
-  const costPrice = roundDec(carrierCost);
+  const resolvedAccrued = carrierQuotedCost != null
+    ? carrierQuotedCost
+    : (rateCardCost != null ? rateCardCost : carrierCost);
+  const costPrice = roundDec(resolvedAccrued || 0);
+  const normalizedCarrier = String(carrierCode || 'INTERNAL').toUpperCase();
+  const revenueAccountCode = resolveRevenueAccountCode(normalizedCarrier, isDomestic);
+  const cogsAccountCode = resolveCarrierCogsAccountCode(normalizedCarrier);
   const lines = [];
 
   if (custPrice.gt(0)) {
@@ -792,7 +818,7 @@ const postShipmentBookingEntry = async ({
       memo: `AR for shipment ${trackingNumber}`
     });
     lines.push({
-      accountCode: '4010', // Freight Revenue
+      accountCode: revenueAccountCode, // 4010 Intl or 4020 Domestic Revenue
       organizationId,
       shipmentId,
       debit: 0,
@@ -802,24 +828,24 @@ const postShipmentBookingEntry = async ({
     });
   }
 
-  if (costPrice.gt(0) && carrierCode !== 'INTERNAL') {
+  if (costPrice.gt(0) && normalizedCarrier !== 'INTERNAL') {
     lines.push({
-      accountCode: '5010', // Carrier Direct Expense
+      accountCode: cogsAccountCode, // 5010 DHL/Intl or 5020 OTE/LogesTechs COGS
       organizationId,
       shipmentId,
       debit: costPrice,
       credit: 0,
       currency,
-      memo: `Carrier wholesale expense for ${trackingNumber} (${carrierCode})`
+      memo: `Carrier wholesale expense for ${trackingNumber} (${normalizedCarrier})`
     });
     lines.push({
-      accountCode: '2010', // Carrier Accounts Payable
+      accountCode: '2015', // Accrued Carrier AP (Unbilled)
       organizationId: null, // Carrier liabilities belong to Target Logistics corporate, not client merchant
       shipmentId,
       debit: 0,
       credit: costPrice,
       currency,
-      memo: `Carrier AP payable for ${trackingNumber} (${carrierCode})`
+      memo: `Accrued carrier AP for ${trackingNumber} (${normalizedCarrier})`
     });
   }
 
@@ -1074,5 +1100,7 @@ module.exports = {
   postDriverCodRemittanceEntry,
   postMerchantSettlementEntry,
   getOrCreateOpenPeriod,
+  resolveRevenueAccountCode,
+  resolveCarrierCogsAccountCode,
   BASE_CURRENCY
 };
