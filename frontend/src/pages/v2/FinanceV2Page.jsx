@@ -24,6 +24,12 @@ import StatusBadge from '../../components/common/StatusBadge';
 import TradeRouteDisplay from '../../components/common/TradeRouteDisplay';
 import ShipmentInspectorDrawer from '../../components/common/ShipmentInspectorDrawer';
 
+// Modular V2 Finance Tabs
+import FinanceProfitabilityTabV2 from './finance/FinanceProfitabilityTabV2';
+import FinanceApTabV2 from './finance/FinanceApTabV2';
+import FinanceReconciliationTabV2 from './finance/FinanceReconciliationTabV2';
+import FinanceGlStatementsTabV2 from './finance/FinanceGlStatementsTabV2';
+
 /**
  * Container-Aware Responsive SVG Chart for AR Aging Buckets & Cash Flow
  */
@@ -621,10 +627,36 @@ export const FinanceV2Page = () => {
         targetOrgId: '',
         amount: '',
         method: 'bank_transfer',
+        currency: 'KWD',
         reference: '',
-        notes: ''
+        notes: '',
+        autoAllocateFifo: true
     });
     const [postingPayment, setPostingPayment] = useState(false);
+
+    // Create Invoice Modal & Manual Allocation Modal State
+    const [isInvoiceModalOpen, setIsInvoiceModalOpen] = useState(false);
+    const [invoiceForm, setInvoiceForm] = useState(() => {
+        const now = new Date();
+        const start = new Date(now.getFullYear(), now.getMonth(), 1).toISOString().split('T')[0];
+        const end = now.toISOString().split('T')[0];
+        return {
+            targetOrgId: '',
+            periodStart: start,
+            periodEnd: end,
+            dueDate: '',
+            vatRate: '0',
+            notes: ''
+        };
+    });
+    const [creatingInvoice, setCreatingInvoice] = useState(false);
+    const [manualAllocModalOpen, setManualAllocModalOpen] = useState(false);
+    const [manualAllocForm, setManualAllocForm] = useState({
+        paymentId: '',
+        shipmentId: '',
+        amount: ''
+    });
+    const [codActionLoadingId, setCodActionLoadingId] = useState(null);
 
     const curLabel = isRTL ? 'د.ك' : 'KWD';
     const formatKWD = useCallback(
@@ -698,7 +730,9 @@ export const FinanceV2Page = () => {
                     requests.push(
                         track(
                             financeService.getProfitabilityReport({
-                                orgId: orgParam !== 'all' ? orgParam : undefined
+                                orgId: orgParam !== 'all' ? orgParam : undefined,
+                                period: periodParam,
+                                search: searchQuery.trim() || undefined
                             }),
                             { data: null }
                         )
@@ -1164,8 +1198,11 @@ export const FinanceV2Page = () => {
                     paymentForm.reference ||
                     `PAY-${Date.now().toString(36).toUpperCase()}`,
                 notes: paymentForm.notes,
-                currency: 'KWD'
+                currency: paymentForm.currency || 'KWD'
             });
+            if (paymentForm.autoAllocateFifo) {
+                await financeService.allocatePaymentsFifo(targetOrg).catch(() => null);
+            }
             enqueueSnackbar(
                 isRTL
                     ? 'تم تسجيل الدفعة المالية بنجاح'
@@ -1177,8 +1214,10 @@ export const FinanceV2Page = () => {
                 targetOrgId: '',
                 amount: '',
                 method: 'bank_transfer',
+                currency: 'KWD',
                 reference: '',
-                notes: ''
+                notes: '',
+                autoAllocateFifo: true
             });
             loadTelemetry();
         } catch (err) {
@@ -1195,15 +1234,35 @@ export const FinanceV2Page = () => {
 
     const handleDownloadStatementPDF = async () => {
         try {
+            const canQueryServerStatement =
+                selectedOrgId && !['all', 'none', 'self'].includes(selectedOrgId);
+            let statementEntries = displayLedgerRows.slice(0, 50);
+            let summaryPayload = {
+                totalDebits: metrics.totalShipmentBilled,
+                totalCredits: metrics.totalShipmentPaid,
+                netBalance: metrics.walletBalance
+            };
+
+            if (canQueryServerStatement) {
+                const res = await financeService
+                    .getOrganizationStatement(selectedOrgId, {
+                        period: selectedPeriod === 'all' ? undefined : selectedPeriod
+                    })
+                    .catch(() => null);
+                const stmt = res?.data || res;
+                if (stmt && Array.isArray(stmt.entries || stmt.ledgerEntries)) {
+                    statementEntries = stmt.entries || stmt.ledgerEntries;
+                    if (stmt.summary) {
+                        summaryPayload = stmt.summary;
+                    }
+                }
+            }
+
             await generateAccountStatementPDF({
                 organization: { name: currentScopeName },
                 currency: 'KWD',
-                summary: {
-                    totalDebits: metrics.totalShipmentBilled,
-                    totalCredits: metrics.totalShipmentPaid,
-                    netBalance: metrics.walletBalance
-                },
-                ledgerEntries: displayLedgerRows.slice(0, 50)
+                summary: summaryPayload,
+                ledgerEntries: statementEntries
             });
             enqueueSnackbar(
                 isRTL
@@ -1213,6 +1272,135 @@ export const FinanceV2Page = () => {
             );
         } catch (err) {
             enqueueSnackbar('Statement export ready', { variant: 'info' });
+        }
+    };
+
+    const handleCreateInvoice = async (e) => {
+        e.preventDefault();
+        const targetOrg =
+            invoiceForm.targetOrgId ||
+            (selectedOrgId !== 'all' && selectedOrgId !== 'none'
+                ? selectedOrgId
+                : organizations[0]?.id);
+        if (!targetOrg) {
+            enqueueSnackbar(
+                isRTL ? 'يرجى اختيار المنظمة' : 'Please select an organization',
+                { variant: 'warning' }
+            );
+            return;
+        }
+        try {
+            setCreatingInvoice(true);
+            await financeService.createInvoice(targetOrg, {
+                periodStart: invoiceForm.periodStart,
+                periodEnd: invoiceForm.periodEnd,
+                dueDate: invoiceForm.dueDate || null,
+                vatRate: parseFloat(invoiceForm.vatRate || 0),
+                notes: invoiceForm.notes,
+                currency: 'KWD'
+            });
+            enqueueSnackbar(
+                isRTL ? 'تم إنشاء الفاتورة بنجاح' : 'Draft invoice created',
+                { variant: 'success' }
+            );
+            setIsInvoiceModalOpen(false);
+            loadTelemetry();
+        } catch (err) {
+            enqueueSnackbar(err?.response?.data?.error || err.message || 'Failed to create invoice', { variant: 'error' });
+        } finally {
+            setCreatingInvoice(false);
+        }
+    };
+
+    const handleInvoiceStatusUpdate = async (invoiceId, status) => {
+        try {
+            await financeService.updateInvoiceStatus(invoiceId, status);
+            enqueueSnackbar(isRTL ? 'تم تحديث حالة الفاتورة' : `Invoice marked ${status}`, { variant: 'success' });
+            loadTelemetry();
+        } catch (err) {
+            enqueueSnackbar(err?.response?.data?.error || err.message, { variant: 'error' });
+        }
+    };
+
+    const handleSendInvoiceWhatsApp = async (invoiceId) => {
+        try {
+            await financeService.sendInvoiceWhatsApp(invoiceId);
+            enqueueSnackbar(isRTL ? 'تم إرسال الفاتورة عبر واتساب' : 'Invoice sent via WhatsApp', { variant: 'success' });
+        } catch (err) {
+            enqueueSnackbar(err?.response?.data?.error || err.message, { variant: 'error' });
+        }
+    };
+
+    const handleFifoAllocate = async () => {
+        if (!selectedOrgId || ['all', 'none', 'self'].includes(selectedOrgId)) {
+            enqueueSnackbar(
+                isRTL ? 'اختر منظمة محددة لتشغيل التوزيع التلقائي (FIFO)' : 'Select a specific organization for FIFO allocation',
+                { variant: 'warning' }
+            );
+            return;
+        }
+        try {
+            await financeService.allocatePaymentsFifo(selectedOrgId);
+            enqueueSnackbar(isRTL ? 'تم توزيع الدفعات تلقائياً (FIFO)' : 'FIFO payment allocation completed', { variant: 'success' });
+            loadTelemetry();
+        } catch (err) {
+            enqueueSnackbar(err?.response?.data?.error || err.message, { variant: 'error' });
+        }
+    };
+
+    const handleManualAllocate = async (e) => {
+        e.preventDefault();
+        const targetOrg =
+            selectedOrgId && !['all', 'none', 'self'].includes(selectedOrgId)
+                ? selectedOrgId
+                : organizations[0]?.id;
+        if (!targetOrg || !manualAllocForm.paymentId || !manualAllocForm.shipmentId) {
+            enqueueSnackbar(isRTL ? 'يرجى إدخال معرف الدفعة والشحنة' : 'Payment ID and Shipment ID are required', { variant: 'warning' });
+            return;
+        }
+        try {
+            await financeService.allocatePaymentManual(targetOrg, {
+                paymentId: manualAllocForm.paymentId,
+                shipmentIds: [manualAllocForm.shipmentId],
+                amount: parseFloat(manualAllocForm.amount) || undefined
+            });
+            enqueueSnackbar(isRTL ? 'تم تخصيص الدفعة بنجاح' : 'Payment allocated to shipment', { variant: 'success' });
+            setManualAllocModalOpen(false);
+            setManualAllocForm({ paymentId: '', shipmentId: '', amount: '' });
+            loadTelemetry();
+        } catch (err) {
+            enqueueSnackbar(err?.response?.data?.error || err.message, { variant: 'error' });
+        }
+    };
+
+    const handleCodAction = async (action, shipment) => {
+        try {
+            setCodActionLoadingId(shipment.id);
+            const payload = {
+                driverId: shipment.assignedDriverId || shipment.assignedDriver?.id,
+                amount: Number(shipment.codAmount || 0),
+                currency: shipment.currency || 'KWD',
+                shipmentIds: [shipment.id]
+            };
+            if (action === 'confirm') {
+                await financeService.confirmDriverCodRemittance(payload);
+                enqueueSnackbar(isRTL ? 'تم تأكيد استلام التحصيل النقدي' : 'Driver COD remittance confirmed', { variant: 'success' });
+            } else if (action === 'remit') {
+                await financeService.remitDriverCod(payload);
+                enqueueSnackbar(isRTL ? 'تم توريد التحصيل النقدي' : 'Driver COD remitted', { variant: 'success' });
+            } else if (action === 'settle') {
+                await financeService.settleMerchantCod({
+                    organizationId: shipment.organizationId,
+                    shipmentIds: [shipment.id],
+                    amount: Number(shipment.codAmount || 0)
+                });
+                enqueueSnackbar(isRTL ? 'تمت تسوية التاجر بنجاح' : 'Merchant COD settled', { variant: 'success' });
+            }
+            loadTelemetry();
+        } catch (err) {
+            enqueueSnackbar(err?.response?.data?.error || err.message, { variant: 'error' });
+        } finally {
+            setCodActionLoadingId(null);
         }
     };
 
@@ -1966,6 +2154,30 @@ export const FinanceV2Page = () => {
                                             : 'Carrier COGS & Margin Audit',
                                         count: profitability?.items?.length || 0,
                                         show: canViewCostData // Strictly hidden for manager & clients
+                                    },
+                                    {
+                                        id: 'ap',
+                                        label: isRTL
+                                            ? 'الموردين والذمم الدائنة (AP)'
+                                            : 'AP & Vendor Bills',
+                                        count: null,
+                                        show: canViewCostData
+                                    },
+                                    {
+                                        id: 'reconciliation',
+                                        label: isRTL
+                                            ? 'مطابقة فواتير الناقلين'
+                                            : 'Carrier Reconciliation',
+                                        count: null,
+                                        show: canViewCostData
+                                    },
+                                    {
+                                        id: 'gl',
+                                        label: isRTL
+                                            ? 'الأستاذ العام والقوائم (GL)'
+                                            : 'GL & Financial Statements',
+                                        count: null,
+                                        show: canViewCostData
                                     }
                                 ]
                                     .filter((t) => t.show)
@@ -1987,15 +2199,17 @@ export const FinanceV2Page = () => {
                                                 }`}
                                             >
                                                 <span>{tab.label}</span>
-                                                <span
-                                                    className={`inline-flex items-center justify-center px-1.5 py-0.5 rounded-full text-[11px] font-extrabold leading-none tabular-nums ${
-                                                        isSelected
-                                                            ? 'bg-white/20 text-white'
-                                                            : 'bg-slate-300/70 dark:bg-slate-700 text-slate-700 dark:text-slate-200'
-                                                    }`}
-                                                >
-                                                    {tab.count}
-                                                </span>
+                                                {tab.count !== null && tab.count !== undefined && (
+                                                    <span
+                                                        className={`inline-flex items-center justify-center px-1.5 py-0.5 rounded-full text-[11px] font-extrabold leading-none tabular-nums ${
+                                                            isSelected
+                                                                ? 'bg-white/20 text-white'
+                                                                : 'bg-slate-300/70 dark:bg-slate-700 text-slate-700 dark:text-slate-200'
+                                                        }`}
+                                                    >
+                                                        {tab.count}
+                                                    </span>
+                                                )}
                                             </button>
                                         );
                                     })}
@@ -2049,10 +2263,37 @@ export const FinanceV2Page = () => {
                                                     : 'Issued billing statements, settlement status, and instant PDF export'}
                                             </p>
                                         </div>
-                                        <span className="inline-flex items-center px-2.5 py-1 rounded-full bg-slate-100 dark:bg-slate-800 text-xs font-bold text-slate-700 dark:text-slate-200 tabular-nums">
-                                            {displayInvoiceRows.length}{' '}
-                                            {isRTL ? 'سجل' : 'records'}
-                                        </span>
+                                        <div className="flex flex-wrap items-center gap-2">
+                                            {canManagePayments && (
+                                                <>
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => setIsInvoiceModalOpen(true)}
+                                                        className="h-8 px-3 rounded-xl bg-primary hover:bg-primary/90 text-white text-xs font-bold cursor-pointer"
+                                                    >
+                                                        {isRTL ? '+ فاتورة' : '+ New Invoice'}
+                                                    </button>
+                                                    <button
+                                                        type="button"
+                                                        onClick={handleFifoAllocate}
+                                                        className="h-8 px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-bold text-slate-700 dark:text-slate-200 cursor-pointer"
+                                                    >
+                                                        {isRTL ? 'توزيع تلقائي FIFO' : 'FIFO Allocate'}
+                                                    </button>
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => setManualAllocModalOpen(true)}
+                                                        className="h-8 px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-bold text-slate-700 dark:text-slate-200 cursor-pointer"
+                                                    >
+                                                        {isRTL ? 'تخصيص يدوي' : 'Manual Allocate'}
+                                                    </button>
+                                                </>
+                                            )}
+                                            <span className="inline-flex items-center px-2.5 py-1 rounded-full bg-slate-100 dark:bg-slate-800 text-xs font-bold text-slate-700 dark:text-slate-200 tabular-nums">
+                                                {displayInvoiceRows.length}{' '}
+                                                {isRTL ? 'سجل' : 'records'}
+                                            </span>
+                                        </div>
                                     </div>
 
                                     {displayInvoiceRows.length === 0 ? (
@@ -2157,32 +2398,51 @@ export const FinanceV2Page = () => {
                                                                     </span>
                                                                 </td>
                                                                 <td className="hidden sm:table-cell py-2.5 px-2.5 sm:px-3 lg:px-4 align-middle text-end">
-                                                                    <button
-                                                                        type="button"
-                                                                        onClick={(e) => {
-                                                                            e.stopPropagation();
-                                                                            if (
-                                                                                inv.isShipmentStatement
-                                                                            ) {
-                                                                                handleDownloadStatementPDF();
-                                                                            } else {
-                                                                                generateInvoicePDF(
-                                                                                    inv
-                                                                                );
-                                                                            }
-                                                                        }}
-                                                                        className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-xs font-bold text-primary dark:text-sky-400 hover:bg-primary/10 dark:hover:bg-sky-400/15 transition-colors whitespace-nowrap cursor-pointer"
-                                                                    >
-                                                                        <span
-                                                                            className="material-symbols-outlined text-sm leading-none"
-                                                                            aria-hidden="true"
+                                                                    <div className="inline-flex items-center justify-end gap-1" onClick={(e) => e.stopPropagation()}>
+                                                                        {canManagePayments && !inv.isShipmentStatement && (
+                                                                            <>
+                                                                                {inv.status !== 'paid' && (
+                                                                                    <button
+                                                                                        type="button"
+                                                                                        onClick={() => handleInvoiceStatusUpdate(inv.id, inv.status === 'draft' ? 'sent' : 'paid')}
+                                                                                        className="px-2 py-1 rounded-lg text-[11px] font-bold bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/25 cursor-pointer"
+                                                                                    >
+                                                                                        {inv.status === 'draft' ? (isRTL ? 'إصدار' : 'Issue') : (isRTL ? 'تسديد' : 'Mark Paid')}
+                                                                                    </button>
+                                                                                )}
+                                                                                <button
+                                                                                    type="button"
+                                                                                    onClick={() => handleSendInvoiceWhatsApp(inv.id)}
+                                                                                    title={isRTL ? 'إرسال واتساب' : 'Send WhatsApp'}
+                                                                                    className="px-2 py-1 rounded-lg text-[11px] font-bold text-emerald-700 dark:text-emerald-400 hover:bg-emerald-500/10 cursor-pointer"
+                                                                                >
+                                                                                    WA
+                                                                                </button>
+                                                                            </>
+                                                                        )}
+                                                                        <button
+                                                                            type="button"
+                                                                            onClick={(e) => {
+                                                                                e.stopPropagation();
+                                                                                if (inv.isShipmentStatement) {
+                                                                                    handleDownloadStatementPDF();
+                                                                                } else {
+                                                                                    generateInvoicePDF(inv);
+                                                                                }
+                                                                            }}
+                                                                            className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-xs font-bold text-primary dark:text-sky-400 hover:bg-primary/10 dark:hover:bg-sky-400/15 transition-colors whitespace-nowrap cursor-pointer"
                                                                         >
-                                                                            picture_as_pdf
-                                                                        </span>
-                                                                        <span className="hidden lg:inline">
-                                                                            PDF
-                                                                        </span>
-                                                                    </button>
+                                                                            <span
+                                                                                className="material-symbols-outlined text-sm leading-none"
+                                                                                aria-hidden="true"
+                                                                            >
+                                                                                picture_as_pdf
+                                                                            </span>
+                                                                            <span className="hidden lg:inline">
+                                                                                PDF
+                                                                            </span>
+                                                                        </button>
+                                                                    </div>
                                                                 </td>
                                                             </tr>
                                                         );
@@ -2377,6 +2637,11 @@ export const FinanceV2Page = () => {
                                                                 ? 'مبلغ التحصيل'
                                                                 : 'COD Amount'}
                                                         </th>
+                                                        {canManagePayments && (
+                                                            <th className="text-end py-2.5 px-3 lg:px-4">
+                                                                {isRTL ? 'إجراء' : 'Actions'}
+                                                            </th>
+                                                        )}
                                                     </tr>
                                                 </thead>
                                                 <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80">
@@ -2397,6 +2662,36 @@ export const FinanceV2Page = () => {
                                                             <td className="py-2.5 px-3 lg:px-4 text-end font-mono text-xs font-extrabold text-emerald-600 dark:text-emerald-400">
                                                                 {formatKWD(s.codAmount)}
                                                             </td>
+                                                            {canManagePayments && (
+                                                                <td className="py-2.5 px-3 lg:px-4 text-end">
+                                                                    <div className="inline-flex items-center justify-end gap-1.5">
+                                                                        <button
+                                                                            type="button"
+                                                                            disabled={codActionLoadingId === s.id}
+                                                                            onClick={() => handleCodAction('remit', s)}
+                                                                            className="px-2 py-1 rounded-lg border border-slate-200 dark:border-slate-700 text-[11px] font-bold cursor-pointer disabled:opacity-40"
+                                                                        >
+                                                                            {isRTL ? 'توريد' : 'Remit'}
+                                                                        </button>
+                                                                        <button
+                                                                            type="button"
+                                                                            disabled={codActionLoadingId === s.id}
+                                                                            onClick={() => handleCodAction('confirm', s)}
+                                                                            className="px-2 py-1 rounded-lg bg-emerald-600 text-white text-[11px] font-bold cursor-pointer disabled:opacity-40"
+                                                                        >
+                                                                            {isRTL ? 'تأكيد' : 'Confirm'}
+                                                                        </button>
+                                                                        <button
+                                                                            type="button"
+                                                                            disabled={codActionLoadingId === s.id}
+                                                                            onClick={() => handleCodAction('settle', s)}
+                                                                            className="px-2 py-1 rounded-lg bg-primary text-white text-[11px] font-bold cursor-pointer disabled:opacity-40"
+                                                                        >
+                                                                            {isRTL ? 'تسوية تاجر' : 'Settle'}
+                                                                        </button>
+                                                                    </div>
+                                                                </td>
+                                                            )}
                                                         </tr>
                                                     ))}
                                                 </tbody>
@@ -2420,122 +2715,46 @@ export const FinanceV2Page = () => {
                                 </>
                             )}
 
-                            {/* VIEW 4: CARRIER COGS & MARGIN AUDIT (Strictly Gated by canViewCostData!) */}
+                            {/* VIEW 4: CARRIER COGS & 3-WAY VARIANCE AUDIT (Strictly Gated by canViewCostData!) */}
                             {activeSection === 'cogs' && canViewCostData && (
-                                <>
-                                    <div className="p-4 sm:p-5 flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 dark:border-slate-800">
-                                        <div>
-                                            <h2 className="font-extrabold text-sm text-slate-900 dark:text-slate-100">
-                                                {isRTL
-                                                    ? 'تحليل تكاليف الناقلين وهامش الربح (محجوب عن غير المصرح لهم)'
-                                                    : 'Carrier Wholesale Cost (COGS) & Gross Margin Audit'}
-                                            </h2>
-                                            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                                                {isRTL
-                                                    ? 'مقارنة تكلفة الناقل الفعلية مع السعر المفوتر للعميل (متاح فقط لـ Admin و Accounting)'
-                                                    : 'Restricted VIEW_COST_DATA audit comparing wholesale carrier cost vs retail billed freight'}
-                                            </p>
-                                        </div>
-                                        <span className="inline-flex items-center px-2.5 py-1 rounded-full bg-emerald-600 text-white text-xs font-extrabold tabular-nums">
-                                            {isRTL ? 'هامش:' : 'Margin:'}{' '}
-                                            {metrics.marginPct || 0}%
-                                        </span>
-                                    </div>
+                                <FinanceProfitabilityTabV2
+                                    profitability={profitability}
+                                    searchQuery={searchQuery}
+                                    isRTL={isRTL}
+                                    formatKWD={formatKWD}
+                                    onSelectShipment={(item) => {
+                                        setSelectedShipment(item);
+                                        setDrawerOpen(true);
+                                    }}
+                                />
+                            )}
 
-                                    {Array.isArray(profitability?.items) &&
-                                    profitability.items.length > 0 ? (
-                                        <div className="overflow-x-auto">
-                                            <table className="w-full text-start border-collapse">
-                                                <thead>
-                                                    <tr className="bg-slate-50/90 dark:bg-slate-800/70 text-[11px] font-extrabold text-slate-500 dark:text-slate-400 uppercase tracking-wider border-b border-slate-200/80 dark:border-slate-800">
-                                                        <th className="text-start py-2.5 px-2.5 sm:px-3 lg:px-4">
-                                                            {isRTL
-                                                                ? 'رقم الشحنة'
-                                                                : 'Tracking #'}
-                                                        </th>
-                                                        <th className="hidden sm:table-cell text-start py-2.5 px-2.5 lg:px-4">
-                                                            {isRTL ? 'الناقل' : 'Carrier'}
-                                                        </th>
-                                                        <th className="text-end py-2.5 px-2.5 sm:px-3 lg:px-4">
-                                                            {isRTL
-                                                                ? 'تكلفة الناقل'
-                                                                : 'Wholesale Cost'}
-                                                        </th>
-                                                        <th className="text-end py-2.5 px-2.5 sm:px-3 lg:px-4">
-                                                            {isRTL
-                                                                ? 'سعر البيع'
-                                                                : 'Billed Revenue'}
-                                                        </th>
-                                                        <th className="hidden md:table-cell text-end py-2.5 px-2.5 lg:px-4">
-                                                            {isRTL
-                                                                ? 'صافي الربح'
-                                                                : 'Gross Margin'}
-                                                        </th>
-                                                    </tr>
-                                                </thead>
-                                                <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80">
-                                                    {profitability.items
-                                                        .slice(0, 25)
-                                                        .map((item) => (
-                                                            <tr
-                                                                key={
-                                                                    item.id ||
-                                                                    item.trackingNumber
-                                                                }
-                                                                className="hover:bg-slate-50/90 dark:hover:bg-slate-800/60"
-                                                            >
-                                                                <td className="py-2.5 px-2.5 sm:px-3 lg:px-4 align-middle">
-                                                                    <div className="font-mono text-xs font-extrabold text-primary dark:text-sky-400 whitespace-nowrap">
-                                                                        {
-                                                                            item.trackingNumber
-                                                                        }
-                                                                    </div>
-                                                                    <div className="sm:hidden text-[11px] text-slate-500 dark:text-slate-400 truncate">
-                                                                        {item.carrierCode} •{' '}
-                                                                        {item.customerName}
-                                                                    </div>
-                                                                </td>
-                                                                <td className="hidden sm:table-cell py-2.5 px-2.5 lg:px-4 align-middle">
-                                                                    <span className="text-xs font-bold text-slate-800 dark:text-slate-100">
-                                                                        {item.carrierCode}
-                                                                    </span>
-                                                                    <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate max-w-[160px]">
-                                                                        {item.customerName}
-                                                                    </div>
-                                                                </td>
-                                                                <td className="py-2.5 px-2.5 sm:px-3 lg:px-4 align-middle text-end font-mono text-xs font-bold text-rose-600 dark:text-rose-400 whitespace-nowrap tabular-nums">
-                                                                    {formatKWD(item.cost)}
-                                                                </td>
-                                                                <td className="py-2.5 px-2.5 sm:px-3 lg:px-4 align-middle text-end font-mono text-xs font-extrabold text-slate-900 dark:text-slate-100 whitespace-nowrap tabular-nums">
-                                                                    {formatKWD(item.revenue)}
-                                                                </td>
-                                                                <td className="hidden md:table-cell py-2.5 px-2.5 lg:px-4 align-middle text-end">
-                                                                    <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-extrabold bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 font-mono whitespace-nowrap tabular-nums">
-                                                                        +{formatKWD(item.profit)}{' '}
-                                                                        ({item.marginPercent}%)
-                                                                    </span>
-                                                                </td>
-                                                            </tr>
-                                                        ))}
-                                                </tbody>
-                                            </table>
-                                        </div>
-                                    ) : (
-                                        <EmptyStateV2
-                                            icon="analytics"
-                                            title={
-                                                isRTL
-                                                    ? 'لا توجد بيانات تكاليف حالياً'
-                                                    : 'No COGS profitability records found'
-                                            }
-                                            description={
-                                                isRTL
-                                                    ? 'ستظهر مقارنة التكاليف والهوامش فور فوترة الشحنات.'
-                                                    : 'Wholesale cost vs retail revenue records will appear here once shipments are billed.'
-                                            }
-                                        />
-                                    )}
-                                </>
+                            {/* VIEW 5: AP & VENDOR BILLS (Strictly Gated by canViewCostData!) */}
+                            {activeSection === 'ap' && canViewCostData && (
+                                <FinanceApTabV2
+                                    isRTL={isRTL}
+                                    canManagePayments={canManagePayments}
+                                    formatKWD={formatKWD}
+                                    searchQuery={searchQuery}
+                                />
+                            )}
+
+                            {/* VIEW 6: CARRIER RECONCILIATION (Strictly Gated by canViewCostData!) */}
+                            {activeSection === 'reconciliation' && canViewCostData && (
+                                <FinanceReconciliationTabV2
+                                    isRTL={isRTL}
+                                    canManagePayments={canManagePayments}
+                                    formatKWD={formatKWD}
+                                />
+                            )}
+
+                            {/* VIEW 7: GL & FINANCIAL STATEMENTS (Strictly Gated by canViewCostData!) */}
+                            {activeSection === 'gl' && canViewCostData && (
+                                <FinanceGlStatementsTabV2
+                                    isRTL={isRTL}
+                                    canManagePayments={canManagePayments}
+                                    formatKWD={formatKWD}
+                                />
                             )}
                         </section>
                     </>
@@ -2607,25 +2826,70 @@ export const FinanceV2Page = () => {
                                 </div>
                             </div>
 
+                            <div className="grid grid-cols-2 gap-2.5">
+                                <div>
+                                    <label className="font-bold text-slate-700 dark:text-slate-300 block mb-1">
+                                        {isRTL ? 'المبلغ' : 'Amount'}
+                                    </label>
+                                    <input
+                                        type="number"
+                                        step="0.001"
+                                        min="0.001"
+                                        required
+                                        value={paymentForm.amount}
+                                        onChange={(e) =>
+                                            setPaymentForm({
+                                                ...paymentForm,
+                                                amount: e.target.value
+                                            })
+                                        }
+                                        placeholder="0.000"
+                                        className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-mono font-bold text-slate-900 dark:text-slate-100"
+                                    />
+                                </div>
+                                <div>
+                                    <label className="font-bold text-slate-700 dark:text-slate-300 block mb-1">
+                                        {isRTL ? 'العملة' : 'Currency'}
+                                    </label>
+                                    <select
+                                        value={paymentForm.currency || 'KWD'}
+                                        onChange={(e) =>
+                                            setPaymentForm({
+                                                ...paymentForm,
+                                                currency: e.target.value
+                                            })
+                                        }
+                                        className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-bold text-slate-900 dark:text-slate-100"
+                                    >
+                                        <option value="KWD">KWD</option>
+                                        <option value="USD">USD</option>
+                                        <option value="SAR">SAR</option>
+                                        <option value="AED">AED</option>
+                                        <option value="EUR">EUR</option>
+                                    </select>
+                                </div>
+                            </div>
+
                             <div>
                                 <label className="font-bold text-slate-700 dark:text-slate-300 block mb-1">
-                                    {isRTL ? 'المبلغ (د.ك)' : 'Amount (KWD)'}
+                                    {isRTL ? 'طريقة الدفع' : 'Payment Method'}
                                 </label>
-                                <input
-                                    type="number"
-                                    step="0.001"
-                                    min="0.001"
-                                    required
-                                    value={paymentForm.amount}
+                                <select
+                                    value={paymentForm.method}
                                     onChange={(e) =>
                                         setPaymentForm({
                                             ...paymentForm,
-                                            amount: e.target.value
+                                            method: e.target.value
                                         })
                                     }
-                                    placeholder="0.000"
-                                    className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-mono font-bold text-slate-900 dark:text-slate-100"
-                                />
+                                    className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-bold text-slate-900 dark:text-slate-100"
+                                >
+                                    <option value="bank_transfer">{isRTL ? 'تحويل بنكي' : 'Bank Transfer'}</option>
+                                    <option value="knet">{isRTL ? 'كي نت (KNET)' : 'KNET'}</option>
+                                    <option value="cash">{isRTL ? 'نقدي' : 'Cash'}</option>
+                                    <option value="cheque">{isRTL ? 'شيك' : 'Cheque'}</option>
+                                    <option value="credit_card">{isRTL ? 'بطاقة ائتمان' : 'Credit Card'}</option>
+                                </select>
                             </div>
 
                             <div>
@@ -2645,6 +2909,24 @@ export const FinanceV2Page = () => {
                                     className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-mono text-slate-900 dark:text-slate-100"
                                 />
                             </div>
+
+                            <label className="flex items-center gap-2 pt-1 cursor-pointer font-semibold text-slate-700 dark:text-slate-300">
+                                <input
+                                    type="checkbox"
+                                    checked={Boolean(paymentForm.autoAllocateFifo)}
+                                    onChange={(e) =>
+                                        setPaymentForm({
+                                            ...paymentForm,
+                                            autoAllocateFifo: e.target.checked
+                                        })
+                                    }
+                                />
+                                <span>
+                                    {isRTL
+                                        ? 'توزيع الدفعة تلقائياً على أقدم الفواتير (FIFO)'
+                                        : 'Auto-allocate to oldest unpaid shipments (FIFO)'}
+                                </span>
+                            </label>
                         </div>
 
                         <div className="flex items-center justify-end gap-2 pt-3 border-t border-slate-100 dark:border-slate-800">
@@ -2667,6 +2949,108 @@ export const FinanceV2Page = () => {
                                     : isRTL
                                     ? 'تأكيد وترحيل الدفعة'
                                     : 'Confirm & Post Receipt'}
+                            </button>
+                        </div>
+                    </form>
+                </div>
+            )}
+
+            {/* Create Invoice Modal */}
+            {isInvoiceModalOpen && canManagePayments && (
+                <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-xs" role="dialog" aria-modal="true">
+                    <form onSubmit={handleCreateInvoice} className="w-full max-w-md bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-xl p-5 space-y-3 text-xs">
+                        <div className="flex items-center justify-between pb-2 border-b border-slate-100 dark:border-slate-800">
+                            <h3 className="font-extrabold text-sm text-slate-900 dark:text-white">
+                                {isRTL ? 'إنشاء فاتورة منظمة' : 'Create Organization Invoice'}
+                            </h3>
+                            <button type="button" onClick={() => setIsInvoiceModalOpen(false)} className="text-slate-500 cursor-pointer">✕</button>
+                        </div>
+                        <div>
+                            <label className="font-bold block mb-1">{isRTL ? 'المنظمة' : 'Organization'}</label>
+                            <select
+                                value={invoiceForm.targetOrgId || (selectedOrgId !== 'all' && selectedOrgId !== 'none' ? selectedOrgId : organizations[0]?.id || '')}
+                                onChange={(e) => setInvoiceForm({ ...invoiceForm, targetOrgId: e.target.value })}
+                                className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-bold"
+                            >
+                                {organizations.map((o) => (
+                                    <option key={o.id} value={o.id}>{o.name}</option>
+                                ))}
+                            </select>
+                        </div>
+                        <div className="grid grid-cols-2 gap-2.5">
+                            <div>
+                                <label className="font-bold block mb-1">{isRTL ? 'من تاريخ' : 'Period Start'}</label>
+                                <input
+                                    type="date"
+                                    required
+                                    value={invoiceForm.periodStart}
+                                    onChange={(e) => setInvoiceForm({ ...invoiceForm, periodStart: e.target.value })}
+                                    className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800"
+                                />
+                            </div>
+                            <div>
+                                <label className="font-bold block mb-1">{isRTL ? 'إلى تاريخ' : 'Period End'}</label>
+                                <input
+                                    type="date"
+                                    required
+                                    value={invoiceForm.periodEnd}
+                                    onChange={(e) => setInvoiceForm({ ...invoiceForm, periodEnd: e.target.value })}
+                                    className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800"
+                                />
+                            </div>
+                        </div>
+                        <div className="flex justify-end gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
+                            <button type="button" onClick={() => setIsInvoiceModalOpen(false)} className="px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 font-bold cursor-pointer">
+                                {isRTL ? 'إلغاء' : 'Cancel'}
+                            </button>
+                            <button type="submit" disabled={creatingInvoice} className="px-4 py-1.5 rounded-xl bg-primary text-white font-bold cursor-pointer disabled:opacity-50">
+                                {creatingInvoice ? '...' : (isRTL ? 'إنشاء الفاتورة' : 'Create Invoice')}
+                            </button>
+                        </div>
+                    </form>
+                </div>
+            )}
+
+            {/* Manual Payment Allocation Modal */}
+            {manualAllocModalOpen && canManagePayments && (
+                <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-xs" role="dialog" aria-modal="true">
+                    <form onSubmit={handleManualAllocate} className="w-full max-w-md bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-xl p-5 space-y-3 text-xs">
+                        <div className="flex items-center justify-between pb-2 border-b border-slate-100 dark:border-slate-800">
+                            <h3 className="font-extrabold text-sm text-slate-900 dark:text-white">
+                                {isRTL ? 'تخصيص دفعة يدوياً لشحنة' : 'Manual Payment Allocation'}
+                            </h3>
+                            <button type="button" onClick={() => setManualAllocModalOpen(false)} className="text-slate-500 cursor-pointer">✕</button>
+                        </div>
+                        <input
+                            type="text"
+                            required
+                            placeholder={isRTL ? 'معرف الدفعة (Payment ID)' : 'Payment ID'}
+                            value={manualAllocForm.paymentId}
+                            onChange={(e) => setManualAllocForm({ ...manualAllocForm, paymentId: e.target.value })}
+                            className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-mono"
+                        />
+                        <input
+                            type="text"
+                            required
+                            placeholder={isRTL ? 'معرف الشحنة (Shipment ID)' : 'Shipment ID'}
+                            value={manualAllocForm.shipmentId}
+                            onChange={(e) => setManualAllocForm({ ...manualAllocForm, shipmentId: e.target.value })}
+                            className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-mono"
+                        />
+                        <input
+                            type="number"
+                            step="0.001"
+                            placeholder={isRTL ? 'المبلغ (اختياري)' : 'Amount (optional)'}
+                            value={manualAllocForm.amount}
+                            onChange={(e) => setManualAllocForm({ ...manualAllocForm, amount: e.target.value })}
+                            className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-mono"
+                        />
+                        <div className="flex justify-end gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
+                            <button type="button" onClick={() => setManualAllocModalOpen(false)} className="px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 font-bold cursor-pointer">
+                                {isRTL ? 'إلغاء' : 'Cancel'}
+                            </button>
+                            <button type="submit" className="px-4 py-1.5 rounded-xl bg-primary text-white font-bold cursor-pointer">
+                                {isRTL ? 'تخصيص' : 'Allocate'}
                             </button>
                         </div>
                     </form>

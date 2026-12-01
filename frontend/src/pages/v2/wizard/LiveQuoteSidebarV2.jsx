@@ -151,27 +151,59 @@ export const LiveQuoteSidebarV2 = ({
                                 data-testid="wizard-v2-cost-margin-box"
                                 className="p-3 rounded-xl bg-indigo-50/80 dark:bg-indigo-950/40 border border-indigo-200 dark:border-indigo-800/60 space-y-1.5 text-xs"
                             >
-                                <div className="flex items-center justify-between">
+                                <div className="flex items-center justify-between gap-2">
                                     <span className="font-extrabold text-indigo-950 dark:text-indigo-200 flex items-center gap-1">
                                         <span className="material-symbols-outlined text-sm text-indigo-600 dark:text-indigo-400" aria-hidden="true">
                                             lock
                                         </span>
                                         <span>{isRTL ? 'التكلفة والهامش' : 'Wholesale Cost & Margin'}</span>
                                     </span>
-                                    <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-indigo-600 text-white">
-                                        {quoteBreakdown.marginPct}%
-                                    </span>
+                                    <div className="flex items-center gap-1">
+                                        {(quoteBreakdown.markupBasis || quoteBreakdown.pricingMode) && (
+                                            <span className="px-1.5 py-0.5 rounded bg-white/80 dark:bg-slate-900 text-indigo-700 dark:text-indigo-300 text-[9.5px] font-extrabold border border-indigo-200 dark:border-indigo-700">
+                                                {quoteBreakdown.markupBasis || quoteBreakdown.pricingMode}
+                                            </span>
+                                        )}
+                                        <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-indigo-600 text-white">
+                                            {quoteBreakdown.marginPct ?? 0}%
+                                        </span>
+                                    </div>
                                 </div>
+                                {quoteBreakdown.rateCardCost != null && (
+                                    <div className="flex justify-between text-indigo-900/80 dark:text-indigo-200/80 text-[11px]">
+                                        <span>{isRTL ? 'تكلفة التعريفة:' : 'Rate Card Cost:'}</span>
+                                        <span dir="ltr" className="font-mono font-bold">
+                                            {formatKWD(quoteBreakdown.rateCardCost)}
+                                        </span>
+                                    </div>
+                                )}
+                                {quoteBreakdown.carrierQuotedCost != null && (
+                                    <div className="flex justify-between text-indigo-900/80 dark:text-indigo-200/80 text-[11px]">
+                                        <span>{isRTL ? 'عرض الناقل:' : 'Carrier Quoted:'}</span>
+                                        <span dir="ltr" className="font-mono font-bold">
+                                            {formatKWD(quoteBreakdown.carrierQuotedCost)}
+                                        </span>
+                                    </div>
+                                )}
                                 <div className="flex justify-between text-indigo-900/80 dark:text-indigo-200/80 text-[11px]">
-                                    <span>{isRTL ? 'تكلفة الناقل:' : 'Wholesale Cost:'}</span>
+                                    <span>{isRTL ? 'تكلفة الناقل:' : 'Effective Cost:'}</span>
                                     <span dir="ltr" className="font-mono font-bold">
-                                        {formatKWD(quoteBreakdown.wholesaleCost)}
+                                        {quoteBreakdown.wholesaleCost != null
+                                            ? formatKWD(quoteBreakdown.wholesaleCost)
+                                            : (isRTL ? 'غير مقدر' : 'Unestimated')}
                                     </span>
                                 </div>
-                                <div className="flex justify-between text-emerald-700 dark:text-emerald-300 text-[11px] font-bold">
+                                <div
+                                    className={`flex justify-between text-[11px] font-bold ${
+                                        Number(quoteBreakdown.grossMargin ?? 0) >= 0
+                                            ? 'text-emerald-700 dark:text-emerald-300'
+                                            : 'text-rose-600 dark:text-rose-400'
+                                    }`}
+                                >
                                     <span>{isRTL ? 'صافي الربح:' : 'Gross Margin:'}</span>
                                     <span dir="ltr" className="font-mono">
-                                        +{formatKWD(quoteBreakdown.grossMargin)}
+                                        {Number(quoteBreakdown.grossMargin ?? 0) >= 0 ? '+' : ''}
+                                        {formatKWD(quoteBreakdown.grossMargin)}
                                     </span>
                                 </div>
                             </div>
