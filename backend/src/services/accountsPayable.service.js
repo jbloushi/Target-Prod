@@ -187,16 +187,20 @@ const createBill = async (billData, userId) => {
       }
     });
 
-    // 2. Create Bill Lines
+    // 2. Create Bill Lines & resolve shipment accruals
+    const jeLines = [];
+    const defaultCarrierCogs = vendor.carrierCode
+      ? generalLedgerService.resolveCarrierCogsAccountCode(vendor.carrierCode)
+      : '6020';
+
     for (const line of lines) {
+      const billedAmount = roundDec(line.amount);
       let lineAccount = null;
       if (line.accountCode) {
         lineAccount = await tx.account.findUnique({ where: { code: line.accountCode } });
       }
       if (!lineAccount) {
-        // Fallback: 5010 for carrier or 6020 for general
-        const defaultCode = vendor.carrierCode ? '5010' : '6020';
-        lineAccount = await tx.account.findUnique({ where: { code: defaultCode } });
+        lineAccount = await tx.account.findUnique({ where: { code: defaultCarrierCogs } });
       }
 
       await tx.billLine.create({
@@ -206,17 +210,117 @@ const createBill = async (billData, userId) => {
           shipmentId: line.shipmentId || null,
           trackingNumber: line.trackingNumber || null,
           description: line.description || `Charge from ${vendor.name}`,
-          amount: roundDec(line.amount).toNumber()
+          amount: billedAmount.toNumber()
         }
       });
-    }
 
-    // 3. Post Double-Entry Journal Entry
-    const jeLines = [];
-    for (const line of lines) {
+      // Shipment-linked carrier bill line: clear 2015 Accrued Carrier AP -> 2010 Carrier AP + 5090 Variance
+      if (vendor.carrierCode && line.shipmentId && typeof tx.shipment?.findUnique === 'function') {
+        const shipment = await tx.shipment.findUnique({
+          where: { id: line.shipmentId },
+          select: {
+            id: true,
+            price: true,
+            costPrice: true,
+            rateCardCost: true,
+            carrierQuotedCost: true,
+            costStatus: true,
+            carrierCode: true,
+            pricingSnapshot: true
+          }
+        });
+
+        if (shipment) {
+          const isUnestimated = shipment.costStatus === 'UNESTIMATED';
+          const rawAccrued = isUnestimated
+            ? 0
+            : (shipment.carrierQuotedCost ?? shipment.rateCardCost ?? (
+                shipment.pricingSnapshot?.pricingMode !== 'SELLING_PRICE'
+                  ? (shipment.costPrice ?? shipment.pricingSnapshot?.carrierRate ?? 0)
+                  : 0
+              ));
+          const accruedCost = roundDec(rawAccrued || 0);
+          const shipmentCogsCode = generalLedgerService.resolveCarrierCogsAccountCode(
+            shipment.carrierCode || vendor.carrierCode
+          );
+
+          if (accruedCost.gt(0)) {
+            // Check if pre-cutover booking posted to 2010 instead of 2015
+            let accruedAccountCode = '2015';
+            if (typeof tx.journalEntryLine?.findFirst === 'function') {
+              const has2015Booking = await tx.journalEntryLine.findFirst({
+                where: { shipmentId: shipment.id, account: { code: '2015' }, credit: { gt: 0 } }
+              });
+              if (!has2015Booking) {
+                const has2010Booking = await tx.journalEntryLine.findFirst({
+                  where: { shipmentId: shipment.id, account: { code: '2010' }, credit: { gt: 0 } }
+                });
+                if (has2010Booking) {
+                  accruedAccountCode = '2010';
+                }
+              }
+            }
+
+            // Clear accrued AP
+            jeLines.push({
+              accountCode: accruedAccountCode,
+              shipmentId: shipment.id,
+              debit: accruedCost,
+              credit: 0,
+              currency,
+              memo: `Clear accrued carrier AP for ${line.trackingNumber || shipment.id} (${bill.billNumber})`
+            });
+
+            // Post variance to 5090 if billed != accrued
+            const variance = billedAmount.minus(accruedCost);
+            if (variance.abs().gt(0.0001)) {
+              jeLines.push({
+                accountCode: '5090',
+                shipmentId: shipment.id,
+                debit: variance.gt(0) ? variance : 0,
+                credit: variance.lt(0) ? variance.abs() : 0,
+                currency,
+                memo: `Carrier cost variance for ${line.trackingNumber || shipment.id} (${bill.billNumber})`
+              });
+            }
+          } else {
+            // Unestimated at booking: recognize COGS now at actual billed cost
+            jeLines.push({
+              accountCode: line.accountCode || shipmentCogsCode,
+              shipmentId: shipment.id,
+              debit: billedAmount,
+              credit: 0,
+              currency,
+              memo: line.description || `Carrier COGS for ${line.trackingNumber || shipment.id} (${bill.billNumber})`
+            });
+          }
+
+          // Update shipment billed cost & signed margin (preserve rateCardCost / carrierQuotedCost)
+          if (typeof tx.shipment?.update === 'function') {
+            const sellPrice = shipment.price ?? shipment.pricingSnapshot?.totalPrice ?? null;
+            const billedNum = billedAmount.toNumber();
+            const signedMarkup = sellPrice != null
+              ? Number((Number(sellPrice) - billedNum).toFixed(4))
+              : null;
+            await tx.shipment.update({
+              where: { id: shipment.id },
+              data: {
+                carrierBilledCost: billedNum,
+                costPrice: billedNum,
+                markupAmount: signedMarkup,
+                costStatus: 'RECONCILED'
+              }
+            });
+          }
+          continue;
+        }
+      }
+
+      // Non-shipment-linked line (lump-sum vendor bill or trade vendor expense)
       jeLines.push({
-        accountCode: line.accountCode || (vendor.carrierCode ? '5010' : '6020'),
-        debit: roundDec(line.amount),
+        accountCode: line.accountCode || defaultCarrierCogs,
+        shipmentId: line.shipmentId || null,
+        debit: billedAmount,
         credit: 0,
         currency,
         memo: line.description || `Bill line for ${bill.billNumber}`
@@ -375,8 +479,8 @@ const payBill = async ({
       entryNumber: `JE-BPAY-${Date.now().toString().slice(-6)}`,
       date: new Date(paymentDate),
       reference: billPayment.reference,
-      sourceType: 'CARRIER_BILL',
-      sourceId: bill.id,
+      sourceType: 'BILL_PAYMENT',
+      sourceId: billPayment.id,
       notes: `Bill payment to ${bill.vendor.name} for ${bill.billNumber} via ${bankAccount.accountName}`,
       createdById: userId,
       lines: [
@@ -447,6 +551,10 @@ const reconcileCarrierInvoice = async ({ vendorId, csvLines = [] }) => {
         carrierShipmentId: true,
         carrierCode: true,
         costPrice: true,
+        rateCardCost: true,
+        carrierQuotedCost: true,
+        carrierBilledCost: true,
+        costStatus: true,
         pricingSnapshot: true,
         status: true
       }
@@ -465,7 +573,12 @@ const reconcileCarrierInvoice = async ({ vendorId, csvLines = [] }) => {
       continue;
     }
 
-    const expectedCost = roundDec(shipment.pricingSnapshot?.carrierRate || shipment.costPrice || 0);
+    const rawExpected = shipment.carrierQuotedCost
+      ?? shipment.rateCardCost
+      ?? (shipment.pricingSnapshot?.pricingMode !== 'SELLING_PRICE'
+        ? (shipment.costPrice ?? shipment.pricingSnapshot?.carrierRate ?? 0)
+        : 0);
+    const expectedCost = roundDec(rawExpected || 0);
     totalExpected = totalExpected.plus(expectedCost);
 
     const diff = billedAmount.minus(expectedCost);

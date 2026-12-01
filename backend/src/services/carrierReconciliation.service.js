@@ -1,6 +1,5 @@
 const { prisma } = require('../config/database');
 const logger = require('../utils/logger');
-const { Prisma } = require('@prisma/client');
 const financeLedgerService = require('./financeLedger.service');
 
 class CarrierReconciliationService {
@@ -99,8 +98,13 @@ class CarrierReconciliationService {
 
             matchedCount++;
             const payable = ledgerMap.get(shipment.id);
-            // Default expected wholesale carrier cost
-            const expectedAmount = payable ? parseFloat(payable.amount) : (parseFloat(shipment.costPrice) || 0);
+            // Default expected wholesale carrier cost (never conflate SELLING_PRICE snapshot as cost)
+            const fallbackExpected = shipment.carrierQuotedCost
+                ?? shipment.rateCardCost
+                ?? (shipment.pricingSnapshot?.pricingMode !== 'SELLING_PRICE'
+                    ? (shipment.costPrice ?? shipment.pricingSnapshot?.carrierRate ?? 0)
+                    : 0);
+            const expectedAmount = payable ? parseFloat(payable.amount) : (parseFloat(fallbackExpected) || 0);
             const recordedWeight = Array.isArray(shipment.parcels) && shipment.parcels[0]?.weight
                 ? parseFloat(shipment.parcels[0].weight)
                 : null;
@@ -202,23 +206,47 @@ class CarrierReconciliationService {
                     tx
                 );
 
-                // Keep shipment.costPrice synchronized with actual carrier billed cost and recalculate markupAmount
+                // Write carrierBilledCost, costStatus = 'RECONCILED', preserve rateCardCost/carrierQuotedCost, allow signed markupAmount
+                let baseCost = 0;
+                let shipmentCarrierCode = adj.carrierCode || 'DHL';
                 try {
                     if (tx?.shipment?.findUnique) {
                         const existingShipment = await tx.shipment.findUnique({
                             where: { id: adj.shipmentId },
-                            select: { price: true, costPrice: true, pricingSnapshot: true, trackingNumber: true }
+                            select: {
+                                price: true,
+                                costPrice: true,
+                                rateCardCost: true,
+                                carrierQuotedCost: true,
+                                costStatus: true,
+                                carrierCode: true,
+                                pricingSnapshot: true,
+                                trackingNumber: true
+                            }
                         });
                         if (existingShipment) {
-                            const baseCost = Number(existingShipment.costPrice ?? existingShipment.pricingSnapshot?.carrierRate ?? 0);
-                            const updatedCost = Math.max(0, Number((baseCost + delta).toFixed(3)));
+                            shipmentCarrierCode = existingShipment.carrierCode || shipmentCarrierCode;
+                            const isUnestimated = existingShipment.costStatus === 'UNESTIMATED';
+                            const rawBase = isUnestimated
+                                ? 0
+                                : (existingShipment.carrierQuotedCost ?? existingShipment.rateCardCost ?? (
+                                    existingShipment.pricingSnapshot?.pricingMode !== 'SELLING_PRICE'
+                                        ? (existingShipment.costPrice ?? existingShipment.pricingSnapshot?.carrierRate ?? 0)
+                                        : 0
+                                ));
+                            baseCost = Number(rawBase || 0);
+                            const billedCost = adj.billedAmount != null
+                                ? Math.max(0, Number(Number(adj.billedAmount).toFixed(4)))
+                                : Math.max(0, Number((baseCost + delta).toFixed(4)));
                             const sellPrice = Number(existingShipment.price ?? existingShipment.pricingSnapshot?.totalPrice ?? 0);
-                            const updatedMarkup = Math.max(0, Number((sellPrice - updatedCost).toFixed(3)));
+                            const signedMarkup = Number((sellPrice - billedCost).toFixed(4));
                             await tx.shipment.update({
                                 where: { id: adj.shipmentId },
                                 data: {
-                                    costPrice: updatedCost,
-                                    markupAmount: updatedMarkup
+                                    carrierBilledCost: billedCost,
+                                    costPrice: billedCost,
+                                    markupAmount: signedMarkup,
+                                    costStatus: 'RECONCILED'
                                 }
                             });
                         }
@@ -227,10 +255,15 @@ class CarrierReconciliationService {
                     logger.warn(`[CarrierReconciliation] Could not update shipment costPrice/markupAmount for ${adj.shipmentId}: ${costErr.message}`);
                 }
 
-                // Post balanced Double-Entry General Ledger variance (Account 5010 COGS vs Account 2010 Carrier AP)
+                // Post balanced Double-Entry General Ledger variance (Account 5090 Carrier Cost Variance vs Account 2010 Carrier AP)
                 try {
                     const generalLedgerService = require('./generalLedger.service');
                     if (typeof generalLedgerService.postJournalEntry === 'function') {
+                        const varianceAccountCode = baseCost > 0
+                            ? '5090'
+                            : (typeof generalLedgerService.resolveCarrierCogsAccountCode === 'function'
+                                ? generalLedgerService.resolveCarrierCogsAccountCode(shipmentCarrierCode)
+                                : '5010');
                         await generalLedgerService.postJournalEntry({
                             entryNumber: `JE-RECON-${Date.now().toString().slice(-6)}-${posted.length + 1}`,
                             date: new Date(),
@@ -241,8 +274,9 @@ class CarrierReconciliationService {
                             createdById: userId,
                             lines: [
                                 {
-                                    accountCode: '5010', // Carrier Cost of Goods Sold (COGS)
+                                    accountCode: varianceAccountCode,
                                     organizationId: null,
+                                    shipmentId: adj.shipmentId,
                                     debit: delta > 0 ? absDelta : 0,
                                     credit: delta < 0 ? absDelta : 0,
                                     currency,
@@ -251,6 +285,7 @@ class CarrierReconciliationService {
                                 {
                                     accountCode: '2010', // Carrier Accounts Payable
                                     organizationId: null,
+                                    shipmentId: adj.shipmentId,
                                     debit: delta < 0 ? absDelta : 0,
                                     credit: delta > 0 ? absDelta : 0,
                                     currency,
