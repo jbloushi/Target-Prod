@@ -48,6 +48,7 @@ router.get('/ledger', authorize('VIEW_FINANCE'), financeController.getLedger);
 // Organization Finance (platform finance roles only)
 router.get('/organizations/:orgId/overview', authorize('VIEW_FINANCE'), financeController.getOrganizationOverview);
 router.get('/organizations/:orgId/balance', authorize('VIEW_FINANCE'), financeController.getOrganizationOverview);
+router.get('/organizations/:orgId/billable-shipments', authorizeAny('VIEW_FINANCE', 'VIEW_INVOICES'), financeController.listBillableShipments);
 router.get('/organizations/:orgId/invoices', authorize('VIEW_INVOICES'), financeController.listOrganizationInvoices);
 router.post('/organizations/:orgId/invoices', authorize('MANAGE_PAYMENTS'), requireIdempotency, financeController.createOrganizationInvoice);
 router.get('/organizations/:orgId/payments', authorize('VIEW_FINANCE'), financeController.listPayments);
@@ -56,6 +57,8 @@ router.post('/organizations/:orgId/allocations', authorize('MANAGE_PAYMENTS'), r
 router.post('/organizations/:orgId/allocations/fifo', authorize('MANAGE_PAYMENTS'), requireIdempotency, financeController.allocatePaymentsFifo);
 router.get('/shipments/:shipmentId/accounting', authorizeAny('VIEW_FINANCE', 'VIEW_ALL_SHIPMENTS', 'VIEW_OWN_SHIPMENTS', 'VIEW_INVOICES'), financeController.getShipmentAccounting);
 router.patch('/invoices/:invoiceId/status', authorize('MANAGE_PAYMENTS'), financeController.updateInvoiceStatus);
+router.post('/invoices/:invoiceId/payments', authorize('MANAGE_PAYMENTS'), requireIdempotency, financeController.payInvoice);
+router.post('/invoices/:invoiceId/void', authorize('MANAGE_PAYMENTS'), requireIdempotency, financeController.voidInvoice);
 router.get('/invoices/:invoiceId', authorizeAny('VIEW_FINANCE', 'VIEW_INVOICES'), financeController.getInvoice);
 router.post('/invoices/:invoiceId/send-whatsapp', authorizeAny('MANAGE_PAYMENTS', 'VIEW_INVOICES'), financeController.sendInvoiceWhatsApp);
 router.post('/allocations/:allocationId/reverse', authorize('REVERSE_PAYMENTS'), requireIdempotency, financeController.reverseAllocation);
@@ -66,6 +69,11 @@ router.get('/reports/sla-performance', authorize('VIEW_FINANCE'), financeControl
 
 // COD Cash-Clearing & Driver Remittance
 router.get('/cod/driver-summary', authorizeAny('VIEW_FINANCE', 'DRIVER_OPS'), financeController.getDriverCodSummary);
+router.get('/cod/vaults', authorizeAny('VIEW_FINANCE', 'DRIVER_OPS'), financeController.getDriverVaults);
+router.get('/cod/vaults/:driverId/ledger', authorizeAny('VIEW_FINANCE', 'DRIVER_OPS'), financeController.getDriverVaultLedger);
+router.post('/cod/handover-batches', authorizeAny('DRIVER_OPS', 'MANAGE_PAYMENTS'), requireIdempotency, financeController.createHandoverBatch);
+router.post('/cod/handover-batches/:batchId/verify', authorize('MANAGE_PAYMENTS'), requireIdempotency, financeController.verifyHandoverBatch);
+router.post('/cod/vaults/:driverId/repay-shortage', authorize('MANAGE_PAYMENTS'), requireIdempotency, financeController.repayDriverShortage);
 router.post('/cod/remit', authorize('MANAGE_PAYMENTS'), requireIdempotency, financeController.remitDriverCod);
 router.post('/cod/request-remittance', authorizeAny('DRIVER_OPS', 'MANAGE_PAYMENTS'), requireIdempotency, financeController.requestDriverCodRemittance);
 router.post('/cod/initiate-handover', authorizeAny('DRIVER_OPS', 'MANAGE_PAYMENTS'), requireIdempotency, financeController.requestDriverCodRemittance);
@@ -96,6 +104,7 @@ router.get('/gl/journal-entries', authorize('VIEW_FINANCE'), financeController.l
 router.post('/gl/journal-entries', authorize('MANAGE_PAYMENTS'), requireIdempotency, financeController.createJournalEntry);
 router.post('/gl/journal-entries/:id/reverse', authorize('REVERSE_PAYMENTS'), requireIdempotency, financeController.reverseJournalEntry);
 router.get('/gl/account-ledger', authorize('VIEW_FINANCE'), financeController.getAccountLedger);
+router.get('/gl/control-reconciliation', authorize('VIEW_COST_DATA'), financeController.getControlAccountReconciliation);
 
 // --- Financial Statements & Reports ---
 router.get('/reports/trial-balance', authorize('VIEW_FINANCE'), financeController.getTrialBalance);

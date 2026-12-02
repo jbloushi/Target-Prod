@@ -15,6 +15,8 @@ const chatwootNotificationService = require('../services/chatwootNotificationSer
 const ShipmentLifecycleService = require('../services/ShipmentLifecycleService');
 const WebhookDispatcher = require('../services/WebhookDispatcher');
 const podStorageService = require('../services/podStorage.service');
+const driverVaultService = require('../services/driverVault.service');
+const generalLedgerService = require('../services/generalLedger.service');
 
 const normalizePodLocation = (podLocation, coordinates) => {
     if (podLocation && typeof podLocation === 'object' && !Array.isArray(podLocation)) {
@@ -390,6 +392,39 @@ const processSinglePickupScan = async ({
         });
     } catch (custodyErr) {
         logger.warn(`[ShipmentOps] Custody metadata update skipped for ${shipment.trackingNumber}: ${custodyErr.message}`);
+    }
+
+    if (
+        collectedFreightAmount > 0 &&
+        String(paymentMethod || '').toUpperCase() === 'CASH' &&
+        typeof prisma.driverVaultEntry?.create === 'function'
+    ) {
+        const driverCustodyId = user.id || shipment.assignedDriverId;
+        if (driverCustodyId) {
+            await prisma.$transaction(async (tx) => {
+                const glEntry = await generalLedgerService.postPickupCashCustodyEntry({
+                    shipmentId: shipment.id,
+                    trackingNumber: shipment.trackingNumber,
+                    organizationId: shipment.organizationId,
+                    amount: collectedFreightAmount,
+                    currency: shipment.currency || 'KWD',
+                    driverId: driverCustodyId,
+                    createdById: user.id
+                }, tx);
+
+                await driverVaultService.recordVaultEntry({
+                    driverId: driverCustodyId,
+                    entryType: 'DEBIT',
+                    sourceType: 'PICKUP_FREIGHT_CASH',
+                    amount: collectedFreightAmount,
+                    currency: shipment.currency || 'KWD',
+                    shipmentId: shipment.id,
+                    journalEntryId: glEntry?.id || null,
+                    notes: `First-mile pickup cash freight collected for ${shipment.trackingNumber}`,
+                    createdById: user.id
+                }, tx);
+            });
+        }
     }
 
     if (collectedFreightAmount > 0 && prisma.shipmentAuditLog?.create) {
