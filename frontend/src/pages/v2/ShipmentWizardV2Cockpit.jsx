@@ -175,7 +175,7 @@ export const ShipmentWizardV2Cockpit = () => {
     const [sender, setSender] = useState(() => {
         const parsedPhone = extractPhonePrefix(user?.phone || SANDBOX_DEFAULT_PHONE, SANDBOX_DEFAULT_DIAL_CODE);
         return {
-            name: user?.name || 'Target Dispatch Desk',
+            name: user?.name || '3PL Mawthook Dispatch Desk',
             company: user?.organization?.name || '3PL Mawthook Hub',
             phone: parsedPhone.localPhone || SANDBOX_DEFAULT_LOCAL_PHONE,
             phoneCountryCode: parsedPhone.dialCode || SANDBOX_DEFAULT_DIAL_CODE,
@@ -709,6 +709,7 @@ export const ShipmentWizardV2Cockpit = () => {
                     ? Math.round((grossMargin / retailTotal) * 100)
                     : null;
 
+            const isDemoCarrierDisabled = !['DGR', 'DGR2', 'DHL'].includes(String(c.code || '').toUpperCase());
             const isPolicyLockedOut =
                 Boolean(assignedCarrierPolicy?.locked) &&
                 assignedCarrierPolicy.carrierCode !== c.code;
@@ -725,7 +726,8 @@ export const ShipmentWizardV2Cockpit = () => {
                 wholesaleCost,
                 grossMargin,
                 marginPct,
-                isPolicyLockedOut
+                isPolicyLockedOut,
+                isDemoCarrierDisabled
             };
         });
     }, [
@@ -3329,7 +3331,7 @@ export const ShipmentWizardV2Cockpit = () => {
                                                     {carrierRateMatrix.map((c) => {
                                                         const isSelected = service.carrierCode === c.code;
                                                         const dgrBlocked = pkg.dangerousGoods && !c.supportsDgr;
-                                                        const isDisabled = isCarrierLocked || c.isPolicyLockedOut || dgrBlocked;
+                                                        const isDisabled = isCarrierLocked || c.isPolicyLockedOut || dgrBlocked || c.isDemoCarrierDisabled;
 
                                                         return (
                                                             <div
@@ -3394,6 +3396,11 @@ export const ShipmentWizardV2Cockpit = () => {
                                                                             <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-200/80 dark:bg-slate-700 text-slate-700 dark:text-slate-200 whitespace-nowrap">
                                                                                 {isRTL ? c.transitAr : c.transitEn}
                                                                             </span>
+                                                                            {c.isDemoCarrierDisabled && (
+                                                                                <span className="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300 border border-amber-200 dark:border-amber-800 whitespace-nowrap">
+                                                                                    {isRTL ? 'معطل للعرض التجريبي' : 'Disabled for Demo'}
+                                                                                </span>
+                                                                            )}
                                                                         </div>
                                                                         <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
                                                                             {canSeeCarrier

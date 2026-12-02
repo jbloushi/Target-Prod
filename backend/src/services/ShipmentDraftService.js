@@ -348,8 +348,9 @@ class ShipmentDraftService {
     async getSecurePricing(data, user) {
         const carrierCode = data.carrierCode || 'DGR';
         const serviceCode = data.serviceCode || defaultServiceCodeForCarrier(carrierCode);
-        const isTest = data.isTest === true || data.environment === 'test';
-        const environment = isTest ? 'test' : (data.environment || 'production');
+        // Demo environment: always force DHL Test API
+        const isTest = true;
+        const environment = 'test';
 
         const carrierPricingPolicy = PricingService.resolveCarrierPricingPolicy(user, carrierCode, data.currency || 'KWD');
         let quote;

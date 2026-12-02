@@ -77,10 +77,18 @@ exports.getQuotes = async (req, res) => {
             ? assignedAccess.serviceCode
             : (requestedServiceCode || req.body.serviceCode || null);
 
+        if (!['DGR', 'DGR2', 'DHL'].includes(String(carrierCode).toUpperCase())) {
+            return res.status(400).json({
+                success: false,
+                error: 'Disabled for Demo: only DHL Test API is enabled in this demo environment.'
+            });
+        }
+
         const { markup, policySource } = resolveEffectiveCarrierPolicy({ targetUser, carrierCode, availableCarrierCodes: carrierCodes });
 
-        const isTest = req.body.isTest === true || req.body.environment === 'test';
-        const environment = isTest ? 'test' : (req.body.environment || 'production');
+        // Demo environment: always force DHL Test API
+        const isTest = true;
+        const environment = 'test';
 
         const policy = PricingService.resolveCarrierPricingPolicy(targetUser, carrierCode, req.body.currency || 'KWD');
         let rawQuotes = [];
