@@ -14,6 +14,32 @@ const { canAccessShipment } = require('../middleware/authorize.middleware');
 const chatwootNotificationService = require('../services/chatwootNotificationService');
 const ShipmentLifecycleService = require('../services/ShipmentLifecycleService');
 const WebhookDispatcher = require('../services/WebhookDispatcher');
+const podStorageService = require('../services/podStorage.service');
+
+const normalizePodLocation = (podLocation, coordinates) => {
+    if (podLocation && typeof podLocation === 'object' && !Array.isArray(podLocation)) {
+        const lat = Number(podLocation.lat ?? podLocation.latitude);
+        const lng = Number(podLocation.lng ?? podLocation.longitude);
+        if (Number.isFinite(lat) && Number.isFinite(lng)) {
+            return { lat, lng };
+        }
+    }
+    if (Array.isArray(coordinates) && coordinates.length >= 2) {
+        const lat = Number(coordinates[0]);
+        const lng = Number(coordinates[1]);
+        if (Number.isFinite(lat) && Number.isFinite(lng)) {
+            return { lat, lng };
+        }
+    }
+    if (coordinates && typeof coordinates === 'object' && !Array.isArray(coordinates)) {
+        const lat = Number(coordinates.lat ?? coordinates.latitude);
+        const lng = Number(coordinates.lng ?? coordinates.longitude);
+        if (Number.isFinite(lat) && Number.isFinite(lng)) {
+            return { lat, lng };
+        }
+    }
+    return null;
+};
 
 const dispatchStatusUpdatedWebhook = (updatedShipment, previousStatus, extra = {}) => {
     if (!updatedShipment?.organizationId) return;
@@ -239,72 +265,259 @@ exports.generateInvoice = async (req, res) => {
     }
 };
 
+const ALLOWED_PICKUP_PAYMENT_METHODS = ['CASH', 'KNET', 'WAMD', 'LINK', 'POS', 'CARD'];
+
+const processSinglePickupScan = async ({
+    trackingNumber,
+    req,
+    user,
+    collectedFreightAmount = 0,
+    paymentMethod = 'CASH',
+    custodyTimestamp = new Date()
+}) => {
+    const trimmedTracking = String(trackingNumber || '').trim();
+    if (!trimmedTracking) {
+        return { ok: false, statusCode: 400, trackingNumber: trimmedTracking, error: 'Tracking number is required' };
+    }
+
+    logger.info(`Processing pickup for: [${trimmedTracking}]`);
+    // We match by trackingNumber natively.
+    let shipment = await prisma.shipment.findUnique({ where: { trackingNumber: trimmedTracking } });
+    logger.info(`Lookup by tracking ${trimmedTracking}: ${shipment ? 'Found' : 'Not Found'}`);
+
+    // If not found by tracking number, but matches UUID format, check ID
+    if (!shipment && trimmedTracking.match(/^[0-9a-fA-F-]{36}$/)) {
+        shipment = await prisma.shipment.findUnique({ where: { id: trimmedTracking } });
+
+        if (!shipment) {
+            const pickupRequest = await prisma.pickupRequest.findUnique({ where: { id: trimmedTracking } });
+            if (pickupRequest) {
+                if (pickupRequest.status === 'READY_FOR_PICKUP' || pickupRequest.status === 'pending') {
+                    try {
+                        const result = await pickupController.processApproval(pickupRequest.id, req.user.id);
+                        shipment = result.shipment;
+                    } catch (approvalError) {
+                        logger.error('Auto-approval error on scan:', approvalError);
+                        return { ok: false, statusCode: 500, trackingNumber: trimmedTracking, error: 'Failed to process pickup request' };
+                    }
+                } else {
+                    return { ok: false, statusCode: 400, trackingNumber: trimmedTracking, error: `Scan failed: This Pickup Request is ${pickupRequest.status}.` };
+                }
+            }
+        }
+    }
+
+    if (!shipment) {
+        return { ok: false, statusCode: 404, trackingNumber: trimmedTracking, error: 'Shipment not found' };
+    }
+
+    if (String(shipment.status || '').toLowerCase() === 'draft') {
+        return {
+            ok: false,
+            statusCode: 400,
+            trackingNumber: shipment.trackingNumber,
+            error: 'Cannot scan a draft shipment as picked up. Confirm or book the shipment first.'
+        };
+    }
+
+    const isUnassignedDriverPickup =
+        user?.role === 'driver' &&
+        !shipment.assignedDriverId &&
+        ['ready_for_pickup', 'pending', 'created', 'booked', 'updated'].includes(String(shipment.status || '').toLowerCase());
+
+    if (!isUnassignedDriverPickup && !canAccessShipment(req, shipment)) {
+        return { ok: false, statusCode: 403, trackingNumber: shipment.trackingNumber, error: 'Permission denied' };
+    }
+
+    if (isUnassignedDriverPickup) {
+        await prisma.shipment.update({
+            where: { id: shipment.id },
+            data: { assignedDriverId: user.id }
+        });
+        shipment = { ...shipment, assignedDriverId: user.id };
+    }
+
+    const result = await ShipmentLifecycleService.recordPickup(shipment, user);
+    if (result.alreadyPickedUp) {
+        return {
+            ok: true,
+            statusCode: 200,
+            trackingNumber: shipment.trackingNumber,
+            alreadyPickedUp: true,
+            updated: result.updated,
+            nextStatus: result.nextStatus,
+            message: 'Shipment already picked up'
+        };
+    }
+
+    const custodyIso = custodyTimestamp.toISOString();
+    const existingDocs = (result.updated?.documents && typeof result.updated.documents === 'object' && !Array.isArray(result.updated.documents))
+        ? result.updated.documents
+        : ((shipment.documents && typeof shipment.documents === 'object' && !Array.isArray(shipment.documents)) ? shipment.documents : {});
+
+    const custodyRecord = {
+        driverId: user.id || null,
+        driverName: user.name || user.email || 'Driver',
+        custodyAt: custodyIso,
+        collectedFreightAmount: collectedFreightAmount > 0 ? collectedFreightAmount : 0,
+        paymentMethod: collectedFreightAmount > 0 ? paymentMethod : null
+    };
+
+    const custodyUpdateData = {
+        documents: {
+            ...existingDocs,
+            driverCustody: custodyRecord
+        }
+    };
+
+    if (collectedFreightAmount > 0) {
+        const currentTotalPaid = Number(result.updated?.totalPaid ?? shipment.totalPaid ?? 0);
+        const newTotalPaid = Number((currentTotalPaid + collectedFreightAmount).toFixed(4));
+        const price = Number(result.updated?.price ?? shipment.price ?? 0);
+        custodyUpdateData.totalPaid = newTotalPaid;
+        if (price > 0) {
+            const remaining = Math.max(0, Number((price - newTotalPaid).toFixed(4)));
+            custodyUpdateData.remainingBalance = remaining;
+            if (remaining === 0) custodyUpdateData.paid = true;
+        }
+    }
+
+    let finalUpdated = result.updated;
+    try {
+        finalUpdated = await prisma.shipment.update({
+            where: { id: shipment.id },
+            data: custodyUpdateData
+        });
+    } catch (custodyErr) {
+        logger.warn(`[ShipmentOps] Custody metadata update skipped for ${shipment.trackingNumber}: ${custodyErr.message}`);
+    }
+
+    if (collectedFreightAmount > 0 && prisma.shipmentAuditLog?.create) {
+        try {
+            await prisma.shipmentAuditLog.create({
+                data: {
+                    shipmentId: shipment.id,
+                    trackingNumber: shipment.trackingNumber,
+                    actorType: (user.role || 'DRIVER').toUpperCase(),
+                    actorId: user.id || null,
+                    actorName: user.name || user.email || 'Driver',
+                    action: 'FREIGHT_COLLECTED_AT_PICKUP',
+                    fieldChanges: {
+                        collectedFreightAmount,
+                        paymentMethod,
+                        custodyAt: custodyIso
+                    },
+                    ipAddress: req.ip || req.headers?.['x-forwarded-for'] || null
+                }
+            });
+        } catch (auditErr) {
+            logger.warn(`[AuditLog Warning] Failed to record pickup freight collection for ${shipment.trackingNumber}: ${auditErr.message}`);
+        }
+    }
+
+    dispatchStatusUpdatedWebhook(finalUpdated, shipment.status, {
+        driverCustodyAt: custodyIso,
+        ...(collectedFreightAmount > 0 ? { collectedFreightAmount, paymentMethod } : {})
+    });
+
+    logger.info(`Shipment ${shipment.trackingNumber} picked up by driver ${user.name} -> ${result.nextStatus}`);
+    return {
+        ok: true,
+        statusCode: 200,
+        trackingNumber: shipment.trackingNumber,
+        alreadyPickedUp: false,
+        updated: finalUpdated,
+        nextStatus: result.nextStatus,
+        driverCustodyAt: custodyIso,
+        message: `Shipment picked up successfully (${result.nextStatus})`
+    };
+};
+
 exports.pickupShipment = async (req, res) => {
     try {
-        const trackingNumber = req.params.trackingNumber.trim();
         const { user } = req;
         if (user.role !== 'driver' && user.role !== 'staff' && user.role !== 'admin') {
             return res.status(403).json({ success: false, error: 'Unauthorized' });
         }
 
-        logger.info(`Processing pickup for: [${trackingNumber}]`);
-        // We match by trackingNumber natively.
-        let shipment = await prisma.shipment.findUnique({ where: { trackingNumber } });
-        logger.info(`Lookup by tracking ${trackingNumber}: ${shipment ? 'Found' : 'Not Found'}`);
-
-        // If not found by tracking number, but matches UUID format, check ID
-        if (!shipment && trackingNumber.match(/^[0-9a-fA-F-]{36}$/)) {
-            shipment = await prisma.shipment.findUnique({ where: { id: trackingNumber } });
-            
-            if (!shipment) {
-                const pickupRequest = await prisma.pickupRequest.findUnique({ where: { id: trackingNumber } });
-                if (pickupRequest) {
-                    if (pickupRequest.status === 'READY_FOR_PICKUP' || pickupRequest.status === 'pending') {
-                        try {
-                            const result = await pickupController.processApproval(pickupRequest.id, req.user.id);
-                            shipment = result.shipment;
-                        } catch (approvalError) {
-                            logger.error('Auto-approval error on scan:', approvalError);
-                            return res.status(500).json({ success: false, error: 'Failed to process pickup request' });
-                        }
-                    } else {
-                        return res.status(400).json({ success: false, error: `Scan failed: This Pickup Request is ${pickupRequest.status}.` });
-                    }
-                }
-            }
+        const { trackingNumbers, collectedFreightAmount, paymentMethod } = req.body || {};
+        const freightAmt = (collectedFreightAmount !== undefined && collectedFreightAmount !== null && collectedFreightAmount !== '')
+            ? Number(collectedFreightAmount)
+            : 0;
+        if (!Number.isFinite(freightAmt) || freightAmt < 0) {
+            return res.status(400).json({ success: false, error: 'Invalid collectedFreightAmount' });
         }
 
-        if (!shipment) return res.status(404).json({ success: false, error: 'Shipment not found' });
-        const isUnassignedDriverPickup =
-            user?.role === 'driver' &&
-            !shipment.assignedDriverId &&
-            ['ready_for_pickup', 'pending', 'created', 'draft', 'booked', 'updated'].includes(String(shipment.status || '').toLowerCase());
-
-        if (!isUnassignedDriverPickup && !canAccessShipment(req, shipment)) {
-            return res.status(403).json({ success: false, error: 'Permission denied' });
-        }
-
-        if (isUnassignedDriverPickup) {
-            shipment = await prisma.shipment.update({
-                where: { id: shipment.id },
-                data: { assignedDriverId: user.id }
+        const normalizedPaymentMethod = String(paymentMethod || 'CASH').trim().toUpperCase();
+        if (freightAmt > 0 && !ALLOWED_PICKUP_PAYMENT_METHODS.includes(normalizedPaymentMethod)) {
+            return res.status(400).json({
+                success: false,
+                error: `Invalid paymentMethod '${paymentMethod}'. Allowed: ${ALLOWED_PICKUP_PAYMENT_METHODS.join(', ')}`
             });
         }
 
-        const result = await ShipmentLifecycleService.recordPickup(shipment, user);
-        if (result.alreadyPickedUp) {
-            return res.status(200).json({ success: true, data: result.updated, message: 'Shipment already picked up' });
+        const custodyTimestamp = new Date();
+
+        if (Array.isArray(trackingNumbers) && trackingNumbers.length > 0) {
+            const uniqueTrackingNumbers = [...new Set(trackingNumbers.map((t) => String(t || '').trim()).filter(Boolean))];
+            if (uniqueTrackingNumbers.length === 0) {
+                return res.status(400).json({ success: false, error: 'At least one tracking number is required' });
+            }
+
+            const results = [];
+            for (const tn of uniqueTrackingNumbers) {
+                const itemResult = await processSinglePickupScan({
+                    trackingNumber: tn,
+                    req,
+                    user,
+                    collectedFreightAmount: freightAmt,
+                    paymentMethod: normalizedPaymentMethod,
+                    custodyTimestamp
+                });
+                results.push(itemResult);
+            }
+
+            const processedCount = results.filter((r) => r.ok).length;
+            const failedCount = results.length - processedCount;
+
+            return res.status(processedCount > 0 ? 200 : 400).json({
+                success: processedCount > 0,
+                data: results,
+                results,
+                processedCount,
+                failedCount,
+                driverCustodyAt: custodyTimestamp.toISOString(),
+                message: `Processed ${processedCount} of ${results.length} pickup scans`
+            });
         }
 
-        dispatchStatusUpdatedWebhook(result.updated, shipment.status);
+        const trackingNumber = String(req.params.trackingNumber || req.body?.trackingNumber || '').trim();
+        const singleResult = await processSinglePickupScan({
+            trackingNumber,
+            req,
+            user,
+            collectedFreightAmount: freightAmt,
+            paymentMethod: normalizedPaymentMethod,
+            custodyTimestamp
+        });
 
-        logger.info(`Shipment ${trackingNumber} picked up by driver ${user.name} -> ${result.nextStatus}`);
-        res.status(200).json({ success: true, data: result.updated, message: `Shipment picked up successfully (${result.nextStatus})` });
+        if (!singleResult.ok) {
+            return res.status(singleResult.statusCode || 400).json({ success: false, error: singleResult.error });
+        }
+
+        return res.status(200).json({
+            success: true,
+            data: singleResult.updated,
+            driverCustodyAt: singleResult.driverCustodyAt,
+            message: singleResult.message
+        });
     } catch (error) {
         logger.error('Error in pickupShipment:', error);
         res.status(error.statusCode || 500).json({ success: false, error: error.statusCode ? error.message : 'Failed to update shipment status' });
     }
 };
+
+exports.driverPickupScan = exports.pickupShipment;
 
 exports.processWarehouseScan = async (req, res) => {
     try {
@@ -647,9 +860,14 @@ exports.confirmDeliveryWithPod = async (req, res) => {
             recipientName,
             recipientRelationship = 'Self',
             signatureDataUrl,
+            signatureUrl,
             photoUrl,
+            podPhotoUrl,
             notes,
             coordinates,
+            podLocation,
+            deliveryOtp,
+            otp,
             codCollected = 0
         } = req.body || {};
 
@@ -657,33 +875,66 @@ exports.confirmDeliveryWithPod = async (req, res) => {
         if (!shipment) return res.status(404).json({ success: false, error: 'Shipment not found' });
         if (!canAccessShipment(req, shipment)) return res.status(403).json({ success: false, error: 'Permission denied' });
 
+        const existingDocs = (shipment.documents && typeof shipment.documents === 'object' && !Array.isArray(shipment.documents))
+            ? shipment.documents
+            : {};
+
+        const expectedOtp = existingDocs.deliveryOtp;
+        const providedOtp = deliveryOtp ?? otp;
+        let otpVerified = false;
+        if (expectedOtp !== undefined && expectedOtp !== null && String(expectedOtp).trim() !== '') {
+            const normalizedProvided = String(providedOtp || '').trim();
+            if (!/^\d{4}$/.test(normalizedProvided) || normalizedProvided !== String(expectedOtp).trim()) {
+                return res.status(400).json({ success: false, error: 'Invalid or missing 4-digit delivery OTP' });
+            }
+            otpVerified = true;
+        } else if (providedOtp !== undefined && providedOtp !== null && String(providedOtp).trim() !== '') {
+            if (!/^\d{4}$/.test(String(providedOtp).trim())) {
+                return res.status(400).json({ success: false, error: 'Delivery OTP must be a 4-digit code' });
+            }
+            otpVerified = true;
+        }
+
+        const savedSignatureUrl = await podStorageService.savePodMedia(trackingNumber, 'signature', signatureDataUrl || signatureUrl);
+        const savedPhotoUrl = await podStorageService.savePodMedia(trackingNumber, 'photo', photoUrl || podPhotoUrl);
+        const normalizedLocation = normalizePodLocation(podLocation, coordinates);
+        const deliveredAt = new Date();
+
         const history = Array.isArray(shipment.history) ? shipment.history : [];
-        const existingDocs = (shipment.documents && typeof shipment.documents === 'object') ? shipment.documents : {};
 
         const podData = {
             recipientName: recipientName || shipment.destination?.contactPerson || 'Recipient',
             recipientRelationship,
-            signatureDataUrl: signatureDataUrl || null,
-            photoUrl: photoUrl || null,
-            deliveredAt: new Date().toISOString(),
+            signatureUrl: savedSignatureUrl || null,
+            signatureDataUrl: savedSignatureUrl || null,
+            photoUrl: savedPhotoUrl || null,
+            deliveredAt: deliveredAt.toISOString(),
             driverId: req.user?.id || null,
             driverName: req.user?.name || 'Driver',
             notes: notes || 'Delivered to consignee with signature',
-            coordinates: coordinates || null,
+            podLocation: normalizedLocation,
+            coordinates: coordinates || normalizedLocation || null,
+            otpVerified,
             codCollected: parseFloat(codCollected || 0)
         };
 
         const newHistoryEntry = {
-            location: shipment.currentLocation || shipment.destination,
+            location: normalizedLocation || shipment.currentLocation || shipment.destination,
             status: 'delivered',
             description: `Delivered to ${podData.recipientName} (${podData.recipientRelationship}) by ${podData.driverName}`,
             source: 'driver_pod',
-            timestamp: new Date(),
+            timestamp: deliveredAt,
             pod: podData
         };
 
         const updateData = {
             status: 'delivered',
+            deliveredAt,
+            podRecipientName: podData.recipientName,
+            podSignatureUrl: savedSignatureUrl || null,
+            podPhotoUrl: savedPhotoUrl || null,
+            podLocation: normalizedLocation,
+            podTimestamp: deliveredAt,
             history: compactHistory([...history, newHistoryEntry]),
             documents: {
                 ...existingDocs,
@@ -723,7 +974,8 @@ exports.confirmDeliveryWithPod = async (req, res) => {
         chatwootNotificationService.triggerShipmentNotification('delivered', updated);
         dispatchStatusUpdatedWebhook(updated, shipment.status, {
             deliveredAt: podData.deliveredAt,
-            recipientName: podData.recipientName
+            recipientName: podData.recipientName,
+            podLocation: normalizedLocation
         });
 
         res.status(200).json({
@@ -734,6 +986,109 @@ exports.confirmDeliveryWithPod = async (req, res) => {
     } catch (error) {
         logger.error('Error recording proof of delivery:', error);
         res.status(500).json({ success: false, error: 'Failed to record proof of delivery' });
+    }
+};
+
+/**
+ * Record a delivery exception with GPS coordinates and mandatory photo/notes for unreachable/wrong address
+ */
+exports.recordDeliveryException = async (req, res) => {
+    try {
+        const { trackingNumber } = req.params;
+        const {
+            failureReason,
+            failureNotes,
+            notes,
+            photoUrl,
+            podPhotoUrl,
+            coordinates,
+            podLocation,
+            rescheduleDate
+        } = req.body || {};
+
+        const normalizedReason = String(failureReason || '').trim().toUpperCase();
+        if (!normalizedReason) {
+            return res.status(400).json({ success: false, error: 'failureReason is required' });
+        }
+
+        const effectiveNotes = String(failureNotes || notes || '').trim();
+        const rawPhoto = photoUrl || podPhotoUrl || null;
+
+        if (['CUSTOMER_UNREACHABLE', 'WRONG_ADDRESS'].includes(normalizedReason) && (!rawPhoto || !effectiveNotes)) {
+            return res.status(400).json({
+                success: false,
+                error: `Photo evidence and failure notes are required for ${normalizedReason} exceptions`
+            });
+        }
+
+        const shipment = await prisma.shipment.findUnique({ where: { trackingNumber } });
+        if (!shipment) return res.status(404).json({ success: false, error: 'Shipment not found' });
+        if (!canAccessShipment(req, shipment)) return res.status(403).json({ success: false, error: 'Permission denied' });
+
+        const savedPhotoUrl = await podStorageService.savePodMedia(trackingNumber, 'exception', rawPhoto);
+        const normalizedLocation = normalizePodLocation(podLocation, coordinates);
+        const recordedAt = new Date();
+        const history = Array.isArray(shipment.history) ? shipment.history : [];
+        const existingDocs = (shipment.documents && typeof shipment.documents === 'object' && !Array.isArray(shipment.documents))
+            ? shipment.documents
+            : {};
+
+        const exceptionRecord = {
+            failureReason: normalizedReason,
+            failureNotes: effectiveNotes || null,
+            photoUrl: savedPhotoUrl || null,
+            podLocation: normalizedLocation,
+            recordedBy: req.user?.id || null,
+            recordedByName: req.user?.name || 'Driver',
+            recordedAt: recordedAt.toISOString()
+        };
+
+        const reasonLabel = normalizedReason.replace(/_/g, ' ');
+        const newHistoryEntry = {
+            location: normalizedLocation || shipment.currentLocation || shipment.destination,
+            status: 'exception',
+            description: `Delivery Failed: ${reasonLabel}.${effectiveNotes ? ` Notes: ${effectiveNotes}` : ''}${rescheduleDate ? ` (Rescheduled for ${rescheduleDate})` : ''}`,
+            source: 'driver_exception',
+            timestamp: recordedAt,
+            failureReason: normalizedReason,
+            failureNotes: effectiveNotes || null,
+            photoUrl: savedPhotoUrl || null,
+            podLocation: normalizedLocation
+        };
+
+        const updated = await prisma.shipment.update({
+            where: { id: shipment.id },
+            data: {
+                status: 'exception',
+                failureReason: normalizedReason,
+                failureNotes: effectiveNotes || null,
+                podPhotoUrl: savedPhotoUrl || shipment.podPhotoUrl || null,
+                podLocation: normalizedLocation || shipment.podLocation || null,
+                podTimestamp: recordedAt,
+                estimatedDelivery: rescheduleDate ? new Date(rescheduleDate) : shipment.estimatedDelivery,
+                history: compactHistory([...history, newHistoryEntry]),
+                documents: {
+                    ...existingDocs,
+                    lastException: exceptionRecord
+                }
+            }
+        });
+
+        chatwootNotificationService.triggerShipmentNotification('exception', updated);
+        dispatchStatusUpdatedWebhook(updated, shipment.status, {
+            failureReason: updated.failureReason,
+            failureNotes: updated.failureNotes,
+            podLocation: normalizedLocation
+        });
+
+        return res.status(200).json({
+            success: true,
+            data: updated,
+            message: 'Delivery exception recorded successfully'
+        });
+    } catch (error) {
+        logger.error('Error recording delivery exception:', error);
+        return res.status(500).json({ success: false, error: 'Failed to record delivery exception' });
     }
 };
 

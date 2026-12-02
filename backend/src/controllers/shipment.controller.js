@@ -66,11 +66,13 @@ module.exports = {
   generateLabel: ops.generateLabel,
   generateInvoice: ops.generateInvoice,
   pickupShipment: ops.pickupShipment,
+  driverPickupScan: ops.driverPickupScan,
   processWarehouseScan: ops.processWarehouseScan,
   serveDocument: ops.serveDocument,
   uploadShipmentDocument: ops.uploadShipmentDocument,
   sendPaymentLink: ops.sendPaymentLink,
   generateCarrierManifest: ops.generateCarrierManifest,
   confirmDeliveryWithPod: ops.confirmDeliveryWithPod,
+  recordDeliveryException: ops.recordDeliveryException,
   triggerCarrierSync: ops.triggerCarrierSync,
 };

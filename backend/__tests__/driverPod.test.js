@@ -63,11 +63,16 @@ describe('Driver Proof of Delivery (POD)', () => {
             data: expect.objectContaining({
                 status: 'delivered',
                 codStatus: 'COLLECTED',
+                podRecipientName: 'Fatima Al-Sabah',
+                podSignatureUrl: expect.stringMatching(/^\/uploads\/pod\/TRK-POD-100_signature_.*\.png$/),
+                podLocation: { lat: 29.3759, lng: 47.9774 },
                 documents: expect.objectContaining({
                     pod: expect.objectContaining({
                         recipientName: 'Fatima Al-Sabah',
                         recipientRelationship: 'Self',
-                        signatureDataUrl: expect.stringContaining('data:image/png;base64'),
+                        signatureUrl: expect.stringMatching(/^\/uploads\/pod\/TRK-POD-100_signature_.*\.png$/),
+                        signatureDataUrl: expect.stringMatching(/^\/uploads\/pod\/TRK-POD-100_signature_.*\.png$/),
+                        podLocation: { lat: 29.3759, lng: 47.9774 },
                         driverName: 'Ahmed Driver',
                         codCollected: 15
                     })

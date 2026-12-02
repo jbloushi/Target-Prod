@@ -163,6 +163,12 @@ router.patch('/:trackingNumber/status', shipmentController.updateShipmentStatus)
 // Confirm Delivery with Proof of Delivery (POD)
 router.post('/:trackingNumber/deliver', shipmentController.confirmDeliveryWithPod);
 
+// Record Delivery Exception (GPS + photo/notes validation)
+router.post('/:trackingNumber/exception', shipmentController.recordDeliveryException);
+
+// Batch Driver Pickup Scan
+router.post('/pickup-scan', shipmentController.driverPickupScan);
+
 // Get shipment history
 router.get(
   '/:trackingNumber/history',

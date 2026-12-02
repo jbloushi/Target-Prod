@@ -26,17 +26,18 @@ exports.createRequest = async (req, res) => {
             return res.status(400).json({ success: false, error: 'Missing required fields' });
         }
 
+        const pickupLocationData = (sender && typeof sender === 'object' && !Array.isArray(sender))
+            ? { ...sender, receiver }
+            : sender;
+
         const newRequest = await prisma.pickupRequest.create({
             data: {
                 userId: req.user.id,
                 organizationId: req.user.organizationId,
                 status: 'READY_FOR_PICKUP',
-                pickupLocation: sender,
+                pickupLocation: pickupLocationData,
                 pickupTime: new Date(requestedPickupDate),
                 notes: pickupInstructions,
-                // We'll store parcels/sender/receiver details in JSON for flexibility or use specific fields
-                // In this schema, we mainly have pickupLocation and notes.
-                // For a full migration, we use the JSON blobs from the schema.
             }
         });
 
@@ -116,9 +117,33 @@ exports.updateRequest = async (req, res) => {
             return res.status(400).json({ success: false, error: 'Cannot update processed request' });
         }
 
+        const { pickupLocation, pickupTime, notes, status } = req.body || {};
+        const updateData = {};
+
+        if (pickupLocation !== undefined) {
+            updateData.pickupLocation = pickupLocation;
+        }
+        if (pickupTime !== undefined) {
+            const parsedPickupTime = pickupTime ? new Date(pickupTime) : null;
+            if (parsedPickupTime && Number.isNaN(parsedPickupTime.getTime())) {
+                return res.status(400).json({ success: false, error: 'Invalid pickupTime' });
+            }
+            updateData.pickupTime = parsedPickupTime;
+        }
+        if (notes !== undefined) {
+            updateData.notes = notes;
+        }
+        if (status !== undefined) {
+            updateData.status = status;
+        }
+
+        if (Object.keys(updateData).length === 0) {
+            return res.status(400).json({ success: false, error: 'No valid updatable fields provided' });
+        }
+
         const updatedRequest = await prisma.pickupRequest.update({
             where: { id: req.params.id },
-            data: req.body
+            data: updateData
         });
 
         res.status(200).json({ success: true, data: updatedRequest });
@@ -131,32 +156,56 @@ exports.updateRequest = async (req, res) => {
 /**
  * Internal logic for approving and creating shipment
  */
-const processApproval = async (requestId, approverId) => {
+const processApproval = async (requestId, approverId, options = {}) => {
     return await prisma.$transaction(async (tx) => {
-        const request = await tx.pickupRequest.findUnique({ where: { id: requestId } });
-        if (!request) throw new Error('Request not found');
-        if (request.status === 'APPROVED') return { request };
-
-        // Create Shipment
-        const shipment = await tx.shipment.create({
-            data: {
-                trackingNumber: generateTrackingNumber(),
-                userId: request.userId,
-                organizationId: request.organizationId,
-                status: 'ready_for_pickup',
-                origin: request.pickupLocation,
-                destination: request.pickupLocation, // Placeholder
-                estimatedDelivery: new Date(Date.now() + 5 * 24 * 60 * 60 * 1000),
-                history: [
-                    {
-                        location: request.pickupLocation,
-                        status: 'ready_for_pickup',
-                        description: 'Created from Pickup Request',
-                        timestamp: new Date()
-                    }
-                ]
-            }
+        const request = await tx.pickupRequest.findUnique({
+            where: { id: requestId },
+            include: { shipment: true }
         });
+        if (!request) throw new Error('Request not found');
+        if (request.status === 'APPROVED') return { request, shipment: request.shipment || undefined };
+
+        const pickupLoc = (request.pickupLocation && typeof request.pickupLocation === 'object' && !Array.isArray(request.pickupLocation))
+            ? request.pickupLocation
+            : null;
+
+        let originData = request.pickupLocation;
+        if (pickupLoc && ('receiver' in pickupLoc || 'destination' in pickupLoc)) {
+            const { receiver: _ignoredReceiver, destination: _ignoredDestination, ...cleanOrigin } = pickupLoc;
+            originData = cleanOrigin;
+        }
+
+        const resolvedDestination =
+            options?.destination ||
+            options?.receiver ||
+            request.shipment?.destination ||
+            pickupLoc?.destination ||
+            pickupLoc?.receiver ||
+            request.destination ||
+            originData;
+
+        let shipment = request.shipment || null;
+        if (!shipment) {
+            shipment = await tx.shipment.create({
+                data: {
+                    trackingNumber: generateTrackingNumber(),
+                    userId: request.userId,
+                    organizationId: request.organizationId,
+                    status: 'ready_for_pickup',
+                    origin: originData,
+                    destination: resolvedDestination,
+                    estimatedDelivery: new Date(Date.now() + 5 * 24 * 60 * 60 * 1000),
+                    history: [
+                        {
+                            location: originData,
+                            status: 'ready_for_pickup',
+                            description: 'Created from Pickup Request',
+                            timestamp: new Date()
+                        }
+                    ]
+                }
+            });
+        }
 
         // Update Request
         const updatedRequest = await tx.pickupRequest.update({
@@ -171,9 +220,12 @@ const processApproval = async (requestId, approverId) => {
     });
 };
 
+exports.processApproval = processApproval;
+
 exports.approveRequest = async (req, res) => {
     try {
-        const { request, shipment } = await processApproval(req.params.id, req.user.id);
+        const { destination, receiver } = req.body || {};
+        const { request, shipment } = await processApproval(req.params.id, req.user.id, { destination, receiver });
         res.status(200).json({
             success: true,
             data: { request, shipment }
