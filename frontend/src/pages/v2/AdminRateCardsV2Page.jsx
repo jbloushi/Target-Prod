@@ -9,6 +9,7 @@ import { exportRateCardPdf } from '../../utils/rateCardPdf';
 import RateCardAssignmentsDrawer from './components/RateCardAssignmentsDrawer';
 import ErrorBannerV2 from './components/ErrorBannerV2';
 import EmptyStateV2 from './components/EmptyStateV2';
+import { getPricingBasisLabel, getRateCardStatusLabel } from '../../utils/financeLabels';
 
 export const AdminRateCardsV2Page = () => {
     const navigate = useNavigate();
@@ -338,9 +339,7 @@ export const AdminRateCardsV2Page = () => {
                                                                 ? 'bg-violet-50 dark:bg-violet-950/40 text-violet-700 dark:text-violet-300 border border-violet-200 dark:border-violet-800'
                                                                 : 'bg-sky-50 dark:bg-sky-950/40 text-sky-700 dark:text-sky-300 border border-sky-200 dark:border-sky-800'
                                                         }`}>
-                                                            {card.pricingMode === 'RATE_CARD_COST' || card.pricingMode === 'BASE_COST'
-                                                                ? 'RATE CARD COST'
-                                                                : 'SELLING PRICE'}
+                                                            {getPricingBasisLabel(card.pricingMode, lang === 'ar')}
                                                         </span>
                                                         <span className="text-[10px] font-mono text-slate-400">{card.currency || 'KWD'}</span>
                                                     </div>
@@ -373,7 +372,7 @@ export const AdminRateCardsV2Page = () => {
                                                             ? 'bg-slate-200 dark:bg-slate-800 text-slate-600'
                                                             : 'bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300'
                                                 }`}>
-                                                    {card.status} • v{card.version}
+                                                    {getRateCardStatusLabel(card.status, lang === 'ar')} • v{card.version}
                                                 </span>
                                             </td>
                                             <td className="px-4 py-3 text-end">
@@ -500,10 +499,10 @@ export const AdminRateCardsV2Page = () => {
                                     className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-bold text-slate-900 dark:text-slate-100"
                                 >
                                     <option value="SELLING_PRICE">
-                                        {lang === 'ar' ? 'سعر البيع (Selling Price — بدون هامش إضافي)' : 'Selling Price (Final Customer Rate, 0% Markup)'}
+                                        {lang === 'ar' ? 'تعريفة بيع ثابتة للعميل (بدون هامش إضافي)' : 'Fixed Client Tariff (Final Rate, 0% Markup)'}
                                     </option>
                                     <option value="RATE_CARD_COST">
-                                        {lang === 'ar' ? 'تكلفة بطاقة الأسعار (Rate Card Cost + هامش)' : 'Rate Card Cost (Tariff Cost + Rate-Card Markup)'}
+                                        {lang === 'ar' ? 'تكلفة تعريفة الناقل + هامش ربح' : 'Master Cost Tariff (Carrier Cost + Markup)'}
                                     </option>
                                 </select>
                             </div>

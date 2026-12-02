@@ -99,7 +99,7 @@ exports.getQuotes = async (req, res) => {
                         packages: req.body.packages
                     });
                     rawQuotes = [{
-                        serviceName: ` (${rateCardResult.rateCardName})`,
+                        serviceName: (carrierCode === 'DGR' || carrierCode === 'DGR2') ? 'Express Worldwide' : 'Express Service',
                         serviceCode: serviceCode || (carrierCode === 'SMSA' ? 'EDDL' : 'P'),
                         carrierCode,
                         totalPrice: rateCardResult.totalPrice,
@@ -164,7 +164,7 @@ exports.getQuotes = async (req, res) => {
                     totalPrice: null,
                     amount: null,
                     currency: quote.currency || req.body.currency || 'KWD',
-                    pricingPolicySource: policySource
+                    ...(canViewCosts ? { pricingPolicySource: policySource } : {})
                 };
             }
 
@@ -224,11 +224,11 @@ exports.getQuotes = async (req, res) => {
                 optionalServices,
                 declaredCurrency: req.body.currency || quoteCurrency || 'KWD',
                 billingCurrency: quoteCurrency || 'KWD',
-                currency: quoteCurrency || 'KWD',
-                pricingPolicySource: effectivePolicySource
+                currency: quoteCurrency || 'KWD'
             };
 
             if (canViewCosts) {
+                formattedQuote.pricingPolicySource = effectivePolicySource;
                 formattedQuote.basePrice = basePrice;
                 formattedQuote.markupAmount = quoted.snapshot.markup;
                 formattedQuote.markupBasis = quoted.markupBasis;
@@ -238,6 +238,7 @@ exports.getQuotes = async (req, res) => {
                     formattedQuote.rateCardResult = quote.rateCardResult;
                 }
             } else {
+                delete formattedQuote.pricingPolicySource;
                 delete formattedQuote.rateCardResult;
                 delete formattedQuote.basePrice;
                 delete formattedQuote.markupAmount;

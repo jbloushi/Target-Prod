@@ -368,7 +368,7 @@ class ShipmentDraftService {
                         packages: data.packages
                     });
                     quote = {
-                        serviceName: `DHL Express Worldwide (${rateCardResult.rateCardName})`,
+                        serviceName: (carrierCode === 'DGR' || carrierCode === 'DGR2') ? 'Express Worldwide' : 'Express Service',
                         serviceCode: serviceCode || 'P',
                         carrierCode,
                         totalPrice: rateCardResult.totalPrice,

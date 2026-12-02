@@ -9,6 +9,7 @@ import { exportRateCardPdf } from '../../utils/rateCardPdf';
 import RateCardGridEditor from './components/RateCardGridEditor';
 import RateCardAssignmentsDrawer from './components/RateCardAssignmentsDrawer';
 import ErrorBannerV2 from './components/ErrorBannerV2';
+import { getPricingBasisLabel, getRateCardStatusLabel } from '../../utils/financeLabels';
 
 const DEFAULT_WEIGHTS_HALF = Array.from({ length: 20 }, (_, i) => Number(((i + 1) * 0.5).toFixed(1)));
 
@@ -332,7 +333,7 @@ export const AdminRateCardEditorV2Page = () => {
                                                         ? 'bg-slate-200 dark:bg-slate-800 text-slate-600 dark:text-slate-400'
                                                         : 'bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300'
                                             }`}>
-                                                {card.status}
+                                                {getRateCardStatusLabel(card.status, lang === 'ar')}
                                             </span>
                                             <span className="text-xs font-mono text-slate-500">v{card.version}</span>
                                             {canViewCostData && (
@@ -341,9 +342,7 @@ export const AdminRateCardEditorV2Page = () => {
                                                         ? 'bg-violet-50 dark:bg-violet-950/40 text-violet-700 dark:text-violet-300 border border-violet-200 dark:border-violet-800'
                                                         : 'bg-sky-50 dark:bg-sky-950/40 text-sky-700 dark:text-sky-300 border border-sky-200 dark:border-sky-800'
                                                 }`}>
-                                                    {card.pricingMode === 'RATE_CARD_COST' || card.pricingMode === 'BASE_COST'
-                                                        ? (lang === 'ar' ? 'تكلفة البطاقة + هامش' : 'RATE CARD COST')
-                                                        : (lang === 'ar' ? 'سعر البيع' : 'SELLING PRICE')}
+                                                    {getPricingBasisLabel(card.pricingMode, lang === 'ar')}
                                                 </span>
                                             )}
                                         </div>
@@ -461,8 +460,8 @@ export const AdminRateCardEditorV2Page = () => {
                                             onChange={(e) => setCard((p) => ({ ...p, pricingMode: e.target.value }))}
                                             className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-bold text-slate-900 dark:text-slate-100"
                                         >
-                                            <option value="SELLING_PRICE">{lang === 'ar' ? 'سعر البيع (Selling)' : 'Selling Price'}</option>
-                                            <option value="RATE_CARD_COST">{lang === 'ar' ? 'تكلفة البطاقة (Cost)' : 'Rate Card Cost'}</option>
+                                            <option value="SELLING_PRICE">{lang === 'ar' ? 'تعريفة بيع ثابتة للعميل' : 'Fixed Client Tariff'}</option>
+                                            <option value="RATE_CARD_COST">{lang === 'ar' ? 'تكلفة تعريفة الناقل + هامش' : 'Master Cost Tariff (+ Markup)'}</option>
                                         </select>
                                     </div>
                                 )}

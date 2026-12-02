@@ -596,6 +596,16 @@ async function syncPhenixFinancialRecord({ shipment, v, orgId, defaultUserId }) 
                         });
                     }
                 }
+                if (hasCostPrice && v.costPrice > 0 && (!shipment.costStatus || shipment.costStatus === 'UNESTIMATED')) {
+                    await prisma.shipment.update({
+                        where: { id: shipment.id },
+                        data: {
+                            costPrice: v.costPrice,
+                            rateCardCost: shipment.rateCardCost ?? v.costPrice,
+                            costStatus: 'ACCRUED_ERP'
+                        }
+                    });
+                }
             } catch (glErr) {
                 logger.warn(`[PhenixSync] GL booking entry non-fatal warning for ${shipment.trackingNumber}: ${glErr.message}`);
             }

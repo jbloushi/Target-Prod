@@ -226,14 +226,27 @@ class CarrierReconciliationService {
                         });
                         if (existingShipment) {
                             shipmentCarrierCode = existingShipment.carrierCode || shipmentCarrierCode;
+                            let ledgerAccrued2015 = 0;
+                            if (typeof tx.journalEntryLine?.findMany === 'function') {
+                                const glLines = await tx.journalEntryLine.findMany({
+                                    where: { shipmentId: adj.shipmentId, account: { code: '2015' } },
+                                    select: { credit: true, debit: true }
+                                });
+                                ledgerAccrued2015 = glLines.reduce(
+                                    (s, l) => s + Number(l.credit || 0) - Number(l.debit || 0),
+                                    0
+                                );
+                            }
                             const isUnestimated = existingShipment.costStatus === 'UNESTIMATED';
-                            const rawBase = isUnestimated
-                                ? 0
-                                : (existingShipment.carrierQuotedCost ?? existingShipment.rateCardCost ?? (
-                                    existingShipment.pricingSnapshot?.pricingMode !== 'SELLING_PRICE'
-                                        ? (existingShipment.costPrice ?? existingShipment.pricingSnapshot?.carrierRate ?? 0)
-                                        : 0
-                                ));
+                            const rawBase = ledgerAccrued2015 > 0.0001
+                                ? ledgerAccrued2015
+                                : (isUnestimated
+                                    ? 0
+                                    : (existingShipment.carrierQuotedCost ?? existingShipment.rateCardCost ?? (
+                                        existingShipment.pricingSnapshot?.pricingMode !== 'SELLING_PRICE'
+                                            ? (existingShipment.costPrice ?? existingShipment.pricingSnapshot?.carrierRate ?? 0)
+                                            : 0
+                                    )));
                             baseCost = Number(rawBase || 0);
                             const billedCost = adj.billedAmount != null
                                 ? Math.max(0, Number(Number(adj.billedAmount).toFixed(4)))

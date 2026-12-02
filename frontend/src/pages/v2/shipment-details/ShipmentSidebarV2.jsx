@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { INTERNAL_SHIPMENT_STATUSES } from '../../../constants/statusConfig';
+import { getPricingBasisLabel } from '../../../utils/financeLabels';
 
 export const ShipmentSidebarV2 = ({
     shipment,
@@ -89,7 +90,7 @@ export const ShipmentSidebarV2 = ({
                                 : 'bg-rose-100 dark:bg-rose-500/20 text-rose-900 dark:text-rose-200 border-rose-300 dark:border-rose-500/40'
                         }`}
                     >
-                        {isPaid ? (isRTL ? 'مدفوع' : 'PAID') : (isRTL ? 'مستحق' : 'DUE')}
+                        {isPaid ? (isRTL ? 'مدفوع' : 'Paid') : (isRTL ? 'مستحق' : 'Due')}
                     </span>
                 </div>
 
@@ -118,17 +119,17 @@ export const ShipmentSidebarV2 = ({
                         <div className="mt-2 pt-2.5 border-t border-dashed border-slate-200 dark:border-slate-700 space-y-1.5 bg-slate-50 dark:bg-slate-800/50 rounded-xl p-2.5">
                             <div className="flex items-center justify-between gap-2">
                                 <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                                    {isRTL ? 'التكلفة والهامش (داخلي)' : 'Internal Cost & Margin'}
+                                    {isRTL ? 'التكلفة وصافي الربح' : 'Internal Cost & Net Profit'}
                                 </span>
                                 {pricingBasis && (
                                     <span className="px-1.5 py-0.5 rounded bg-indigo-100 dark:bg-indigo-900/50 text-indigo-800 dark:text-indigo-200 text-[9.5px] font-extrabold">
-                                        {pricingBasis}
+                                        {getPricingBasisLabel(pricingBasis, isRTL)}
                                     </span>
                                 )}
                             </div>
                             {rateCardCost != null && (
                                 <div className="flex justify-between items-center text-[11px]">
-                                    <span className="text-slate-500 dark:text-slate-400">{isRTL ? 'تكلفة التعريفة:' : 'Rate Card Cost:'}</span>
+                                    <span className="text-slate-500 dark:text-slate-400">{isRTL ? 'التكلفة التعاقدية للناقل:' : 'Standard Carrier Tariff:'}</span>
                                     <span className="font-mono font-semibold text-slate-700 dark:text-slate-200 tabular-nums">
                                         {Number(rateCardCost).toFixed(3)} {currency}
                                     </span>
@@ -136,7 +137,7 @@ export const ShipmentSidebarV2 = ({
                             )}
                             {carrierQuotedCost != null && (
                                 <div className="flex justify-between items-center text-[11px]">
-                                    <span className="text-slate-500 dark:text-slate-400">{isRTL ? 'عرض الناقل:' : 'Carrier Quoted:'}</span>
+                                    <span className="text-slate-500 dark:text-slate-400">{isRTL ? 'عرض سعر الناقل:' : 'Live Carrier Quote:'}</span>
                                     <span className="font-mono font-semibold text-slate-700 dark:text-slate-200 tabular-nums">
                                         {Number(carrierQuotedCost).toFixed(3)} {currency}
                                     </span>
@@ -144,7 +145,7 @@ export const ShipmentSidebarV2 = ({
                             )}
                             {carrierBilledCost != null && (
                                 <div className="flex justify-between items-center text-[11px]">
-                                    <span className="text-slate-500 dark:text-slate-400">{isRTL ? 'فاتورة الناقل:' : 'Carrier Billed:'}</span>
+                                    <span className="text-slate-500 dark:text-slate-400">{isRTL ? 'فاتورة الناقل النهائية:' : 'Final Carrier Invoice:'}</span>
                                     <span className="font-mono font-bold text-rose-600 dark:text-rose-400 tabular-nums">
                                         {Number(carrierBilledCost).toFixed(3)} {currency}
                                     </span>
@@ -159,13 +160,13 @@ export const ShipmentSidebarV2 = ({
                                 </div>
                             )}
                             <div className="flex justify-between items-center">
-                                <span className="text-slate-600 dark:text-slate-300">{isRTL ? 'التكلفة المعتمدة:' : 'Effective Cost:'}</span>
+                                <span className="text-slate-600 dark:text-slate-300">{isRTL ? 'التكلفة المعتمدة:' : 'Recognized Cost:'}</span>
                                 <span className="font-mono font-bold text-slate-900 dark:text-white tabular-nums">
-                                    {hasExplicitCost ? `${carrierCost.toFixed(3)} ${currency}` : (isRTL ? 'بانتظار التكلفة' : 'Cost Pending')}
+                                    {hasExplicitCost ? `${carrierCost.toFixed(3)} ${currency}` : (isRTL ? 'بانتظار التكلفة' : 'Awaiting Cost')}
                                 </span>
                             </div>
                             <div className="flex justify-between items-center">
-                                <span className="text-slate-600 dark:text-slate-300">{isRTL ? 'صافي الهامش:' : 'Gross Margin:'}</span>
+                                <span className="text-slate-600 dark:text-slate-300">{isRTL ? 'صافي الربح:' : 'Net Profit:'}</span>
                                 {grossMargin == null ? (
                                     <span className="font-mono font-bold text-amber-600 dark:text-amber-400">—</span>
                                 ) : (

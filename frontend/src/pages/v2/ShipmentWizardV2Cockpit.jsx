@@ -3914,6 +3914,7 @@ export const ShipmentWizardV2Cockpit = () => {
                                 quoteBreakdown={activeQuoteBreakdown}
                                 loadingQuotes={loadingQuotes}
                                 canViewCostData={canViewCostData}
+                                canViewRateBreakdown={isPlatformOperator}
                                 isRateSuppressed={isRateSuppressed}
                                 submitting={submitting}
                                 agreedToPolicy={agreedToPolicy}

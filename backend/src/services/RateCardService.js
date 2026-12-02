@@ -102,6 +102,60 @@ class RateCardService {
     }
 
     /**
+     * Resolve Target's Master Carrier Wholesale Cost tariff for a carrier & corridor,
+     * independent of how the customer is billed (SELLING_PRICE card, FIXED_FEE, etc.).
+     * Prefers cards with pricingMode === 'RATE_CARD_COST' / 'BASE_COST' and code starting with 'MASTER_COST_'.
+     */
+    resolveMasterCost({ carrierCode, countryCode, weight, packages, volumetricDivisor }) {
+        if (!carrierCode || !countryCode) return null;
+        const normCarrier = String(carrierCode).trim().toUpperCase();
+        const aliases = normCarrier === 'DGR2' ? ['DGR2', 'DGR', 'DHL']
+            : normCarrier === 'DGR' ? ['DGR', 'DGR2', 'DHL']
+            : normCarrier === 'DHL' ? ['DHL', 'DGR', 'DGR2']
+            : [normCarrier];
+
+        const candidates = [];
+        for (const card of this.rateCards.values()) {
+            const cardCarrier = String(card.carrierCode || '').trim().toUpperCase();
+            if (!aliases.includes(cardCarrier)) continue;
+            if (!isCostPricingMode(card.pricingMode)) continue;
+            const codeUpper = String(card.id || card.code || '').toUpperCase();
+            const v2Card = this.v2CardsByCode.get(codeUpper);
+            if (v2Card && v2Card.status === 'ARCHIVED') continue;
+            const score = (codeUpper.startsWith('MASTER_COST_') ? 100 : 0)
+                + (cardCarrier === normCarrier ? 20 : 0)
+                + (v2Card?.status === 'PUBLISHED' ? 10 : 0);
+            candidates.push({ card, score });
+        }
+
+        candidates.sort((a, b) => b.score - a.score);
+        for (const { card } of candidates) {
+            try {
+                const calc = this.calculateRate({
+                    rateCardId: card.id,
+                    carrierCode: card.carrierCode || normCarrier,
+                    countryCode,
+                    weight,
+                    packages,
+                    volumetricDivisor,
+                });
+                const costVal = calc.costRate ?? calc.rateCardCost ?? calc.totalPrice;
+                if (costVal !== null && costVal !== undefined && Number.isFinite(Number(costVal))) {
+                    return {
+                        rateCardCost: Number(Number(costVal).toFixed(3)),
+                        currency: calc.currency || card.currency || 'KWD',
+                        masterCardId: card.id,
+                        zone: calc.zone,
+                    };
+                }
+            } catch {
+                // Try next candidate if zone/weight bracket not covered
+            }
+        }
+        return null;
+    }
+
+    /**
      * Import a new rate card from base64 Excel (.xlsx) file
      * Uses native Node.js XLSX parsing for maximum performance and zero dependency on Python/openpyxl.
      * @param {Object} options

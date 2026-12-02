@@ -756,7 +756,7 @@ class PricingService {
         const policy = this.resolveCarrierPricingPolicy(user, normalizedCarrier, liveCarrierCurrency || 'KWD');
         const currency = policy.currency || liveCarrierCurrency || 'KWD';
 
-        const carrierQuotedCost = (liveCarrierRate !== undefined && liveCarrierRate !== null && Number(liveCarrierRate) > 0)
+        let carrierQuotedCost = (liveCarrierRate !== undefined && liveCarrierRate !== null && Number(liveCarrierRate) > 0)
             ? this.normalizeAmount(liveCarrierRate)
             : null;
 
@@ -820,6 +820,48 @@ class PricingService {
                     rateCardCost = fallback.costRate ?? null;
                     isFallback = true;
                     markupBasis = RateCardService.isCostPricingMode?.(fallback.pricingMode) ? 'RATE_CARD_COST' : 'SELLING_PRICE';
+                }
+            }
+        }
+
+        // Master Carrier Wholesale Cost fallback: if customer billing used SELLING_PRICE or FIXED_FEE
+        // without embedded costCells, resolve wholesale cost from Target's Master Cost card.
+        if (rateCardCost === null && destCountry) {
+            try {
+                const RateCardService = require('./RateCardService');
+                if (typeof RateCardService.resolveMasterCost === 'function') {
+                    const master = RateCardService.resolveMasterCost({
+                        carrierCode: normalizedCarrier,
+                        countryCode: destCountry,
+                        weight,
+                        packages,
+                        volumetricDivisor,
+                    });
+                    if (master && master.rateCardCost !== null && master.rateCardCost !== undefined) {
+                        let masterDec = new Decimal(master.rateCardCost);
+                        if (master.currency && currency && master.currency !== currency) {
+                            const currencyRateService = require('./currencyRate.service');
+                            masterDec = currencyRateService.convert(masterDec, master.currency, currency);
+                        }
+                        rateCardCost = Number(masterDec.toFixed(3));
+                    }
+                }
+            } catch (masterErr) {
+                logger.warn(`Master carrier cost lookup warning for ${normalizedCarrier}: ${masterErr.message}`);
+            }
+        }
+
+        // Include optional-service carrier cost in wholesale cost so add-ons don't skew margin
+        if (Array.isArray(optionalServices) && optionalServices.length > 0) {
+            const optCostTotal = optionalServices.reduce((sum, s) => {
+                const c = Number(s?.carrierAmount ?? s?.totalPrice ?? 0);
+                return sum + (Number.isFinite(c) && c > 0 ? c : 0);
+            }, 0);
+            if (optCostTotal > 0) {
+                if (carrierQuotedCost !== null) {
+                    carrierQuotedCost = Number((carrierQuotedCost + optCostTotal).toFixed(3));
+                } else if (rateCardCost !== null) {
+                    rateCardCost = Number((rateCardCost + optCostTotal).toFixed(3));
                 }
             }
         }

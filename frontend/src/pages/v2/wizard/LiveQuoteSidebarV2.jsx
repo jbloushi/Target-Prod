@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { VOLUMETRIC_DIVISOR } from './wizardConstants';
+import { getPricingBasisLabel } from '../../../utils/financeLabels';
 
 /**
  * LiveQuoteSidebarV2 (Full-Width Sticky Bottom Dispatch & Quote Bar)
@@ -21,6 +22,7 @@ export const LiveQuoteSidebarV2 = ({
     quoteBreakdown = {},
     loadingQuotes = false,
     canViewCostData = false,
+    canViewRateBreakdown = false,
     isRateSuppressed = false,
     submitting = false,
     agreedToPolicy = false,
@@ -103,12 +105,12 @@ export const LiveQuoteSidebarV2 = ({
                             </div>
                         </div>
 
-                        {/* Retail Rate Breakdown */}
-                        {!isRateSuppressed && (
+                        {/* Client Price Breakdown (Platform Staff Only — hidden from clients & gov) */}
+                        {!isRateSuppressed && canViewRateBreakdown && (
                             <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200/80 dark:border-slate-700/80 space-y-1.5 text-xs">
                                 <div className="flex items-center justify-between font-extrabold text-slate-800 dark:text-slate-100">
                                     <span>
-                                        {isRTL ? 'تفاصيل التسعيرة' : 'Retail Rate Breakdown'} ({customs.incoterms?.split('–')[0]?.trim() || 'DAP'})
+                                        {isRTL ? 'تفاصيل سعر العميل' : 'Client Price Breakdown'} ({customs.incoterms?.split('–')[0]?.trim() || 'DAP'})
                                     </span>
                                     <span className="text-[10px] font-bold text-slate-500 dark:text-slate-400">
                                         {quoteBreakdown.isLive ? (isRTL ? 'عقد مباشر' : 'Live Rate') : (isRTL ? 'قياسي' : 'Standard')}
@@ -156,12 +158,12 @@ export const LiveQuoteSidebarV2 = ({
                                         <span className="material-symbols-outlined text-sm text-indigo-600 dark:text-indigo-400" aria-hidden="true">
                                             lock
                                         </span>
-                                        <span>{isRTL ? 'التكلفة والهامش' : 'Wholesale Cost & Margin'}</span>
+                                        <span>{isRTL ? 'التكلفة وصافي الربح' : 'Carrier Cost & Net Profit'}</span>
                                     </span>
                                     <div className="flex items-center gap-1">
                                         {(quoteBreakdown.markupBasis || quoteBreakdown.pricingMode) && (
                                             <span className="px-1.5 py-0.5 rounded bg-white/80 dark:bg-slate-900 text-indigo-700 dark:text-indigo-300 text-[9.5px] font-extrabold border border-indigo-200 dark:border-indigo-700">
-                                                {quoteBreakdown.markupBasis || quoteBreakdown.pricingMode}
+                                                {getPricingBasisLabel(quoteBreakdown.markupBasis || quoteBreakdown.pricingMode, isRTL)}
                                             </span>
                                         )}
                                         <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-indigo-600 text-white">
@@ -171,7 +173,7 @@ export const LiveQuoteSidebarV2 = ({
                                 </div>
                                 {quoteBreakdown.rateCardCost != null && (
                                     <div className="flex justify-between text-indigo-900/80 dark:text-indigo-200/80 text-[11px]">
-                                        <span>{isRTL ? 'تكلفة التعريفة:' : 'Rate Card Cost:'}</span>
+                                        <span>{isRTL ? 'التكلفة التعاقدية للناقل:' : 'Standard Carrier Tariff:'}</span>
                                         <span dir="ltr" className="font-mono font-bold">
                                             {formatKWD(quoteBreakdown.rateCardCost)}
                                         </span>
@@ -179,18 +181,18 @@ export const LiveQuoteSidebarV2 = ({
                                 )}
                                 {quoteBreakdown.carrierQuotedCost != null && (
                                     <div className="flex justify-between text-indigo-900/80 dark:text-indigo-200/80 text-[11px]">
-                                        <span>{isRTL ? 'عرض الناقل:' : 'Carrier Quoted:'}</span>
+                                        <span>{isRTL ? 'عرض سعر الناقل:' : 'Live Carrier Quote:'}</span>
                                         <span dir="ltr" className="font-mono font-bold">
                                             {formatKWD(quoteBreakdown.carrierQuotedCost)}
                                         </span>
                                     </div>
                                 )}
                                 <div className="flex justify-between text-indigo-900/80 dark:text-indigo-200/80 text-[11px]">
-                                    <span>{isRTL ? 'تكلفة الناقل:' : 'Effective Cost:'}</span>
+                                    <span>{isRTL ? 'التكلفة المعتمدة:' : 'Recognized Cost:'}</span>
                                     <span dir="ltr" className="font-mono font-bold">
                                         {quoteBreakdown.wholesaleCost != null
                                             ? formatKWD(quoteBreakdown.wholesaleCost)
-                                            : (isRTL ? 'غير مقدر' : 'Unestimated')}
+                                            : (isRTL ? 'بانتظار التكلفة' : 'Awaiting Cost')}
                                     </span>
                                 </div>
                                 <div
@@ -200,7 +202,7 @@ export const LiveQuoteSidebarV2 = ({
                                             : 'text-rose-600 dark:text-rose-400'
                                     }`}
                                 >
-                                    <span>{isRTL ? 'صافي الربح:' : 'Gross Margin:'}</span>
+                                    <span>{isRTL ? 'صافي الربح:' : 'Net Profit:'}</span>
                                     <span dir="ltr" className="font-mono">
                                         {Number(quoteBreakdown.grossMargin ?? 0) >= 0 ? '+' : ''}
                                         {formatKWD(quoteBreakdown.grossMargin)}

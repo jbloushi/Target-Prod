@@ -155,7 +155,7 @@ export const ShipmentDetailsV2Page = () => {
 
     useEffect(() => {
         const sid = shipment?.id || shipment?._id;
-        if (!sid || !isPlatformOps) return;
+        if (!sid || !isPlatformOps || isRateSuppressed) return;
         let cancelled = false;
         financeService.getShipmentAccounting(sid)
             .then((res) => {
@@ -163,7 +163,7 @@ export const ShipmentDetailsV2Page = () => {
             })
             .catch(() => {});
         return () => { cancelled = true; };
-    }, [shipment?.id, shipment?._id, isPlatformOps]);
+    }, [shipment?.id, shipment?._id, isPlatformOps, isRateSuppressed]);
 
     // Handlers
     const handleCopyTracking = () => {
@@ -746,7 +746,7 @@ export const ShipmentDetailsV2Page = () => {
                             />
                             {!isRateSuppressed && (
                                 <MetricCardV2
-                                    title={isRTL ? 'سعر البيع' : 'Sale Price'}
+                                    title={isRTL ? 'سعر العميل' : 'Client Price'}
                                     value={`${salePrice.toFixed(3)} ${shipment.currency || 'KWD'}`}
                                     subtitle={isPaid ? (isRTL ? 'مدفوعة بالكامل' : 'Paid in full') : `${isRTL ? 'متبقي:' : 'Due:'} ${Number(accountingSummary.remainingBalance || 0).toFixed(3)}`}
                                     icon="payments"
@@ -772,9 +772,9 @@ export const ShipmentDetailsV2Page = () => {
                             )}
                             {canViewCost && (
                                 <MetricCardV2
-                                    title={isRTL ? 'التكلفة والهامش (داخلي)' : 'Wholesale Cost & Margin'}
+                                    title={isRTL ? 'تكلفة الناقل وصافي الربح' : 'Carrier Cost & Net Profit'}
                                     value={`${carrierCost.toFixed(3)} ${shipment.currency || 'KWD'}`}
-                                    subtitle={`${isRTL ? 'الهامش:' : 'Margin:'} ${grossMargin >= 0 ? '+' : ''}${grossMargin.toFixed(3)}`}
+                                    subtitle={`${isRTL ? 'صافي الربح:' : 'Net Profit:'} ${grossMargin >= 0 ? '+' : ''}${grossMargin.toFixed(3)}`}
                                     icon="account_balance"
                                     tone={grossMargin >= 0 ? 'success' : 'error'}
                                 />

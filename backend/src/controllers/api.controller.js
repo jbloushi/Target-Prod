@@ -1024,7 +1024,7 @@ exports.getQuotation = async (req, res) => {
                         packages: normalized.packages
                     });
                     rawRates = [{
-                        serviceName: `DHL Express Worldwide (${rateCardResult.rateCardName})`,
+                        serviceName: (resolvedCarrierCode === 'DGR' || resolvedCarrierCode === 'DGR2') ? 'Express Worldwide' : 'Express Service',
                         serviceCode: resolvedServiceCode || 'P',
                         carrier: resolvedCarrierCode,
                         pricingMode: rateCardResult.pricingMode,

@@ -1,5 +1,10 @@
 import React, { useMemo, useState } from 'react';
 import { EmptyStateV2 } from '../components/EmptyStateV2';
+import {
+    getCarrierDisplayName,
+    getCostStatusLabel,
+    getPricingBasisLabel
+} from '../../../utils/financeLabels';
 
 const PAGE_SIZE = 25;
 
@@ -69,8 +74,8 @@ export const FinanceProfitabilityTabV2 = ({
                     </h2>
                     <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
                         {isRTL
-                            ? 'مقارنة تكلفة التعريفة والتكلفة المعروضة والفاتورة الفعلية مقابل سعر البيع (VIEW_COST_DATA)'
-                            : 'Restricted VIEW_COST_DATA audit comparing Tariff Cost, Carrier Quoted, Carrier Billed, and Billed Revenue'}
+                            ? 'مقارنة التكلفة التعاقدية وعرض الناقل والفاتورة النهائية مقابل سعر العميل'
+                            : 'Compare Standard Carrier Tariff, Live Carrier Quote, and Final Carrier Invoice against Client Price'}
                     </p>
                 </div>
 
@@ -85,10 +90,11 @@ export const FinanceProfitabilityTabV2 = ({
                         className="h-8 px-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-bold text-slate-700 dark:text-slate-200"
                     >
                         <option value="ALL">{isRTL ? 'كل الحالات' : 'All Cost States'}</option>
-                        <option value="RECONCILED">{isRTL ? 'مطابق (Reconciled)' : 'Reconciled'}</option>
-                        <option value="QUOTED">{isRTL ? 'عرض سعر (Quoted)' : 'Quoted'}</option>
-                        <option value="ESTIMATED_TARIFF">{isRTL ? 'تعريفة (Tariff)' : 'Tariff Estimated'}</option>
-                        <option value="UNESTIMATED">{isRTL ? 'بانتظار التكلفة' : 'Cost Pending'}</option>
+                        <option value="RECONCILED">{getCostStatusLabel('RECONCILED', isRTL)}</option>
+                        <option value="QUOTED">{getCostStatusLabel('QUOTED', isRTL)}</option>
+                        <option value="ESTIMATED_TARIFF">{getCostStatusLabel('ESTIMATED_TARIFF', isRTL)}</option>
+                        <option value="ACCRUED_ERP">{getCostStatusLabel('ACCRUED_ERP', isRTL)}</option>
+                        <option value="UNESTIMATED">{getCostStatusLabel('UNESTIMATED', isRTL)}</option>
                     </select>
                     <span className="inline-flex items-center px-2.5 py-1 rounded-full bg-slate-100 dark:bg-slate-800 text-xs font-bold text-slate-700 dark:text-slate-200 tabular-nums">
                         {filteredItems.length} {isRTL ? 'شحنة' : 'shipments'}
@@ -101,7 +107,7 @@ export const FinanceProfitabilityTabV2 = ({
                 <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5 p-4 bg-slate-50/70 dark:bg-slate-800/30 border-b border-slate-100 dark:border-slate-800 text-xs">
                     <div className="p-2.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800">
                         <div className="text-[10.5px] font-bold text-slate-500 dark:text-slate-400">
-                            {isRTL ? 'إجمالي الإيرادات' : 'Total Revenue'}
+                            {isRTL ? 'إجمالي سعر العملاء' : 'Total Client Price'}
                         </div>
                         <div className="font-mono font-extrabold text-slate-900 dark:text-white mt-0.5 tabular-nums">
                             {formatKWD(summary.totalRevenue ?? 0)}
@@ -109,7 +115,7 @@ export const FinanceProfitabilityTabV2 = ({
                     </div>
                     <div className="p-2.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800">
                         <div className="text-[10.5px] font-bold text-slate-500 dark:text-slate-400">
-                            {isRTL ? 'التكلفة الفعلية' : 'Effective Cost'}
+                            {isRTL ? 'التكلفة المعتمدة' : 'Recognized Cost'}
                         </div>
                         <div className="font-mono font-extrabold text-rose-600 dark:text-rose-400 mt-0.5 tabular-nums">
                             {formatKWD(summary.totalEffectiveCost ?? summary.totalCost ?? 0)}
@@ -117,7 +123,7 @@ export const FinanceProfitabilityTabV2 = ({
                     </div>
                     <div className="p-2.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800">
                         <div className="text-[10.5px] font-bold text-slate-500 dark:text-slate-400">
-                            {isRTL ? 'صافي الربح' : 'Gross Margin'}
+                            {isRTL ? 'صافي الربح' : 'Net Profit'}
                         </div>
                         <div
                             className={`font-mono font-extrabold mt-0.5 tabular-nums ${
@@ -176,29 +182,28 @@ export const FinanceProfitabilityTabV2 = ({
                                         {isRTL ? 'أساس التسعير' : 'Pricing Basis'}
                                     </th>
                                     <th className="text-end py-2.5 px-3">
-                                        {isRTL ? 'تكلفة التعريفة' : 'Rate Card Cost'}
+                                        {isRTL ? 'التكلفة التعاقدية' : 'Standard Tariff'}
                                     </th>
                                     <th className="text-end py-2.5 px-3">
-                                        {isRTL ? 'عرض الناقل' : 'Carrier Quoted'}
+                                        {isRTL ? 'عرض الناقل' : 'Carrier Quote'}
                                     </th>
                                     <th className="text-end py-2.5 px-3">
-                                        {isRTL ? 'فاتورة الناقل' : 'Carrier Billed'}
+                                        {isRTL ? 'فاتورة الناقل' : 'Carrier Invoice'}
                                     </th>
                                     <th className="text-end py-2.5 px-3">
                                         {isRTL ? 'التباين' : 'Variance'}
                                     </th>
                                     <th className="text-end py-2.5 px-3">
-                                        {isRTL ? 'سعر البيع' : 'Revenue'}
+                                        {isRTL ? 'سعر العميل' : 'Client Price'}
                                     </th>
                                     <th className="text-end py-2.5 px-3">
-                                        {isRTL ? 'صافي الهامش' : 'Realized Margin'}
+                                        {isRTL ? 'صافي الربح' : 'Net Profit'}
                                     </th>
                                 </tr>
                             </thead>
                             <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80">
                                 {pagedItems.map((item) => {
                                     const costStatus = item.costStatus || 'UNESTIMATED';
-                                    const isUnestimated = costStatus === 'UNESTIMATED';
                                     const basisLabel = item.markupBasis || item.pricingMode || 'LEGACY';
                                     const marginVal = item.grossMargin ?? item.profit;
                                     const marginPct = item.marginPct ?? item.marginPercent;
@@ -217,22 +222,20 @@ export const FinanceProfitabilityTabV2 = ({
                                                     {item.trackingNumber}
                                                 </div>
                                                 <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate max-w-[180px]">
-                                                    {item.carrierCode} • {item.customerName || '—'}
+                                                    {getCarrierDisplayName(item.carrierCode, isRTL)} • {item.customerName || '—'}
                                                 </div>
                                             </td>
                                             <td className="py-2.5 px-3 align-middle">
                                                 <div className="flex flex-col gap-1 items-start">
                                                     <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-extrabold bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300">
-                                                        {basisLabel}
+                                                        {getPricingBasisLabel(basisLabel, isRTL)}
                                                     </span>
                                                     <span
                                                         className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold border ${
                                                             COST_STATUS_STYLES[costStatus] || COST_STATUS_STYLES.UNESTIMATED
                                                         }`}
                                                     >
-                                                        {isUnestimated
-                                                            ? isRTL ? 'بانتظار التكلفة' : 'Cost Pending'
-                                                            : costStatus}
+                                                        {getCostStatusLabel(costStatus, isRTL)}
                                                     </span>
                                                 </div>
                                             </td>
@@ -267,9 +270,9 @@ export const FinanceProfitabilityTabV2 = ({
                                                 {formatKWD(item.sellingPrice ?? item.revenue ?? 0)}
                                             </td>
                                             <td className="py-2.5 px-3 align-middle text-end">
-                                                {isUnestimated && (marginVal === null || marginVal === undefined) ? (
+                                                {costStatus === 'UNESTIMATED' && (marginVal === null || marginVal === undefined) ? (
                                                     <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-bold bg-amber-500/15 text-amber-700 dark:text-amber-300">
-                                                        {isRTL ? 'بانتظار التكلفة' : 'Cost Pending'}
+                                                        {getCostStatusLabel('UNESTIMATED', isRTL)}
                                                     </span>
                                                 ) : (
                                                     <span

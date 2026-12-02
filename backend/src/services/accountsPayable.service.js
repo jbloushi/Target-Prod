@@ -231,23 +231,47 @@ const createBill = async (billData, userId) => {
         });
 
         if (shipment) {
+          // Ledger-truth check first: sum any unbilled accrual on 2015 (or legacy 2010) for this shipment
+          let ledgerAccrued2015 = 0;
+          let ledgerAccrued2010 = 0;
+          if (typeof tx.journalEntryLine?.findMany === 'function') {
+            const glLines = await tx.journalEntryLine.findMany({
+              where: { shipmentId: shipment.id, account: { code: { in: ['2015', '2010'] } } },
+              select: { credit: true, debit: true, account: { select: { code: true } } }
+            });
+            for (const gl of glLines) {
+              const net = Number(gl.credit || 0) - Number(gl.debit || 0);
+              if (gl.account?.code === '2015') ledgerAccrued2015 += net;
+              if (gl.account?.code === '2010') ledgerAccrued2010 += net;
+            }
+          }
+
           const isUnestimated = shipment.costStatus === 'UNESTIMATED';
-          const rawAccrued = isUnestimated
+          const fallbackAccrued = isUnestimated
             ? 0
             : (shipment.carrierQuotedCost ?? shipment.rateCardCost ?? (
                 shipment.pricingSnapshot?.pricingMode !== 'SELLING_PRICE'
                   ? (shipment.costPrice ?? shipment.pricingSnapshot?.carrierRate ?? 0)
                   : 0
               ));
+
+          let accruedAccountCode = '2015';
+          let rawAccrued = fallbackAccrued;
+          if (ledgerAccrued2015 > 0.0001) {
+            rawAccrued = ledgerAccrued2015;
+            accruedAccountCode = '2015';
+          } else if (ledgerAccrued2010 > 0.0001 && Number(fallbackAccrued || 0) > 0) {
+            rawAccrued = fallbackAccrued;
+            accruedAccountCode = '2010';
+          }
+
           const accruedCost = roundDec(rawAccrued || 0);
           const shipmentCogsCode = generalLedgerService.resolveCarrierCogsAccountCode(
             shipment.carrierCode || vendor.carrierCode
           );
 
           if (accruedCost.gt(0)) {
-            // Check if pre-cutover booking posted to 2010 instead of 2015
-            let accruedAccountCode = '2015';
-            if (typeof tx.journalEntryLine?.findFirst === 'function') {
+            if (ledgerAccrued2015 <= 0.0001 && typeof tx.journalEntryLine?.findFirst === 'function') {
               const has2015Booking = await tx.journalEntryLine.findFirst({
                 where: { shipmentId: shipment.id, account: { code: '2015' }, credit: { gt: 0 } }
               });
