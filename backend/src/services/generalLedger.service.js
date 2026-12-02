@@ -148,7 +148,7 @@ const postJournalEntry = async (entryData, txClient = prisma) => {
     sumBaseCredit = sumBaseCredit.plus(baseCredit);
 
     let lineOrgId = line.organizationId || null;
-    // Corporate Accounts: Carrier AP (2010) and Cash/Bank (1010) belong to Target Logistics corporate, not client merchants
+    // Corporate Accounts: Carrier AP (2010) and Cash/Bank (1010) belong to 3PL Mawthook corporate, not client merchants
     if (account.code === '2010' || account.code === '1010' || line.accountCode === '2010' || line.accountCode === '1010') {
       lineOrgId = null;
     }
@@ -840,7 +840,7 @@ const postShipmentBookingEntry = async ({
     });
     lines.push({
       accountCode: '2015', // Accrued Carrier AP (Unbilled)
-      organizationId: null, // Carrier liabilities belong to Target Logistics corporate, not client merchant
+      organizationId: null, // Carrier liabilities belong to 3PL Mawthook corporate, not client merchant
       shipmentId,
       debit: 0,
       credit: costPrice,

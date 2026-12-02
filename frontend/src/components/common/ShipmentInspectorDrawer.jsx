@@ -81,7 +81,7 @@ export const ShipmentInspectorDrawer = ({
     const destCityLabel = destination?.city || destination?.formattedAddress || (isRTL ? 'وجهة التسليم' : 'Destination Hub');
     const consigneeName = shipment.receiver?.contactPerson || shipment.receiver?.name || (typeof shipment.destination === 'object' ? (shipment.destination?.contactPerson || shipment.destination?.name) : null) || (typeof shipment.customer === 'object' ? (shipment.customer?.name || shipment.customer?.contactPerson) : (typeof shipment.customer === 'string' ? shipment.customer : null)) || (isRTL ? 'المستلم' : 'Consignee');
     const consigneePhone = shipment.receiver?.phone || (typeof shipment.destination === 'object' ? shipment.destination?.phone : null) || (typeof shipment.customer === 'object' ? shipment.customer?.phone : (typeof shipment.phone === 'string' ? shipment.phone : null)) || '+965 9988 7766';
-    const orgName = shipment.organization?.name || shipment.org || 'Target Logistics';
+    const orgName = shipment.organization?.name || shipment.org || '3PL Mawthook';
     const serviceType = sanitizeCarrierTextForRole(shipment.serviceType || shipment.service || 'Express Air Cargo', user?.role);
     const weight = shipment.weight || shipment.package?.weight || (Array.isArray(shipment.parcels) && shipment.parcels.length > 0 ? shipment.parcels.reduce((s, p) => s + (Number(p.weight) || 0), 0) : 1);
     const pieces = shipment.pieces || shipment.package?.pieces || (Array.isArray(shipment.parcels) && shipment.parcels.length > 0 ? shipment.parcels.reduce((s, p) => s + (Number(p.quantity) || 1), 0) : 1);
@@ -139,8 +139,8 @@ export const ShipmentInspectorDrawer = ({
     const cleanPhone = consigneePhone.replace(/\D/g, '') || '96597691271';
     const waText = encodeURIComponent(
         isRTL
-            ? `مرحباً ${consigneeName}، بخصوص شحنتك رقم ${trackingNumber}. يمكنك متابعة مسار الشحنة مباشرة عبر الرابط:\nhttps://target-kw.com/track/${trackingNumber}`
-            : `Hello ${consigneeName}, regarding your shipment #${trackingNumber}. You can track its live status here:\nhttps://target-kw.com/track/${trackingNumber}`
+            ? `مرحباً ${consigneeName}، بخصوص شحنتك رقم ${trackingNumber}. يمكنك متابعة مسار الشحنة مباشرة عبر الرابط:\nhttps://3pl.mawthook.io/track/${trackingNumber}`
+            : `Hello ${consigneeName}, regarding your shipment #${trackingNumber}. You can track its live status here:\nhttps://3pl.mawthook.io/track/${trackingNumber}`
     );
 
     const carrierMeta = carrierCode ? CARRIER_INFO_MAP[carrierCode.toUpperCase()] : null;

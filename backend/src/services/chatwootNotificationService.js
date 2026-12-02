@@ -48,7 +48,7 @@ function selectNotificationTemplate(eventType, recipientRole, requestedTemplate 
 const DEFAULT_EVENT_CONTENT = {
     shipment_created: 'Shipment Created',
     pickup_scheduled: 'Driver Scheduled for Pickup',
-    received_at_hub: 'Received at Target Logistics Hub',
+    received_at_hub: 'Received at 3PL Mawthook Hub',
     verified_and_dispatched: 'Hub Verified & Dispatched to Carrier',
     payment_link_ready: 'Payment Request & Checkout Link',
     payment_confirmed: 'Payment Received & Verified',
@@ -196,8 +196,8 @@ function buildApprovedTemplateContent(templateName, context, templateParams) {
         '',
         `Track Order: ${trackingLink}`,
         '',
-        'Target Logistics',
-        'www.target-kw.com | www.instagram.com/u_target'
+        '3PL Mawthook',
+        'www.3pl.mawthook.io | www.instagram.com/u_target'
     ].join('\n');
 }
 
@@ -206,7 +206,7 @@ function buildSyncedTemplatePayload(templateName, eventType, context, target, cu
     const estDelivery = context.estimatedDeliveryDisplay || 'Scheduled';
     const statusLabel = DEFAULT_EVENT_CONTENT[eventType] || context.currentStatus || eventType || 'Shipment Update';
     const updatedAt = context.currentStatusDatetimeDisplay || formatDisplayDate(new Date(), true);
-    const trackingLink = context.publicTrackingLink || `https://target-kw.com/track/${context.trackingNumber}`;
+    const trackingLink = context.publicTrackingLink || `https://3pl.mawthook.io/track/${context.trackingNumber}`;
     const displayTracking = String(context.trackingNumber || 'TRG-SHIPMENT');
 
     if (templateName === 'shipment_confirmation_2') {
@@ -599,7 +599,7 @@ function buildPlainContent(eventType, context, target) {
 
     if (eventType === 'payment_link_ready') {
         return [
-            '*Target Logistics - Payment Request*',
+            '*3PL Mawthook - Payment Request*',
             '',
             `*Tracking Number:* _${context.trackingNumber}_`,
             `*Amount Due:* *${context.amountDue}*`,
@@ -617,7 +617,7 @@ function buildPlainContent(eventType, context, target) {
 
     if (eventType === 'payment_confirmed') {
         return [
-            '*Target Logistics - Payment Confirmed*',
+            '*3PL Mawthook - Payment Confirmed*',
             '',
             `*Tracking Number:* _${context.trackingNumber}_`,
             `*Amount Paid:* *${context.amountDue}*`,
@@ -1854,7 +1854,7 @@ class ChatwootNotificationService {
         const messagePayload = {
             message_type: 'outgoing',
             private: false,
-            content: 'Your Target Logistics login verification code.',
+            content: 'Your 3PL Mawthook login verification code.',
             template_params: {
                 name: 'otptargetlogin',
                 category: 'AUTHENTICATION',

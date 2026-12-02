@@ -90,13 +90,13 @@ export const LoginPage = () => {
           <div>
             <Link to="/" className="inline-block">
               <img 
-                src="/images/target-logo.png" 
-                alt="Target Logistics" 
+                src="/images/mawthook-logo.svg" 
+                alt="3PL Mawthook" 
                 className="h-10 sm:h-11 w-auto object-contain dark:hidden" 
               />
               <img 
-                src="/images/target-logo-white.png" 
-                alt="Target Logistics" 
+                src="/images/mawthook-logo-white.svg" 
+                alt="3PL Mawthook" 
                 className="h-10 sm:h-11 w-auto object-contain hidden dark:block" 
               />
             </Link>
@@ -401,8 +401,8 @@ export const LoginPage = () => {
         {/* Top Floating Badge */}
         <div className="relative z-10 flex items-center justify-between">
           <img 
-            src="/images/target-logo-white.png" 
-            alt="Target Logistics" 
+            src="/images/mawthook-logo-white.svg" 
+            alt="3PL Mawthook" 
             className="h-8 w-auto object-contain opacity-95" 
           />
           <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-slate-900/60 backdrop-blur-md text-white font-bold text-xs border border-white/15">

@@ -12,7 +12,7 @@ describe('WhatsApp log message copy', () => {
             payloadJson: {
                 content,
                 template_params: {
-                    parameters: ['Bill #47251', '21 October 2026', 'AMIRA ALOTAIBI', '966533309338', 'https://target-kw.com/track/TRK-38290497081']
+                    parameters: ['Bill #47251', '21 October 2026', 'AMIRA ALOTAIBI', '966533309338', 'https://3pl.mawthook.io/track/TRK-38290497081']
                 }
             }
         };
@@ -28,7 +28,7 @@ describe('WhatsApp log message copy', () => {
             recipientPhone: '+96555757585',
             payloadJson: {
                 template_params: {
-                    parameters: ['Bill #47251', '21 October 2026', 'AMIRA ALOTAIBI', '966533309338', 'https://target-kw.com/track/TRK-38290497081']
+                    parameters: ['Bill #47251', '21 October 2026', 'AMIRA ALOTAIBI', '966533309338', 'https://3pl.mawthook.io/track/TRK-38290497081']
                 }
             }
         };

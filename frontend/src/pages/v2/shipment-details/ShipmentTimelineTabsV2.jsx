@@ -100,8 +100,8 @@ export const ShipmentTimelineTabsV2 = ({
                 rawDescription: displayDescription,
                 locationText,
                 carrierSource: showCarrier
-                    ? (evt.source || (isInternalShipment ? 'Target Hub' : (shipment?.carrierCode || 'Carrier')))
-                    : (isRTL ? 'تارجت لوجستكس' : MASKED_CARRIER_LABEL),
+                    ? (evt.source || (isInternalShipment ? '3PL Mawthook Hub' : (shipment?.carrierCode || 'Carrier')))
+                    : (isRTL ? '3PL موثوق' : MASKED_CARRIER_LABEL),
                 timezoneOffset: evt.timezoneOffset || '',
                 collapsedCount: evt.collapsedCount || 1,
                 pod: evt.pod || null,

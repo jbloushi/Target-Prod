@@ -70,7 +70,7 @@ class FedexAdapter extends CarrierAdapter {
             trackingId: trackingNumber,
             carrierShipmentId: trackingNumber,
             carrier: 'FEDEX',
-            labelUrl: `https://api.target-kw.com/labels/${trackingNumber}.pdf`,
+            labelUrl: `https://3pl.mawthook.io/labels/${trackingNumber}.pdf`,
             timestamp: new Date().toISOString()
         };
     }

@@ -149,7 +149,7 @@ class SallaIntegrationService {
     }
 
     /**
-     * Builds a native Target Logistics Shipment, dispatches to LogesTechs (OTE),
+     * Builds a native 3PL Mawthook Shipment, dispatches to LogesTechs (OTE),
      * triggers WhatsApp notification, and attaches Target tracking to Salla.
      */
     async forwardOrderToLogesTechs(sallaOrder, merchantId = null) {
@@ -183,12 +183,12 @@ class SallaIntegrationService {
         logger.info(`[SallaIntegration] Creating native Target Shipment #${targetTrackingNumber} for Salla Order #${invoiceNumber}...`);
 
         const originAddress = {
-            company: 'Target Logistics Fulfillment',
+            company: '3PL Mawthook Fulfillment',
             contactPerson: 'Target Operations',
             phone: process.env.SUPPORT_WHATSAPP_PHONE || '96597691271',
             city: 'Kuwait City',
             countryCode: 'KW',
-            streetLines: ['Target Logistics Central Warehouse']
+            streetLines: ['3PL Mawthook Central Warehouse']
         };
 
         const destinationAddress = {
@@ -238,7 +238,7 @@ class SallaIntegrationService {
                 codStatus: isCod ? 'pending' : null,
                 history: [{
                     status: 'booked',
-                    description: `Order #${invoiceNumber} received from Salla store and booked with Target Logistics`,
+                    description: `Order #${invoiceNumber} received from Salla store and booked with 3PL Mawthook`,
                     timestamp: new Date().toISOString(),
                     location: originAddress
                 }]
@@ -302,12 +302,12 @@ class SallaIntegrationService {
             const token = await this.getValidAccessToken(merchantId);
             if (token) {
                 try {
-                    const targetTrackingUrl = `https://target-kw.com/track/${targetTrackingNumber}`;
+                    const targetTrackingUrl = `https://3pl.mawthook.io/track/${targetTrackingNumber}`;
                     await axios.post(`${SALLA_API_BASE}/orders/${invoiceNumber}/shipments`, {
                         shipment_type: 'standard',
                         tracking_number: targetTrackingNumber,
                         tracking_link: targetTrackingUrl,
-                        shipping_company: 'Target Logistics'
+                        shipping_company: '3PL Mawthook'
                     }, {
                         headers: {
                             'Authorization': `Bearer ${token}`,
@@ -441,12 +441,12 @@ class SallaIntegrationService {
                 try {
                     // 1. Update Shipment / Tracking Barcode if present
                     if (barcode) {
-                        const trackingLink = `https://target-kw.com/track/${barcode}`;
+                        const trackingLink = `https://3pl.mawthook.io/track/${barcode}`;
                         await axios.post(`${SALLA_API_BASE}/orders/${sallaOrderId}/shipments`, {
                             shipment_type: 'standard',
                             tracking_number: barcode,
                             tracking_link: trackingLink,
-                            shipping_company: 'Target Logistics'
+                            shipping_company: '3PL Mawthook'
                         }, {
                             headers: { 'Authorization': `Bearer ${token}`, 'Content-Type': 'application/json' }
                         }).catch(() => {}); // Ignore if shipment already exists

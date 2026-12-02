@@ -7,7 +7,7 @@ let cachedLogoBase64 = null;
 export const getLogoBase64 = async () => {
     if (cachedLogoBase64) return cachedLogoBase64;
     try {
-        const response = await fetch('/images/target-logo.png');
+        return null; // Vector text header used for 3PL Mawthook
         if (!response.ok) return null;
         const blob = await response.blob();
         return new Promise((resolve) => {
@@ -112,18 +112,18 @@ export const generateWaybillPDF = async (request) => {
             doc.setFontSize(16);
             doc.setFont('helvetica', 'bold');
             doc.setTextColor(primaryColor[0], primaryColor[1], primaryColor[2]);
-            doc.text('TARGET LOGISTICS', 55, 20);
+            doc.text('3PL MAWTHOOK', 55, 20);
         } catch {
             doc.setFontSize(22);
             doc.setFont('helvetica', 'bold');
             doc.setTextColor(primaryColor[0], primaryColor[1], primaryColor[2]);
-            doc.text('TARGET LOGISTICS', 15, 20);
+            doc.text('3PL MAWTHOOK', 15, 20);
         }
     } else {
         doc.setFontSize(22);
         doc.setFont('helvetica', 'bold');
         doc.setTextColor(primaryColor[0], primaryColor[1], primaryColor[2]);
-        doc.text('TARGET LOGISTICS', 15, 20);
+        doc.text('3PL MAWTHOOK', 15, 20);
     }
 
     doc.setFontSize(18);
@@ -275,7 +275,7 @@ export const generateWaybillPDF = async (request) => {
     // Footer
     doc.setFontSize(8);
     doc.setTextColor(150, 150, 150);
-    doc.text('© TARGET LOGISTICS HUB - OFFICIAL SHIPMENT DOCUMENT', pageWidth / 2, pageHeight - 10, { align: 'center' });
+    doc.text('© 3PL MAWTHOOK HUB - OFFICIAL SHIPMENT DOCUMENT', pageWidth / 2, pageHeight - 10, { align: 'center' });
 
     // Open Printer
     const pdfBlobUrl = doc.output('bloburl');
@@ -308,18 +308,18 @@ export const generateAccountStatementPDF = async (statement) => {
             doc.setFontSize(16);
             doc.setFont('helvetica', 'bold');
             doc.setTextColor(primaryColor[0], primaryColor[1], primaryColor[2]);
-            doc.text('TARGET LOGISTICS', 55, 20);
+            doc.text('3PL MAWTHOOK', 55, 20);
         } catch {
             doc.setFontSize(20);
             doc.setFont('helvetica', 'bold');
             doc.setTextColor(primaryColor[0], primaryColor[1], primaryColor[2]);
-            doc.text('TARGET LOGISTICS', 15, 20);
+            doc.text('3PL MAWTHOOK', 15, 20);
         }
     } else {
         doc.setFontSize(20);
         doc.setFont('helvetica', 'bold');
         doc.setTextColor(primaryColor[0], primaryColor[1], primaryColor[2]);
-        doc.text('TARGET LOGISTICS', 15, 20);
+        doc.text('3PL MAWTHOOK', 15, 20);
     }
 
     doc.setFontSize(16);
@@ -418,7 +418,7 @@ export const generateAccountStatementPDF = async (statement) => {
             doc.setFontSize(7.5);
             doc.setTextColor(150, 150, 150);
             doc.text(`Page ${pageNum}`, pageWidth - 15, pageHeight - 10, { align: 'right' });
-            doc.text('© TARGET LOGISTICS HUB - OFFICIAL STATEMENT OF ACCOUNT', 15, pageHeight - 10);
+            doc.text('© 3PL MAWTHOOK HUB - OFFICIAL STATEMENT OF ACCOUNT', 15, pageHeight - 10);
         }
     });
 
@@ -431,7 +431,7 @@ export const generateAccountStatementPDF = async (statement) => {
         doc.text('PAYMENT & REMITTANCE INSTRUCTIONS:', 15, finalY);
         doc.setFont('helvetica', 'normal');
         doc.text('Please quote your Organization Code on all wire transfers or bank deposits.', 15, finalY + 5);
-        doc.text('Bank: National Bank of Kuwait (NBK) | Account: Target Logistics Co.', 15, finalY + 10);
+        doc.text('Bank: National Bank of Kuwait (NBK) | Account: 3PL Mawthook Co.', 15, finalY + 10);
     }
 
     const safeFilename = `${(orgName || 'Account').replace(/[^a-zA-Z0-9_-]/g, '_')}_Statement_${new Date().toISOString().slice(0, 10)}.pdf`;
@@ -486,18 +486,18 @@ export const generateInvoicePDF = async (invoice) => {
             doc.setFontSize(16);
             doc.setFont('helvetica', 'bold');
             doc.setTextColor(primaryColor[0], primaryColor[1], primaryColor[2]);
-            doc.text('TARGET LOGISTICS', 55, 20);
+            doc.text('3PL MAWTHOOK', 55, 20);
         } catch {
             doc.setFontSize(22);
             doc.setFont('helvetica', 'bold');
             doc.setTextColor(primaryColor[0], primaryColor[1], primaryColor[2]);
-            doc.text('TARGET LOGISTICS', 15, 20);
+            doc.text('3PL MAWTHOOK', 15, 20);
         }
     } else {
         doc.setFontSize(22);
         doc.setFont('helvetica', 'bold');
         doc.setTextColor(primaryColor[0], primaryColor[1], primaryColor[2]);
-        doc.text('TARGET LOGISTICS', 15, 20);
+        doc.text('3PL MAWTHOOK', 15, 20);
     }
 
     doc.setFontSize(14);
@@ -594,12 +594,12 @@ export const generateInvoicePDF = async (invoice) => {
         doc.text('PAYMENT INSTRUCTIONS:', 15, finalY);
         doc.setFont('helvetica', 'normal');
         doc.text(`Please quote invoice ${invoiceNum} on all bank transfers or K-Net payments.`, 15, finalY + 5);
-        doc.text('Bank: National Bank of Kuwait (NBK) | Account: Target Logistics Services W.L.L.', 15, finalY + 10);
+        doc.text('Bank: National Bank of Kuwait (NBK) | Account: 3PL Mawthook Services W.L.L.', 15, finalY + 10);
     }
 
     doc.setFontSize(8);
     doc.setTextColor(150, 150, 150);
-    doc.text('© TARGET LOGISTICS HUB - OFFICIAL TAX INVOICE', pageWidth / 2, pageHeight - 10, { align: 'center' });
+    doc.text('© 3PL MAWTHOOK HUB - OFFICIAL TAX INVOICE', pageWidth / 2, pageHeight - 10, { align: 'center' });
 
     const safeFilename = `${invoiceNum.replace(/[^a-zA-Z0-9_-]/g, '_')}.pdf`;
     try {
@@ -646,18 +646,18 @@ export const generateCarrierManifestPDF = async (manifest) => {
             doc.setFontSize(16);
             doc.setFont('helvetica', 'bold');
             doc.setTextColor(primaryColor[0], primaryColor[1], primaryColor[2]);
-            doc.text('TARGET LOGISTICS HUB', 54, 18);
+            doc.text('3PL MAWTHOOK HUB', 54, 18);
         } catch {
             doc.setFontSize(18);
             doc.setFont('helvetica', 'bold');
             doc.setTextColor(primaryColor[0], primaryColor[1], primaryColor[2]);
-            doc.text('TARGET LOGISTICS HUB', 14, 18);
+            doc.text('3PL MAWTHOOK HUB', 14, 18);
         }
     } else {
         doc.setFontSize(18);
         doc.setFont('helvetica', 'bold');
         doc.setTextColor(primaryColor[0], primaryColor[1], primaryColor[2]);
-        doc.text('TARGET LOGISTICS HUB', 14, 18);
+        doc.text('3PL MAWTHOOK HUB', 14, 18);
     }
 
     doc.setFontSize(15);
@@ -751,7 +751,7 @@ export const generateCarrierManifestPDF = async (manifest) => {
 
     doc.setFontSize(7);
     doc.setTextColor(150, 150, 150);
-    doc.text('© TARGET LOGISTICS HUB - OFFICIAL CARRIER HANDOVER MANIFEST', pageWidth / 2, pageHeight - 6, { align: 'center' });
+    doc.text('© 3PL MAWTHOOK HUB - OFFICIAL CARRIER HANDOVER MANIFEST', pageWidth / 2, pageHeight - 6, { align: 'center' });
 
     const pdfBlobUrl = doc.output('bloburl');
     window.open(pdfBlobUrl, '_blank');
@@ -795,18 +795,18 @@ export const generateCommercialInvoicePDF = async (request) => {
             doc.setFontSize(16);
             doc.setFont('helvetica', 'bold');
             doc.setTextColor(primaryColor[0], primaryColor[1], primaryColor[2]);
-            doc.text('TARGET LOGISTICS', 55, 20);
+            doc.text('3PL MAWTHOOK', 55, 20);
         } catch {
             doc.setFontSize(20);
             doc.setFont('helvetica', 'bold');
             doc.setTextColor(primaryColor[0], primaryColor[1], primaryColor[2]);
-            doc.text('TARGET LOGISTICS', 15, 20);
+            doc.text('3PL MAWTHOOK', 15, 20);
         }
     } else {
         doc.setFontSize(20);
         doc.setFont('helvetica', 'bold');
         doc.setTextColor(primaryColor[0], primaryColor[1], primaryColor[2]);
-        doc.text('TARGET LOGISTICS', 15, 20);
+        doc.text('3PL MAWTHOOK', 15, 20);
     }
 
     doc.setFontSize(16);
@@ -950,7 +950,7 @@ export const generateCommercialInvoicePDF = async (request) => {
 
     doc.setFontSize(7.5);
     doc.setTextColor(150, 150, 150);
-    doc.text('© TARGET LOGISTICS HUB - OFFICIAL COMMERCIAL CUSTOMS DOCUMENT', pageWidth / 2, pageHeight - 8, { align: 'center' });
+    doc.text('© 3PL MAWTHOOK HUB - OFFICIAL COMMERCIAL CUSTOMS DOCUMENT', pageWidth / 2, pageHeight - 8, { align: 'center' });
 
     const pdfBlobUrl = doc.output('bloburl');
     window.open(pdfBlobUrl, '_blank');

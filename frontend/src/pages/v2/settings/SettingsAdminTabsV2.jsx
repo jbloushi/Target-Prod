@@ -334,7 +334,7 @@ export const SettingsRoutingTabV2 = ({ isRTL }) => {
                     {isRTL ? 'مسارات وبوابات النقل النشطة' : 'Active Multi-Carrier Gateways'}
                 </h2>
                 <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                    {isRTL ? 'شركات النقل المعتمدة ضمن شبكة تارجت.' : 'Authorized transport backbones connected to the Target Logistics Global operating network.'}
+                    {isRTL ? 'شركات النقل المعتمدة ضمن شبكة تارجت.' : 'Authorized transport backbones connected to the 3PL Mawthook Global operating network.'}
                 </p>
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">

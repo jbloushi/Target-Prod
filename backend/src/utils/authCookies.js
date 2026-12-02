@@ -53,8 +53,8 @@ function getTrustedBrowserOrigins() {
         .filter(Boolean)
         .flatMap((value) => value.split(','));
     const canonical = [
-        'https://target-kw.com',
-        'https://www.target-kw.com',
+        'https://3pl.mawthook.io',
+        'https://3pl.mawthook.io',
         'https://target-logistics.com',
         'https://www.target-logistics.com'
     ];

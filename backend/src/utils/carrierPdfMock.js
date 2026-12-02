@@ -88,7 +88,7 @@ function generateCarrierAwbPdf(shipment, carrierName = 'DHL Express') {
     const totalWeight = parcels.reduce((sum, p) => sum + (Number(p.weight) || 0), 0) || Number(shipment.weight || 1.0);
     const totalPieces = parcels.reduce((sum, p) => sum + (Number(p.quantity) || 1), 0) || Number(shipment.pieces || 1);
 
-    const senderName = escapePdfText(sender.name || sender.company || sender.contactPerson || 'Target Logistics Shipper');
+    const senderName = escapePdfText(sender.name || sender.company || sender.contactPerson || '3PL Mawthook Shipper');
     const senderPhone = escapePdfText(sender.phone || 'N/A');
     const senderAddr = escapePdfText(`${sender.city || 'Kuwait City'}, ${sender.countryCode || 'KW'}`);
 
@@ -100,7 +100,7 @@ function generateCarrierAwbPdf(shipment, carrierName = 'DHL Express') {
     const destCode = escapePdfText(receiver.countryCode || (isInternal ? 'KW' : 'SA'));
 
     const bannerColor = isInternal ? '0.75 0.1 0.1 rg' : (isDhl ? '1.0 0.8 0.0 rg' : '0.1 0.2 0.4 rg');
-    const bannerTitle = isInternal ? 'TARGET LOGISTICS' : (isDhl ? 'DHL EXPRESS' : escapePdfText(carrierName.toUpperCase()));
+    const bannerTitle = isInternal ? '3PL MAWTHOOK' : (isDhl ? 'DHL EXPRESS' : escapePdfText(carrierName.toUpperCase()));
     const bannerSubtitle = isInternal ? 'DOMESTIC EXPRESS WAYBILL / LABEL' : 'AIR WAYBILL / TRANSPORT LABEL';
     const serviceTitle = isInternal ? 'Service: TARGET EXPRESS (DOM)  |  Hub: KUWAIT DOMESTIC (KWI)' : (isDhl ? `Service: EXPRESS WORLDWIDE (${escapePdfText(shipment.serviceCode || 'P')})  |  Gateway: KWI-${destCode}` : `Service: EXPRESS PRIORITY  |  Gateway: KWI-${destCode}`);
     const codText = shipment.codAmount ? `   |   COD Amount: ${Number(shipment.codAmount).toFixed(3)} ${escapePdfText(shipment.codCurrency || 'KWD')}` : '';
@@ -148,7 +148,7 @@ function generateCarrierAwbPdf(shipment, carrierName = 'DHL Express') {
         `/F2 8 Tf 265 0 Td (Tel: ${receiverPhone}) Tj`,
         `/F2 8 Tf -265 -14 Td (${senderAddr}) Tj`,
         `/F2 8 Tf 265 0 Td (${receiverAddr}) Tj`,
-        `/F2 8 Tf -265 -14 Td (Account: ${escapePdfText(shipment.origin?.shipperAccount || 'TARGET-KW')}) Tj`,
+        `/F2 8 Tf -265 -14 Td (Account: ${escapePdfText(shipment.origin?.shipperAccount || '3PL Mawthook')}) Tj`,
         `/F2 8 Tf 265 0 Td (Terms: ${isInternal ? 'DOMESTIC DELIVERY' : 'DAP / Duty Unpaid'}) Tj`,
         'ET',
 
@@ -169,8 +169,8 @@ function generateCarrierAwbPdf(shipment, carrierName = 'DHL Express') {
         '0.8 0.8 0.8 RG 0.5 w 40 400 515 0 re s',
         'Q',
         'BT',
-        `/F2 7 Tf 50 385 Td (Official Transport Waybill document generated via Target Logistics Gateway - www.target-kw.com) Tj`,
-        `/F2 7 Tf 0 -10 Td (Carrier liability is strictly subject to Target Logistics Conditions of Carriage.) Tj`,
+        `/F2 7 Tf 50 385 Td (Official Transport Waybill document generated via 3PL Mawthook Gateway - www.3pl.mawthook.io) Tj`,
+        `/F2 7 Tf 0 -10 Td (Carrier liability is strictly subject to 3PL Mawthook Conditions of Carriage.) Tj`,
         'ET'
     ];
 
@@ -282,7 +282,7 @@ function generateCarrierInvoicePdf(shipment, carrierName = 'DHL Express') {
         'BT',
         `/F1 11 Tf 50 410 Td (TOTAL DECLARED CUSTOMS VALUE:  ${totalAmount} ${currency}) Tj`,
         `/F2 8 Tf 0 -18 Td (I declare that the information in this invoice is true and correct and represents genuine commercial value.) Tj`,
-        `/F1 8 Tf 0 -14 Td (Authorized Signatory: Target Logistics International Clearance Operations) Tj`,
+        `/F1 8 Tf 0 -14 Td (Authorized Signatory: 3PL Mawthook International Clearance Operations) Tj`,
         'ET'
     );
 
@@ -411,7 +411,7 @@ function generateTargetShipmentReceiptPdf(shipment, carrierName = 'Target Expres
         `/F2 8 Tf 405 ${chargeY - 23} Td (Balance: ${remainingBalance.toFixed(3)} ${currency}) Tj`,
         'ET',
         'BT',
-        ...(isInternal ? [`/F2 8 Tf 58 ${chargeY - 40} Td (CONFIDENTIAL - INTERNAL STAFF / ACCOUNTING USE ONLY) Tj`] : [`/F2 8 Tf 58 ${chargeY - 40} Td (Customer receipt issued by Target Logistics Kuwait) Tj`]),
+        ...(isInternal ? [`/F2 8 Tf 58 ${chargeY - 40} Td (CONFIDENTIAL - INTERNAL STAFF / ACCOUNTING USE ONLY) Tj`] : [`/F2 8 Tf 58 ${chargeY - 40} Td (Customer receipt issued by 3PL Mawthook Kuwait) Tj`]),
         'ET'
     );
 

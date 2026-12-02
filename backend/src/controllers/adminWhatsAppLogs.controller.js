@@ -405,7 +405,7 @@ async function getMetaTemplates(req, res) {
 
 /**
  * POST /api/admin/whatsapp/sync-telemetry
- * Pull recent delivery lifecycle telemetry (sent, delivered, read) from msg.target-kw.com
+ * Pull recent delivery lifecycle telemetry (sent, delivered, read) from msg.3pl.mawthook.io
  * and sync them into Prisma shipmentNotificationLog records.
  */
 async function syncMicroserviceTelemetry(req, res) {
@@ -413,7 +413,7 @@ async function syncMicroserviceTelemetry(req, res) {
         const { getSystemSettings } = require('../services/systemSettings.service');
         const axios = require('axios');
         const settings = getSystemSettings()?.whatsapp || {};
-        const serviceUrl = String(settings.serviceUrl || 'https://msg.target-kw.com').replace(/\/+$/, '');
+        const serviceUrl = String(settings.serviceUrl || 'https://msg.3pl.mawthook.io').replace(/\/+$/, '');
         const adminToken = process.env.ADMIN_TOKEN || 'target-admin-secret-token-2026';
 
         let microMessages = [];

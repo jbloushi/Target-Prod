@@ -205,8 +205,8 @@ export const PublicTrackingLandingPage = () => {
 
   const handleShareWhatsApp = () => {
     if (!shipment?.trackingNumber) return;
-    const url = window.location.origin ? `${window.location.origin}/track/${shipment.trackingNumber}` : `https://target-kw.com/track/${shipment.trackingNumber}`;
-    const text = encodeURIComponent(`Track your shipment #${shipment.trackingNumber} with Target Logistics: ${url}`);
+    const url = window.location.origin ? `${window.location.origin}/track/${shipment.trackingNumber}` : `https://3pl.mawthook.io/track/${shipment.trackingNumber}`;
+    const text = encodeURIComponent(`Track your shipment #${shipment.trackingNumber} with 3PL Mawthook: ${url}`);
     window.open(`https://wa.me/?text=${text}`, '_blank');
   };
 
@@ -679,7 +679,7 @@ export const PublicTrackingLandingPage = () => {
                                 <LocationLabel location={evt.normalizedLocation || evt.location} className="text-xs text-base-content/60" />
                                 {evt.source && (
                                   <span className="badge badge-xs badge-ghost text-[10px]">
-                                    {evt.source === 'carrier' ? 'Carrier Network' : 'Target Hub'}
+                                    {evt.source === 'carrier' ? 'Carrier Network' : '3PL Mawthook Hub'}
                                   </span>
                                 )}
                               </div>
@@ -723,7 +723,7 @@ export const PublicTrackingLandingPage = () => {
                                   </td>
                                   <td>
                                     <span className="badge badge-xs badge-neutral">
-                                      {evt.source === 'carrier' ? 'Carrier Network' : 'Target Hub'}
+                                      {evt.source === 'carrier' ? 'Carrier Network' : '3PL Mawthook Hub'}
                                     </span>
                                   </td>
                                   <td>
@@ -791,7 +791,7 @@ export const PublicTrackingLandingPage = () => {
           <Link to="/privacy" className="link link-hover">Privacy Policy</Link>
           <Link to="/terms" className="link link-hover">Terms of Service</Link>
         </div>
-        <p>© 2026 Target Logistics Global Express W.L.L. All Rights Reserved. State of Kuwait.</p>
+        <p>© 2026 3PL Mawthook Global Express W.L.L. All Rights Reserved. State of Kuwait.</p>
       </footer>
     </div>
   );

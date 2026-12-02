@@ -1019,7 +1019,7 @@ const FinanceReports = ({ ledger = [], shipments = [], organizations = [], onOpe
                                         {lang === 'ar' ? 'معاينة الإشعار الفعلي:' : 'Live Message Preview:'}
                                     </div>
                                     <div className="bg-base-200/50 border border-base-300 rounded-xl p-3 font-mono text-[11px] whitespace-pre-line max-h-36 overflow-y-auto">
-                                        {`📋 TARGET LOGISTICS - ACCOUNT STATEMENT\n` +
+                                        {`📋 3PL MAWTHOOK - ACCOUNT STATEMENT\n` +
                                          `👤 Contact: ${customRecipientName || 'Valued Partner'}\n` +
                                          `🏢 Account: ${selectedOrgForWhatsapp?.name || ''}\n` +
                                          `📱 Phone: ${customRecipientPhone || '—'}\n` +

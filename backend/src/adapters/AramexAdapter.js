@@ -73,7 +73,7 @@ class AramexAdapter {
         const contactName = party.contactPerson || party.name || party.fullName || party.company || 'Customer';
         const companyName = party.company || contactName;
         const phone = party.phone || party.phoneNumber || '+96500000000';
-        const email = party.email || party.customer?.email || 'noreply@target-kw.com';
+        const email = party.email || party.customer?.email || 'noreply@3pl.mawthook.io';
 
         const out = {
             Reference1: party.reference || '',
@@ -271,7 +271,7 @@ class AramexAdapter {
                 trackingId: trackingNumber,
                 carrierShipmentId: trackingNumber,
                 carrier: 'ARAMEX',
-                labelUrl: `https://api.target-kw.com/labels/${trackingNumber}.pdf`,
+                labelUrl: `https://3pl.mawthook.io/labels/${trackingNumber}.pdf`,
                 bookingReference: `REF-${Date.now()}`,
                 timestamp: new Date().toISOString()
             };

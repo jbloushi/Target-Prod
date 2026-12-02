@@ -203,7 +203,7 @@ export const SupportCenterPage = () => {
                                 <span className="material-symbols-outlined text-3xl">support_agent</span>
                             </div>
                             <h3 className="font-black text-base text-base-content mb-1">
-                                {isRTL ? 'مركز دعم العملاء الموحد' : 'Target Logistics Support Center'}
+                                {isRTL ? 'مركز دعم العملاء الموحد' : '3PL Mawthook Support Center'}
                             </h3>
                             <p className="text-xs text-base-content/60 max-w-sm mb-6">
                                 {isRTL

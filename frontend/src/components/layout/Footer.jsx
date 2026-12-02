@@ -13,8 +13,8 @@ const Footer = ({ compact = false }) => {
       <footer className="bg-base-100 border-t border-base-200 py-4 px-6 mt-auto">
         <div className="max-w-7xl mx-auto flex flex-col md:flex-row justify-between items-center gap-3">
           <div className="flex items-center gap-2">
-            <img src="/images/target-logo.png" alt="Target Logistics" className="h-6 w-auto object-contain dark:hidden" />
-            <img src="/images/target-logo-white.png" alt="Target Logistics" className="h-6 w-auto object-contain hidden dark:block" />
+            <img src="/images/mawthook-logo.svg" alt="3PL Mawthook" className="h-6 w-auto object-contain dark:hidden" />
+            <img src="/images/mawthook-logo-white.svg" alt="3PL Mawthook" className="h-6 w-auto object-contain hidden dark:block" />
           </div>
 
           <div className="flex flex-wrap items-center gap-4 text-xs font-semibold text-base-content/60">
@@ -25,7 +25,7 @@ const Footer = ({ compact = false }) => {
           </div>
 
           <div className="text-xs text-base-content/50 font-medium">
-            © {currentYear} Target Logistics Global.
+            © {currentYear} 3PL Mawthook Global.
           </div>
         </div>
       </footer>
@@ -38,8 +38,8 @@ const Footer = ({ compact = false }) => {
         <div className="grid grid-cols-1 md:grid-cols-5 gap-8">
           <div className="md:col-span-2 space-y-3">
             <div className="flex items-center gap-2">
-              <img src="/images/target-logo.png" alt="Target Logistics" className="h-8 w-auto object-contain dark:hidden" />
-              <img src="/images/target-logo-white.png" alt="Target Logistics" className="h-8 w-auto object-contain hidden dark:block" />
+              <img src="/images/mawthook-logo.svg" alt="3PL Mawthook" className="h-8 w-auto object-contain dark:hidden" />
+              <img src="/images/mawthook-logo-white.svg" alt="3PL Mawthook" className="h-8 w-auto object-contain hidden dark:block" />
             </div>
             <p className="text-xs text-base-content/60 leading-relaxed max-w-sm">
               State-of-the-art multi-carrier freight management, express GCC road transport, and certified IATA Dangerous Goods handling. Operating across Kuwait and worldwide.
@@ -108,7 +108,7 @@ const Footer = ({ compact = false }) => {
         </div>
 
         <div className="border-t border-base-200 pt-6 flex flex-col sm:flex-row justify-between items-center gap-3 text-xs text-base-content/50">
-          <div>© {currentYear} Target Logistics Global. All rights reserved. State of Kuwait.</div>
+          <div>© {currentYear} 3PL Mawthook Global. All rights reserved. State of Kuwait.</div>
           <div className="flex gap-4">
             <Link to="/privacy" className="hover:underline">Privacy</Link>
             <Link to="/terms" className="hover:underline">Terms</Link>

@@ -58,7 +58,7 @@ const AnimatedCounter = ({ value = 0, duration = 800 }) => {
 const resolveCarrierInfo = (shipment, isRTL = false, canSeeCarrier = true) => {
     if (!canSeeCarrier) {
         return {
-            name: isRTL ? 'تارجت لوجستكس' : 'Target Logistics',
+            name: isRTL ? '3PL موثوق' : '3PL Mawthook',
             dotClass: 'bg-primary'
         };
     }

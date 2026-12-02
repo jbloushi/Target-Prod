@@ -538,7 +538,7 @@ class ShipmentBookingService {
                 try {
                     const { generateTargetShipmentReceiptPdf } = require('../utils/carrierPdfMock');
                     const targetReceiptCarrierName = ['INTERNAL', 'MANUAL'].includes(String(carrierCode).toUpperCase())
-                        ? 'Target Logistics'
+                        ? '3PL Mawthook'
                         : (carrierCode === 'DGR' ? 'DHL Express' : (carrierCode === 'SMSA' ? 'SMSA Express' : carrierCode));
                     const receiptBase64 = generateTargetShipmentReceiptPdf(
                         { ...freshShipment, dhlTrackingNumber: carrierTrackingNumber, carrierShipmentId },
@@ -742,7 +742,7 @@ class ShipmentBookingService {
             try {
                 const { generateAndStoreInternalShipmentReceipt } = require('./internalShipmentReceipt.service');
                 const internalCarrierName = ['INTERNAL', 'MANUAL'].includes(String(carrierCode).toUpperCase())
-                    ? 'Target Logistics'
+                    ? '3PL Mawthook'
                     : (carrierCode === 'DGR' ? 'DHL Express' : (carrierCode === 'SMSA' ? 'SMSA Express' : carrierCode));
                 await generateAndStoreInternalShipmentReceipt(
                     { ...finalizedShipment, dhlTrackingNumber: carrierTrackingNumber, carrierShipmentId },

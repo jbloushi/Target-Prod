@@ -36,7 +36,7 @@ class OttuPaymentService {
         const payableCurrency = currency || shipment.currency || 'KWD';
         const trackingNumber = shipment.trackingNumber;
 
-        const baseUrl = String(config.publicTrackingBaseUrl || config.frontendUrl || 'https://target-kw.com').replace(/\/+$/, '');
+        const baseUrl = String(config.publicTrackingBaseUrl || config.frontendUrl || 'https://3pl.mawthook.io').replace(/\/+$/, '');
         const backendUrl = String(process.env.BACKEND_PUBLIC_URL || baseUrl).replace(/\/+$/, '');
         const fallbackUrl = `${baseUrl}/pay/${encodeURIComponent(trackingNumber)}`;
 
@@ -55,7 +55,7 @@ class OttuPaymentService {
 
         const cleanPhone = String(customerPhone || shipment.destination?.phone || shipment.customerPhone || '').replace(/\D/g, '');
         const cleanName = customerName || shipment.destination?.contactPerson || shipment.destination?.name || shipment.customerName || 'Valued Customer';
-        const cleanEmail = customerEmail || shipment.destination?.email || shipment.customerEmail || 'orders@target-kw.com';
+        const cleanEmail = customerEmail || shipment.destination?.email || shipment.customerEmail || 'orders@3pl.mawthook.io';
 
         const endpoint = `https://${ottuConfig.domain}/b/checkout/v1/pymt-txn`;
         const payload = {

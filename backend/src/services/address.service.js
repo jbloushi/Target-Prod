@@ -55,7 +55,7 @@ class AddressService {
                     limit: 7
                 },
                 headers: {
-                    'User-Agent': 'TargetLogistics/1.0 (support@target-kw.com)'
+                    'User-Agent': 'TargetLogistics/1.0 (support@3pl.mawthook.io)'
                 },
                 timeout: 5000
             });
@@ -227,7 +227,7 @@ class AddressService {
                         addressdetails: 1
                     },
                     headers: {
-                        'User-Agent': 'TargetLogistics/1.0 (support@target-kw.com)'
+                        'User-Agent': 'TargetLogistics/1.0 (support@3pl.mawthook.io)'
                     },
                     timeout: 5000
                 });

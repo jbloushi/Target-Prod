@@ -88,8 +88,8 @@ export const PublicReturnPortalPage = () => {
       <header className="navbar bg-base-100 border-b border-base-200 px-4 sm:px-8 py-3 sticky top-0 z-40 shadow-sm">
         <div className="flex-1 flex items-center gap-3">
           <Link to="/track" className="flex items-center">
-            <img src="/images/target-logo.png" alt="Target Logistics" className="h-8 sm:h-9 w-auto object-contain dark:hidden" />
-            <img src="/images/target-logo-white.png" alt="Target Logistics" className="h-8 sm:h-9 w-auto object-contain hidden dark:block" />
+            <img src="/images/mawthook-logo.svg" alt="3PL Mawthook" className="h-8 sm:h-9 w-auto object-contain dark:hidden" />
+            <img src="/images/mawthook-logo-white.svg" alt="3PL Mawthook" className="h-8 sm:h-9 w-auto object-contain hidden dark:block" />
           </Link>
         </div>
         <div className="flex-none">
@@ -214,7 +214,7 @@ export const PublicReturnPortalPage = () => {
                     {eligibilityData.trackingNumber}
                   </div>
                   <div className="text-xs text-base-content/60 mt-0.5">
-                    Merchant: <strong className="text-base-content">{eligibilityData.merchant || 'Target Logistics Client'}</strong> •{' '}
+                    Merchant: <strong className="text-base-content">{eligibilityData.merchant || '3PL Mawthook Client'}</strong> •{' '}
                     <span className="text-success font-bold">{eligibilityData.daysRemaining ?? 14} days remaining</span>
                   </div>
                 </div>
@@ -418,7 +418,7 @@ export const PublicReturnPortalPage = () => {
 
       {/* Footer */}
       <footer className="footer footer-center p-6 bg-base-100 text-base-content/60 text-xs border-t border-base-200 mt-12">
-        <p>© 2026 Target Logistics Global Express W.L.L. Reverse Logistics Division.</p>
+        <p>© 2026 3PL Mawthook Global Express W.L.L. Reverse Logistics Division.</p>
       </footer>
     </div>
   );

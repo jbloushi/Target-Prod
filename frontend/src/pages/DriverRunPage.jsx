@@ -171,7 +171,7 @@ const DriverRunPage = () => {
   const openWhatsApp = (phone, trackingNumber) => {
     const cleanPhone = String(phone || '').replace(/\D/g, '');
     const finalPhone = cleanPhone.startsWith('965') ? cleanPhone : `965${cleanPhone}`;
-    const text = encodeURIComponent(`Hello, your Target Logistics courier is on the way with package ${trackingNumber}. Please let us know if you are available.`);
+    const text = encodeURIComponent(`Hello, your 3PL Mawthook courier is on the way with package ${trackingNumber}. Please let us know if you are available.`);
     window.open(`https://wa.me/${finalPhone}?text=${text}`, '_blank');
   };
 

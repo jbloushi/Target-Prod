@@ -11,7 +11,7 @@ export const PrivacyPage = () => {
 
       <div className="card bg-base-100 border border-base-200 shadow-sm p-6 sm:p-10 space-y-6 text-sm text-base-content/75 leading-relaxed">
         <p>
-          Target Logistics Global Express W.L.L. ("Target Logistics", "we", "us", or "our") operates the Target Logistics Global platform and mobile dispatch applications. This Privacy Policy informs corporate consignors, clients, and recipients of our policies regarding the collection, transmission, and protection of personal data and consignment telemetry.
+          3PL Mawthook Global Express W.L.L. ("3PL Mawthook", "we", "us", or "our") operates the 3PL Mawthook Global platform and mobile dispatch applications. This Privacy Policy informs corporate consignors, clients, and recipients of our policies regarding the collection, transmission, and protection of personal data and consignment telemetry.
         </p>
 
         <div className="space-y-2">

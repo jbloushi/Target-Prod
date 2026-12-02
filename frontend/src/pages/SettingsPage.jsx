@@ -126,7 +126,7 @@ export const SettingsPage = () => {
   // Dedicated WhatsApp & Inbox Configuration State (Milestone 4)
   const [whatsAppConfig, setWhatsAppConfig] = useState({
     provider: 'SHIPMENT_WHATSAPP',
-    serviceUrl: 'https://msg.target-kw.com',
+    serviceUrl: 'https://msg.3pl.mawthook.io',
     phoneId: '',
     apiKey: '',
     chatwootBaseUrl: 'https://inbox.mawthook.io',
@@ -236,7 +236,7 @@ export const SettingsPage = () => {
             chatwootAccountId: res.data.config.chatwootAccountId || '1',
             chatwootInboxId: res.data.config.chatwootInboxId || '',
             chatwootApiToken: res.data.config.chatwootApiToken || '',
-            serviceUrl: res.data.config.serviceUrl || 'https://msg.target-kw.com',
+            serviceUrl: res.data.config.serviceUrl || 'https://msg.3pl.mawthook.io',
             quietHoursStart: res.data.config.quietHoursStart || '22:00',
             quietHoursEnd: res.data.config.quietHoursEnd || '08:00',
             quietHoursTimezone: res.data.config.quietHoursTimezone || 'Asia/Kuwait',
@@ -1597,7 +1597,7 @@ export const SettingsPage = () => {
                         data-testid="service-url-input"
                         value={whatsAppConfig.serviceUrl || ''}
                         onChange={(e) => setWhatsAppConfig({ ...whatsAppConfig, serviceUrl: e.target.value })}
-                        placeholder="https://msg.target-kw.com"
+                        placeholder="https://msg.3pl.mawthook.io"
                         className="input input-bordered input-sm w-full font-mono text-xs focus:input-primary"
                       />
                     </div>
@@ -2064,7 +2064,7 @@ export const SettingsPage = () => {
                     Active Multi-Carrier Gateways
                   </h2>
                   <p className="text-xs text-base-content/60 mt-0.5">
-                    Authorized transport backbones connected to the Target Logistics Global operating network.
+                    Authorized transport backbones connected to the 3PL Mawthook Global operating network.
                   </p>
                 </div>
 

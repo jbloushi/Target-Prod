@@ -215,8 +215,8 @@ export const DriverRunV2Page = () => {
         }
         const text = encodeURIComponent(
             isRTL
-                ? `مرحباً، مندوب تارجت لوجستكس في الطريق لتسليم شحنتكم رقم ${trackingNumber}.`
-                : `Hello, your Target Logistics courier is on the way with package ${trackingNumber}.`
+                ? `مرحباً، مندوب 3PL موثوق في الطريق لتسليم شحنتكم رقم ${trackingNumber}.`
+                : `Hello, your 3PL Mawthook courier is on the way with package ${trackingNumber}.`
         );
         window.open(`https://wa.me/${waDigits}?text=${text}`, '_blank', 'noopener,noreferrer');
     };

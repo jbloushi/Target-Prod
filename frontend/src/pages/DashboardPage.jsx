@@ -68,7 +68,7 @@ const VelocityIndicator = ({ label, value, displayValue, target, targetLabel = '
 };
 
 /**
- * Target Logistics Global - Hybrid Operations & Client Management Cockpit
+ * 3PL Mawthook Global - Hybrid Operations & Client Management Cockpit
  * Role-tailored: Superadmin, Target Owner, Target Accounting, Target Ops, & Client Accounts.
  */
 const DashboardPage = () => {

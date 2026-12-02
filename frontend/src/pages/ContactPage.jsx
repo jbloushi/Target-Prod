@@ -41,7 +41,7 @@ export const ContactPage = () => {
   return (
     <div className="p-4 sm:p-6 lg:p-8 max-w-6xl mx-auto space-y-8 font-sans">
       <PageHeader
-        title="Contact Target Logistics Global"
+        title="Contact 3PL Mawthook Global"
         subtitle="Our Kuwait operations desk and GCC regional support team are available 24/7."
       />
 
@@ -52,7 +52,7 @@ export const ContactPage = () => {
             <div>
               <h3 className="text-lg font-black text-base-content tracking-tight">Kuwait Central Operations Hub</h3>
               <p className="text-xs text-base-content/60 mt-1">
-                Target Logistics Global Express W.L.L.
+                3PL Mawthook Global Express W.L.L.
               </p>
             </div>
 
@@ -93,7 +93,7 @@ export const ContactPage = () => {
                 </div>
                 <div>
                   <div className="font-bold text-base-content">Enterprise Email Desk</div>
-                  <div className="font-mono text-base-content/60 mt-0.5">ops@target-kw.com</div>
+                  <div className="font-mono text-base-content/60 mt-0.5">ops@3pl.mawthook.io</div>
                 </div>
               </div>
 
@@ -131,7 +131,7 @@ export const ContactPage = () => {
               </div>
               <h4 className="text-lg font-black text-base-content">Inquiry Dispatched!</h4>
               <p className="text-xs text-base-content/70 max-w-sm mx-auto">
-                Thank you for contacting Target Logistics. Our client operations desk has received your request.
+                Thank you for contacting 3PL Mawthook. Our client operations desk has received your request.
               </p>
               <button
                 type="button"

@@ -1189,7 +1189,7 @@ exports.updateAddress = async (req, res) => {
 
 /**
  * GET /api/v1/shipments/:number/label
- * Stream official carrier PDF or render Target Logistics printable label
+ * Stream official carrier PDF or render 3PL Mawthook printable label
  */
 exports.getShipmentLabel = async (req, res) => {
     try {

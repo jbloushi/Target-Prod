@@ -1081,7 +1081,7 @@ exports.generateTargetShipmentReceipt = async (req, res) => {
 
         const carrierCode = normalizeCarrierCode(shipment.carrierCode || shipment.carrier || 'INTERNAL');
         const carrierName = ['INTERNAL', 'MANUAL'].includes(carrierCode)
-            ? 'Target Logistics'
+            ? '3PL Mawthook'
             : (carrierCode === 'DGR' ? 'DHL Express' : (carrierCode === 'SMSA' ? 'SMSA Express' : carrierCode));
         const { generateTargetShipmentReceiptPdf } = require('../utils/carrierPdfMock');
         const CarrierDocumentService = require('../services/CarrierDocumentService');
@@ -1154,7 +1154,7 @@ exports.downloadInternalShipmentReceipt = async (req, res) => {
 
         const carrierCode = normalizeCarrierCode(shipment.carrierCode || shipment.carrier || 'INTERNAL');
         const carrierName = ['INTERNAL', 'MANUAL'].includes(carrierCode)
-            ? 'Target Logistics'
+            ? '3PL Mawthook'
             : (carrierCode === 'DGR' ? 'DHL Express' : (carrierCode === 'SMSA' ? 'SMSA Express' : carrierCode));
         const { generateAndStoreInternalShipmentReceipt } = require('../services/internalShipmentReceipt.service');
         const filePath = await generateAndStoreInternalShipmentReceipt(shipment, carrierName);

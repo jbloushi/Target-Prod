@@ -942,7 +942,7 @@ exports.checkReturnEligibility = async (req, res) => {
                 deliveredAt,
                 daysRemaining,
                 returnWindowDays: RETURN_WINDOW_DAYS,
-                merchant: shipment.organization?.name || 'Target Logistics Merchant',
+                merchant: shipment.organization?.name || '3PL Mawthook Merchant',
                 originAddress: shipment.origin,
                 destinationAddress: shipment.destination,
                 items,

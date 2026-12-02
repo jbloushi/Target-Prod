@@ -187,12 +187,12 @@ exports.generateLabel = async (req, res) => {
         const html = `<!DOCTYPE html><html><head><title>Label - ${safeTrackingNumber}</title>
 <style>body{font-family:'Arial',sans-serif;background:#f5f5f5;display:flex;justify-content:center;padding:20px}.label-container{width:400px;height:600px;background:#fff;padding:20px;border:2px solid #000;position:relative}.header{display:flex;justify-content:space-between;align-items:center;border-bottom:2px solid #000;padding-bottom:10px;margin-bottom:20px}.logo{font-size:24px;font-weight:bold;color:#d32f2f}.tracking{font-size:14px;font-weight:bold}.barcode{margin:20px 0;text-align:center;border:1px dashed #ccc;padding:10px}.details{margin-bottom:20px}.section-title{font-size:12px;font-weight:bold;color:#666;text-transform:uppercase;margin-bottom:5px}.address-box{border:1px solid #000;padding:10px;margin-bottom:15px}.address-text{font-size:14px;line-height:1.4}.footer{position:absolute;bottom:20px;left:20px;right:20px;text-align:center;font-size:12px;color:#666}.print-btn{position:fixed;bottom:20px;right:20px;padding:10px 20px;background:#000;color:#fff;border:none;cursor:pointer;border-radius:5px}@media print{body{background:#fff;padding:0}.print-btn{display:none}.label-container{border:none;width:100%;height:100%}}</style></head>
 <body><div class="label-container">
-<div class="header"><div class="logo">TARGET LOGISTICS</div><div class="tracking">TN: ${safeTrackingNumber}</div></div>
+<div class="header"><div class="logo">3PL MAWTHOOK</div><div class="tracking">TN: ${safeTrackingNumber}</div></div>
 <div class="details"><div class="section-title">From (Sender)</div><div class="address-box"><div class="address-text"><strong>${safeOriginContact}</strong><br>${safeOriginCompany}${safeOriginAddress}<br>${safeOriginCity}, ${safeOriginCountry}<br>Ph: ${safeOriginPhone}</div></div>
 <div class="section-title">To (Receiver)</div><div class="address-box"><div class="address-text"><strong>${safeDestContact}</strong><br>${safeDestCompany}${safeDestAddress}<br>${safeDestCity}, ${safeDestCountry}<br>Ph: ${safeDestPhone}</div></div></div>
 <div class="barcode"><h3>*${safeTrackingNumber}*</h3><p>Scan for Details</p></div>
 <div class="details"><div class="section-title">Shipment Details</div><p><strong>Status:</strong> ${safeStatus}</p><p><strong>Pieces:</strong> ${safePieces} | <strong>Weight:</strong> ${safeWeight} kg</p><p><strong>Date:</strong> ${safeDate}</p></div>
-<div class="footer">Thank you for shipping with Target Logistics.<br>Track at: ${safeTrackUrl}</div></div>
+<div class="footer">Thank you for shipping with 3PL Mawthook.<br>Track at: ${safeTrackUrl}</div></div>
 <button class="print-btn" onclick="window.print()">Print Label</button></body></html>`;
 
         res.send(html);

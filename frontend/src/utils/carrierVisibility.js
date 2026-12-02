@@ -7,7 +7,7 @@ export const INTERNAL_CARRIER_ROLES = [
   'driver',
 ];
 
-export const MASKED_CARRIER_LABEL = 'Target Logistics';
+export const MASKED_CARRIER_LABEL = '3PL Mawthook';
 
 export function canViewCarrier(role) {
   const normalized = String(role || '').trim().toLowerCase();
@@ -49,8 +49,8 @@ export function sanitizeCarrierTextForRole(text, role) {
 
   return text
     .replace(THIRD_PARTY_CARRIER_REGEX, MASKED_CARRIER_LABEL)
-    .replace(/Target Logistics\s*\(\s*Target Logistics\s*\)/gi, MASKED_CARRIER_LABEL)
-    .replace(/Target Logistics(?:\s+Target Logistics)+/gi, MASKED_CARRIER_LABEL)
+    .replace(/3PL Mawthook\s*\(\s*3PL Mawthook\s*\)/gi, MASKED_CARRIER_LABEL)
+    .replace(/3PL Mawthook(?:\s+3PL Mawthook)+/gi, MASKED_CARRIER_LABEL)
     .replace(/\s{2,}/g, ' ')
     .trim();
 }

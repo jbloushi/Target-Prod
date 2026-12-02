@@ -16,7 +16,7 @@ if (!isLandingPage) {
 const root = ReactDOM.createRoot(document.getElementById('root'));
 
 if (isLandingPage) {
-  console.log('Target Logistics: Static Landing Page Active. Skipping React mount.');
+  console.log('3PL Mawthook: Static Landing Page Active. Skipping React mount.');
 } else {
   root.render(
     <React.StrictMode>

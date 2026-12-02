@@ -258,7 +258,7 @@ export const SupportCenterV2Page = () => {
                         <div className="flex-1 flex items-center justify-center p-6">
                             <EmptyStateV2
                                 icon="support_agent"
-                                title={isRTL ? 'مركز دعم العملاء الموحد' : 'Target Logistics Support Center'}
+                                title={isRTL ? 'مركز دعم العملاء الموحد' : '3PL Mawthook Support Center'}
                                 description={
                                     isRTL
                                         ? 'اختر محادثة من القائمة للرد على استفسارات العملاء ومتابعة الشحنات.'

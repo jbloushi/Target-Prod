@@ -768,11 +768,11 @@ export const ShipmentsV2Page = () => {
                 enqueueSnackbar(
                     isRTL
                         ? `تم إصدار بوليصة QR للشحنة ${s.trackingNumber}`
-                        : `Target Hub QR waybill generated for ${s.trackingNumber}`,
+                        : `3PL Mawthook Hub QR waybill generated for ${s.trackingNumber}`,
                     { variant: 'success' }
                 );
             } catch {
-                enqueueSnackbar('Failed to generate Target Hub QR PDF', { variant: 'error' });
+                enqueueSnackbar('Failed to generate 3PL Mawthook Hub QR PDF', { variant: 'error' });
             }
             return;
         }

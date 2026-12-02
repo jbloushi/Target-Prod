@@ -5,7 +5,7 @@ export const AboutPage = () => {
   return (
     <div className="p-4 sm:p-6 lg:p-8 max-w-6xl mx-auto space-y-8 font-sans">
       <PageHeader
-        title="About Target Logistics Global"
+        title="About 3PL Mawthook Global"
         subtitle="Autonomous freight intelligence, Middle East GCC linehauls, and worldwide express air cargo."
       />
 
@@ -21,7 +21,7 @@ export const AboutPage = () => {
               Simplifying Global Trade from Kuwait to Over 200 Countries
             </h2>
             <p className="text-sm text-base-content/70 leading-relaxed">
-              Target Logistics Global Express W.L.L. was architected to eliminate friction from cross-border freight forwarding. By bridging direct carrier APIs (DHL Express, LogesTechs GCC, OTE) with real-time customs automation, certified weight discrepancy checks, and mobile Proof of Delivery, we empower corporate shippers with total supply chain transparency.
+              3PL Mawthook Global Express W.L.L. was architected to eliminate friction from cross-border freight forwarding. By bridging direct carrier APIs (DHL Express, LogesTechs GCC, OTE) with real-time customs automation, certified weight discrepancy checks, and mobile Proof of Delivery, we empower corporate shippers with total supply chain transparency.
             </p>
             <div className="pt-2 flex flex-wrap gap-3">
               <div className="badge badge-neutral font-bold text-xs p-3">Headquarters: Kuwait City</div>

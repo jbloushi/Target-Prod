@@ -13,7 +13,7 @@ import AccountingDiagram from './AccountingDiagram';
  * FinancialDocsHubDrawer
  * 
  * Comprehensive slide-over documentation and interactive guide viewer for the
- * Target Logistics 3PL Accounting module.
+ * 3PL Mawthook 3PL Accounting module.
  * 
  * Features:
  * - Slide-over drawer with backdrop scrim
@@ -530,7 +530,7 @@ export const FinancialDocsHubDrawer = ({
             <span>
               {lang === 'ar'
                 ? 'نظام تارجت اللوجستية المحاسبي - إصدار معتمد'
-                : 'Target Logistics 3PL Financial Standards v2.4'}
+                : '3PL Mawthook 3PL Financial Standards v2.4'}
             </span>
           </div>
 

@@ -4,7 +4,7 @@ const logger = require('../utils/logger');
 const DEFAULT_CONFIG = {
     provider: 'CHATWOOT',
     fallbackProvider: 'META',
-    serviceUrl: 'https://msg.target-kw.com',
+    serviceUrl: 'https://msg.3pl.mawthook.io',
     apiKey: null,
     phoneId: null,
     chatwootBaseUrl: 'https://inbox.mawthook.io',
@@ -111,7 +111,7 @@ class WhatsAppConfigService {
             evolutionConfigured: Boolean(envWa.evolutionUrl && envWa.evolutionInstance && envWa.evolutionApiKey),
             evolutionUrl: envWa.evolutionUrl || 'https://evo.mawthook.io',
             evolutionInstance: envWa.evolutionInstance || null,
-            serviceUrl: envWa.serviceUrl || 'https://msg.target-kw.com'
+            serviceUrl: envWa.serviceUrl || 'https://msg.3pl.mawthook.io'
         };
         return masked;
     }

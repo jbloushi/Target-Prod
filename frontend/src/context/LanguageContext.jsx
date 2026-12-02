@@ -4,7 +4,7 @@ const LanguageContext = createContext();
 
 const enTranslations = {
   // Brand & System
-  brand_name: 'Target Logistics',
+  brand_name: '3PL Mawthook',
   brand_tagline: 'From Kuwait to the World',
   ops_suite: 'Operations Suite',
 
@@ -249,7 +249,7 @@ const enTranslations = {
 
   // Dashboard Telemetry & KPI Cockpit
   dash_hello: 'Hello,',
-  dash_subtitle: 'Target Logistics Global Operations Cockpit & Telemetry',
+  dash_subtitle: '3PL Mawthook Global Operations Cockpit & Telemetry',
   dash_support: 'Support',
   dash_create_shipment: 'Create Shipment',
   dash_total_shipments: 'Total Shipments',

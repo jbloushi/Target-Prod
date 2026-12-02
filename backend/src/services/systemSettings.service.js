@@ -68,7 +68,7 @@ const DEFAULT_SETTINGS = {
         enabled: true,
         provider: 'CHATWOOT', // 'CHATWOOT' | 'META' | 'EVOLUTION' | 'MOCK'
         fallbackProvider: 'META',
-        serviceUrl: process.env.WHATSAPP_SERVICE_URL || 'https://msg.target-kw.com',
+        serviceUrl: process.env.WHATSAPP_SERVICE_URL || 'https://msg.3pl.mawthook.io',
         phoneNumberId: process.env.WHATSAPP_PHONE_NUMBER_ID || '',
         businessAccountId: process.env.WHATSAPP_WABA_ID || '',
         accessToken: process.env.WHATSAPP_ACCESS_TOKEN || '',

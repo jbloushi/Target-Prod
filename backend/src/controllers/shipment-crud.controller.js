@@ -697,7 +697,7 @@ exports.createShipment = async (req, res) => {
                 const code = String(shipment.carrierCode || 'INTERNAL').toUpperCase();
                 shipment = await generateAndAttachTargetShipmentReceipt(
                     shipment,
-                    code === 'DGR' ? 'DHL Express' : (['INTERNAL', 'MANUAL'].includes(code) ? 'Target Logistics' : code)
+                    code === 'DGR' ? 'DHL Express' : (['INTERNAL', 'MANUAL'].includes(code) ? '3PL Mawthook' : code)
                 );
             } catch (receiptError) {
                 logger.warn(`Target shipment receipt generation skipped for ${shipment.trackingNumber}: ${receiptError.message}`);
@@ -711,7 +711,7 @@ exports.createShipment = async (req, res) => {
             const code = String(shipment.carrierCode || 'INTERNAL').toUpperCase();
             await generateAndStoreInternalShipmentReceipt(
                 shipment,
-                code === 'DGR' ? 'DHL Express' : (['INTERNAL', 'MANUAL'].includes(code) ? 'Target Logistics' : code)
+                code === 'DGR' ? 'DHL Express' : (['INTERNAL', 'MANUAL'].includes(code) ? '3PL Mawthook' : code)
             );
         } catch (receiptError) {
             logger.warn(`Internal shipment receipt generation skipped for ${shipment.trackingNumber}: ${receiptError.message}`);
@@ -809,7 +809,7 @@ exports.getShipmentByTrackingNumber = async (req, res) => {
                 const code = String(shipment.carrierCode || shipment.carrier || 'INTERNAL').toUpperCase();
                 const carrierName = code === 'DGR'
                     ? 'DHL Express'
-                    : (['INTERNAL', 'MANUAL'].includes(code) ? 'Target Logistics' : code);
+                    : (['INTERNAL', 'MANUAL'].includes(code) ? '3PL Mawthook' : code);
                 const refreshedShipment = await generateAndAttachTargetShipmentReceipt(shipment, carrierName);
                 if (refreshedShipment?.documents !== undefined) shipment.documents = refreshedShipment.documents;
             } catch (receiptError) {
@@ -1818,7 +1818,7 @@ exports.bulkImportShipments = async (req, res) => {
                     currency: 'KWD',
                     notifyCustomer: notifyCustomers === true,
                     origin: {
-                        company: user.organization?.name || user.name || 'Target Logistics Hub',
+                        company: user.organization?.name || user.name || '3PL Mawthook Hub',
                         contactPerson: user.name || 'Operations Staff',
                         phone: user.phone || '96597691271',
                         phoneCountryCode: '965',
@@ -2001,7 +2001,7 @@ exports.exportUndeliveredShipmentsLog = async (req, res) => {
             const destStr = [destObj.city, destObj.country].filter(Boolean).join(', ') || destObj.address || '';
             const consignee = destObj.contactName || destObj.name || s.consigneeName || '';
             const phone = destObj.phone || s.consigneePhone || '';
-            const orgName = s.organization?.name || 'Target Logistics';
+            const orgName = s.organization?.name || '3PL Mawthook';
 
             rows.push([
                 escapeCsv(s.trackingNumber),

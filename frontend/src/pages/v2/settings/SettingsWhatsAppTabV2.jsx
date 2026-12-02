@@ -52,8 +52,8 @@ const PROVIDERS = [
         id: 'SHIPMENT_WHATSAPP',
         titleEn: 'Target Gateway',
         titleAr: 'بوابة تارجت',
-        subEn: 'msg.target-kw.com',
-        subAr: 'msg.target-kw.com',
+        subEn: 'msg.3pl.mawthook.io',
+        subAr: 'msg.3pl.mawthook.io',
         icon: 'dns'
     },
     {
@@ -72,7 +72,7 @@ export const SettingsWhatsAppTabV2 = ({ isRTL }) => {
     const [whatsAppConfig, setWhatsAppConfig] = useState({
         provider: 'SHIPMENT_WHATSAPP',
         fallbackProvider: 'SHIPMENT_WHATSAPP',
-        serviceUrl: 'https://msg.target-kw.com',
+        serviceUrl: 'https://msg.3pl.mawthook.io',
         phoneId: '',
         apiKey: '',
         chatwootBaseUrl: 'https://inbox.mawthook.io',
@@ -113,7 +113,7 @@ export const SettingsWhatsAppTabV2 = ({ isRTL }) => {
                         chatwootAccountId: cfg.chatwootAccountId || '1',
                         chatwootInboxId: cfg.chatwootInboxId || '',
                         chatwootApiToken: cfg.chatwootApiToken || '',
-                        serviceUrl: cfg.serviceUrl || 'https://msg.target-kw.com',
+                        serviceUrl: cfg.serviceUrl || 'https://msg.3pl.mawthook.io',
                         quietHoursStart: cfg.quietHoursStart || '22:00',
                         quietHoursEnd: cfg.quietHoursEnd || '08:00',
                         quietHoursTimezone: cfg.quietHoursTimezone || 'Asia/Kuwait',
@@ -257,7 +257,7 @@ export const SettingsWhatsAppTabV2 = ({ isRTL }) => {
                             className="h-9 px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-xs font-medium text-slate-900 dark:text-slate-100"
                         >
                             <option value="EVOLUTION">EVOLUTION (evo.mawthook.io)</option>
-                            <option value="SHIPMENT_WHATSAPP">SHIPMENT_WHATSAPP (msg.target-kw.com)</option>
+                            <option value="SHIPMENT_WHATSAPP">SHIPMENT_WHATSAPP (msg.3pl.mawthook.io)</option>
                             <option value="META">META (Official Cloud API)</option>
                             <option value="CHATWOOT">Inbox</option>
                             <option value="NONE">{isRTL ? 'بدون مزود بديل' : 'None (Disabled)'}</option>
@@ -276,7 +276,7 @@ export const SettingsWhatsAppTabV2 = ({ isRTL }) => {
                                 type="button"
                                 onClick={() => {
                                     const next = { ...whatsAppConfig, provider: p.id };
-                                    if (p.id === 'EVOLUTION' && (!whatsAppConfig.serviceUrl || whatsAppConfig.serviceUrl === 'https://msg.target-kw.com')) {
+                                    if (p.id === 'EVOLUTION' && (!whatsAppConfig.serviceUrl || whatsAppConfig.serviceUrl === 'https://msg.3pl.mawthook.io')) {
                                         next.serviceUrl = envStatus?.evolutionUrl || 'https://evo.mawthook.io';
                                     }
                                     setWhatsAppConfig(next);
@@ -445,7 +445,7 @@ export const SettingsWhatsAppTabV2 = ({ isRTL }) => {
                                 dir="ltr"
                                 value={whatsAppConfig.serviceUrl || ''}
                                 onChange={(e) => setWhatsAppConfig({ ...whatsAppConfig, serviceUrl: e.target.value })}
-                                placeholder="https://msg.target-kw.com"
+                                placeholder="https://msg.3pl.mawthook.io"
                                 className="w-full h-9 px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 font-mono text-xs text-slate-900 dark:text-slate-100"
                             />
                         </div>

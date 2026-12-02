@@ -249,7 +249,7 @@ const KNOWN_CARRIERS = {
     color: '#059669',
     bg: '#ECFDF5',
     icon: 'electric_rickshaw',
-    desc: 'Target Logistics domestic courier dispatch & same-day local distribution.'
+    desc: '3PL Mawthook domestic courier dispatch & same-day local distribution.'
   }
 };
 
@@ -504,7 +504,7 @@ const AddressStep = ({
   };
 
   const senderPresets = [
-    { label: '🏢 Shuwaikh Logistics Hub', city: 'Shuwaikh Industrial', country: 'Kuwait', countryCode: 'KW', phoneCountryCode: '+965', zip: '70001', addr1: 'Block 1, Street 14, Target Logistics Hub' },
+    { label: '🏢 Shuwaikh Logistics Hub', city: 'Shuwaikh Industrial', country: 'Kuwait', countryCode: 'KW', phoneCountryCode: '+965', zip: '70001', addr1: 'Block 1, Street 14, 3PL Mawthook Hub' },
     { label: '🏪 Airport Cargo Terminal', city: 'Farwaniya', country: 'Kuwait', countryCode: 'KW', phoneCountryCode: '+965', zip: '80000', addr1: 'Cargo City, Kuwait International Airport' },
     { label: '🏬 Kuwait City Financial Centre', city: 'Kuwait City', country: 'Kuwait', countryCode: 'KW', phoneCountryCode: '+965', zip: '13001', addr1: 'Sharq, Block 3, Al-Hamra Tower Wing' }
   ];
@@ -1619,7 +1619,7 @@ const ServiceStep = ({
       color: '#059669',
       bg: '#ECFDF5',
       icon: 'electric_rickshaw',
-      desc: 'Target Logistics domestic courier dispatch & same-day local distribution.',
+      desc: '3PL Mawthook domestic courier dispatch & same-day local distribution.',
       totalPrice: 3.500,
       eta: 'Same-Day / Next-Day'
     }
@@ -1817,10 +1817,10 @@ const ServiceStep = ({
                 type="radio"
                 name="pickupType"
                 checked={data.pickupType?.includes('Drop-off')}
-                onChange={() => upd('pickupType', 'Drop-off at Target Hub')}
+                onChange={() => upd('pickupType', 'Drop-off at 3PL Mawthook Hub')}
                 className="radio radio-primary radio-sm"
               />
-              <span className="text-xs font-bold text-base-content">{lang === 'ar' ? 'تسليم في فرع تارجت' : 'Drop-off at Target Hub'}</span>
+              <span className="text-xs font-bold text-base-content">{lang === 'ar' ? 'تسليم في فرع تارجت' : 'Drop-off at 3PL Mawthook Hub'}</span>
             </label>
           </div>
 
@@ -3296,7 +3296,7 @@ export const KineticShipmentWizard = ({ onClose, onComplete, editing }) => {
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div>
           <div className="text-[11px] font-bold uppercase tracking-wider text-primary mb-1">
-            {lang === 'ar' ? 'تارجت للخدمات اللوجستية والشحن الدولي' : 'Target Logistics Global Operations'}
+            {lang === 'ar' ? 'تارجت للخدمات اللوجستية والشحن الدولي' : '3PL Mawthook Global Operations'}
           </div>
           <h1 className="text-xl md:text-2xl font-black text-base-content flex items-center gap-2.5">
             {editing

@@ -4,7 +4,7 @@ import { Header } from '../../ui';
 import Footer from './Footer';
 
 /**
- * Layout Component — Target Logistics Global Operating System
+ * Layout Component — 3PL Mawthook Global Operating System
  * Full-width top-navigation canvas layout without sidebar constraints.
  */
 const Layout = () => {

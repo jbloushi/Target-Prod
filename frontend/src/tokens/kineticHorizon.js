@@ -1,5 +1,5 @@
 // Kinetic Horizon Design System Tokens
-// Aligns with Target Logistics design specification (Target-Prod.zip)
+// Aligns with 3PL Mawthook design specification (Target-Prod.zip)
 
 export const TK = {
   // Brand Colors

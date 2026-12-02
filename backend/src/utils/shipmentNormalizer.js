@@ -6,7 +6,7 @@
 function normalizeShipment(data) {
     const normalizeAddress = (party = {}) => {
         const contact = party.contactPerson || party.contactName || party.name || party.company || party.companyName || 'Target Shipper';
-        const company = party.company || party.companyName || party.contactPerson || party.contactName || party.name || 'Target Logistics';
+        const company = party.company || party.companyName || party.contactPerson || party.contactName || party.name || '3PL Mawthook';
         const rawAddress = party.address || party.formattedAddress || party.addr1 || '';
         const streetLines = party.streetLines || [party.addressLine1 || rawAddress || '', party.addressLine2 || party.addr2 || '', party.addressLine3 || ''].filter(Boolean);
 
@@ -15,7 +15,7 @@ function normalizeShipment(data) {
             contactPerson: contact,
             phone: party.phone || '+96597691271',
             phoneCountryCode: party.phoneCountryCode || '+965',
-            email: party.email || 'dispatch@target-kw.com',
+            email: party.email || 'dispatch@3pl.mawthook.io',
             streetLines: streetLines.length > 0 ? streetLines : [rawAddress || 'Kuwait City, Kuwait'],
             city: party.city || party.cityName || (party.countryCode === 'KW' ? 'Kuwait City' : 'Riyadh'),
             postalCode: party.postalCode || party.zip || (party.countryCode === 'KW' ? '15300' : '00000'),

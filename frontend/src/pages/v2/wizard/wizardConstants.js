@@ -10,7 +10,7 @@ export { NON_POSTAL_COUNTRIES, isPostalCodeRequired, isValidInternationalPhone, 
 
 /**
  * Calculate volumetric and chargeable weight for a single parcel row.
- * Volumetric Divisor = 5000 (cm^3 / kg) per IATA / Target Logistics standard.
+ * Volumetric Divisor = 5000 (cm^3 / kg) per IATA / 3PL Mawthook standard.
  * Chargeable Weight = max(actualGrossWeight, volumetricWeight).
  */
 export function calculateParcelMetrics(parcel = {}) {
@@ -224,7 +224,7 @@ export const V2_CARRIER_CATALOG = [
         nameAr: 'شحنة يدوية (أسطول تارجت الداخلي)',
         badgeEn: 'Internal / Domestic Dispatch',
         badgeAr: 'تشغيل داخلي / توصيل محلي',
-        descEn: 'Booked locally via Target Logistics internal fleet (TGR prefix) without external 3PL API dispatch.',
+        descEn: 'Booked locally via 3PL Mawthook internal fleet (TGR prefix) without external 3PL API dispatch.',
         descAr: 'تُحجز وتُدار داخلياً عبر أسطول تارجت للخدمات اللوجستية دون الحاجة لربط ناقل خارجي.',
         transitEn: 'Same Day / Next Day',
         transitAr: 'نفس اليوم / اليوم التالي',
@@ -311,7 +311,7 @@ export const ORIGIN_HUB_PRESETS = [
         id: 'kw_shuwaikh',
         labelEn: 'Shuwaikh Industrial Hub (KW)',
         labelAr: 'مركز الشويخ الصناعي (الكويت)',
-        company: 'Target Logistics Operations',
+        company: '3PL Mawthook Operations',
         city: 'Shuwaikh Industrial',
         area: 'Block 1',
         state: 'Al Asimah',
@@ -320,7 +320,7 @@ export const ORIGIN_HUB_PRESETS = [
         phoneCountryCode: '+20',
         phone: SANDBOX_DEFAULT_LOCAL_PHONE,
         zip: '70001',
-        addr1: 'Block 1, Street 14, Target Logistics Hub',
+        addr1: 'Block 1, Street 14, 3PL Mawthook Hub',
         latitude: 29.3422,
         longitude: 47.9347
     },

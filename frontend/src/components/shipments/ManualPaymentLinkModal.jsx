@@ -156,7 +156,7 @@ export const ManualPaymentLinkModal = ({
     };
 
     const handleFillStandardPayLink = () => {
-        const originUrl = typeof window !== 'undefined' ? window.location.origin : 'https://target-kw.com';
+        const originUrl = typeof window !== 'undefined' ? window.location.origin : 'https://3pl.mawthook.io';
         const link = `${originUrl}/pay/${effectiveTrackingNumber}`;
         setCustomPaymentUrl(link);
         setUrlError('');
@@ -398,7 +398,7 @@ export const ManualPaymentLinkModal = ({
                         {/* WhatsApp Message Bubble Simulation */}
                         <div className="bg-white dark:bg-slate-900 rounded-xl p-3 border border-emerald-100 dark:border-emerald-900/60 shadow-2xs space-y-2 text-xs text-slate-800 dark:text-slate-200 font-sans">
                             <div className="font-bold text-[11px] text-emerald-700 dark:text-emerald-400 uppercase tracking-wider">
-                                Target Logistics • Official Settlement
+                                3PL Mawthook • Official Settlement
                             </div>
                             <p className="leading-relaxed whitespace-pre-wrap">
                                 Hello <span className="font-bold text-slate-900 dark:text-white">{activeRecipientName}</span>, a payment of{' '}

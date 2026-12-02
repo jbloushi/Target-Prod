@@ -466,7 +466,7 @@ export const ShipmentsTableV2 = ({
                                                             <span>
                                                                 {canViewDocuments
                                                                     ? (isRTL ? 'طباعة البوليصة' : 'Print Waybill')
-                                                                    : (isRTL ? 'طباعة بوليصة QR' : 'Print Target Hub QR')}
+                                                                    : (isRTL ? 'طباعة بوليصة QR' : 'Print 3PL Mawthook Hub QR')}
                                                             </span>
                                                         </button>
 

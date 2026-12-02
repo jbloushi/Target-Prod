@@ -183,10 +183,10 @@ async function handleWebhookEvent(req, res) {
             }
         }
 
-        // If received directly from Meta (not forwarded), forward to msg.target-kw.com microservice and Chatwoot WhatsApp webhook
+        // If received directly from Meta (not forwarded), forward to msg.3pl.mawthook.io microservice and Chatwoot WhatsApp webhook
         const isForwarded = req.headers['x-forwarded-from'];
         const settings = getSystemSettings()?.whatsapp || {};
-        const serviceUrl = String(settings.serviceUrl || 'https://msg.target-kw.com').replace(/\/+$/, '');
+        const serviceUrl = String(settings.serviceUrl || 'https://msg.3pl.mawthook.io').replace(/\/+$/, '');
         if (body.object === 'whatsapp_business_account' || body.object === 'whatsapp_account') {
             const axios = require('axios');
             const displayPhones = new Set();

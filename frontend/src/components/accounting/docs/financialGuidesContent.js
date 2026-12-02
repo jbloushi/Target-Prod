@@ -1,7 +1,7 @@
 /**
  * financialGuidesContent.js
  * 
- * Authoritative financial documentation catalog for Target Logistics 3PL Accounting.
+ * Authoritative financial documentation catalog for 3PL Mawthook 3PL Accounting.
  * Covers:
  *  - Accounts Payable (AP) & Supplier/Carrier Invoicing (3-Way Matching, Carrier vs Vendor Bills, Account Codes)
  *  - Financial Statements (Balance Sheet, Income Statement P&L, Trial Balance, Accounting Equation A = L + E)
@@ -154,7 +154,7 @@ export const FINANCIAL_GUIDES = [
         heading: { en: '1. Carrier Direct Liabilities vs. Trade Vendor Bills', ar: '١. التزامات الناقلين المباشرة مقابل فواتير الموردين التجاريين' },
         icon: 'compare_arrows',
         body: {
-          en: 'Target Logistics handles two distinct accounts payable tracks: Carrier Freight Payables (Account 2010) and General Trade Vendor Bills (Account 2020). Carrier payables are generated on a per-shipment basis directly linked to carrier AWB tracking numbers, while trade bills represent recurring operational costs like warehouse rent, packaging supplies, and customs brokerage.',
+          en: '3PL Mawthook handles two distinct accounts payable tracks: Carrier Freight Payables (Account 2010) and General Trade Vendor Bills (Account 2020). Carrier payables are generated on a per-shipment basis directly linked to carrier AWB tracking numbers, while trade bills represent recurring operational costs like warehouse rent, packaging supplies, and customs brokerage.',
           ar: 'تتعامل تارجت اللوجستية مع مسارين منفصلين للذمم الدائنة: مستحقات شركات الشحن (حساب 2010) وفواتير الموردين التجاريين (حساب 2020). تُنشأ مستحقات الشحن لكل بوليصة شحن وترتبط مباشرة برقم التتبع AWB، بينما تمثل فواتير الموردين مصروفات التشغيل الدورية مثل مستلزمات التغليف وإيجار المستودعات والتخليص الجمركي.'
         },
         bulletPoints: [
@@ -260,7 +260,7 @@ export const FINANCIAL_GUIDES = [
       ar: 'القوائم المالية (الميزانية العمومية، الأرباح والخسائر، وميزان المراجعة)'
     },
     summary: {
-      en: 'Comprehensive reference for Target Logistics double-entry financial statements, real-time balance-check invariants (Assets = Liabilities + Equity), P&L margin structures, and debit/credit normal balance rules.',
+      en: 'Comprehensive reference for 3PL Mawthook double-entry financial statements, real-time balance-check invariants (Assets = Liabilities + Equity), P&L margin structures, and debit/credit normal balance rules.',
       ar: 'مرجع شامل للقوائم المالية لمنظومة تارجت اللوجستية، التحقق اللحظي من توازن الميزانية (الأصول = الخصوم + حقوق الملكية)، هيكل أرباح الشحن، وقواعد طبيعة الحسابات.'
     },
     tourId: 'TOUR_FINANCIAL_STATEMENTS',
@@ -289,7 +289,7 @@ export const FINANCIAL_GUIDES = [
         type: 'ASSET',
         drCrNormal: 'DR',
         description: {
-          en: 'Current economic resources owned by Target Logistics. Debits increase (+), Credits decrease (-). Includes 1010 Bank, 1020 Cash in Transit, 1030 Hub Vault, 1100 Customer AR.',
+          en: 'Current economic resources owned by 3PL Mawthook. Debits increase (+), Credits decrease (-). Includes 1010 Bank, 1020 Cash in Transit, 1030 Hub Vault, 1100 Customer AR.',
           ar: 'الموارد الاقتصادية المملوكة للمنصة. تزيد بالمدين (+) وتنقص بالدائن (-). تشمل البنك 1010، نقدية المناديب 1020، الخزينة 1030، والمدينون 1100.'
         }
       },
@@ -597,7 +597,7 @@ export const FINANCIAL_GUIDES = [
         heading: { en: '1. The 4-Stage COD Fiduciary Chain of Custody', ar: '١. سلسلة الرقابة على عهدة وأمانات الدفع عند الاستلام (COD)' },
         icon: 'lock',
         body: {
-          en: 'Handling cash-on-delivery requires stringent fiduciary controls to prevent leakage, unremitted collections, and merchant balance desynchronization. Target Logistics enforces a strict 4-stage custody loop where money is tracked at every transition.',
+          en: 'Handling cash-on-delivery requires stringent fiduciary controls to prevent leakage, unremitted collections, and merchant balance desynchronization. 3PL Mawthook enforces a strict 4-stage custody loop where money is tracked at every transition.',
           ar: 'تتطلب إدارة مبالغ الدفع عند الاستلام رقابة مالية صارمة لمنع تسرب النقدية أو تأخر توريد العهد أو اختلال حسابات المتاجر. تطبق تارجت سلسلة من أربع مراحل تضمن تتبع النقدية في كل انتقال.'
         },
         bulletPoints: [

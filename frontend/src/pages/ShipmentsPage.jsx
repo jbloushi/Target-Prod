@@ -10,7 +10,7 @@ import { getRoleLabel } from '../utils/roleLabels';
 import { organizationService } from '../services/api';
 
 /**
- * ShipmentsPage — Target Logistics Global Consignment Command
+ * ShipmentsPage — 3PL Mawthook Global Consignment Command
  * Revamped with 100% design and architectural continuity with DashboardPage.
  */
 const ShipmentsPage = () => {

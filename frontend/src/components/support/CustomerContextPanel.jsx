@@ -51,7 +51,7 @@ export const CustomerContextPanel = ({
         trackingNumber: conversation.activeShipment.trackingNumber,
         status: conversation.activeShipment.status || 'in_transit',
         carrierCode: conversation.activeShipment.carrierCode || 'TARGET',
-        carrierName: conversation.activeShipment.carrierCode === 'DGR' ? 'DHL Express' : 'Target Logistics',
+        carrierName: conversation.activeShipment.carrierCode === 'DGR' ? 'DHL Express' : '3PL Mawthook',
         codAmount: conversation.activeShipment.codAmount || null,
         isPaid: false
     }] : (propShipment ? [propShipment] : []));
@@ -107,8 +107,8 @@ export const CustomerContextPanel = ({
             titleAr: 'تحديث الحالة',
             icon: 'local_shipping',
             text: isRTL
-                ? `مرحباً ${customerName}، شحنتك رقم ${primaryActiveShipment?.trackingNumber || ''} بحالة: ${primaryActiveShipment?.status || 'قيد المعالجة'}. يمكنك متابعتها عبر الرابط: ${primaryActiveShipment?.links?.tracking || 'https://target-kw.com'}`
-                : `Hello ${customerName}, your shipment ${primaryActiveShipment?.trackingNumber || ''} is currently ${primaryActiveShipment?.status || 'in progress'}. You can track it here: ${primaryActiveShipment?.links?.tracking || 'https://target-kw.com'}`
+                ? `مرحباً ${customerName}، شحنتك رقم ${primaryActiveShipment?.trackingNumber || ''} بحالة: ${primaryActiveShipment?.status || 'قيد المعالجة'}. يمكنك متابعتها عبر الرابط: ${primaryActiveShipment?.links?.tracking || 'https://3pl.mawthook.io'}`
+                : `Hello ${customerName}, your shipment ${primaryActiveShipment?.trackingNumber || ''} is currently ${primaryActiveShipment?.status || 'in progress'}. You can track it here: ${primaryActiveShipment?.links?.tracking || 'https://3pl.mawthook.io'}`
         },
         {
             id: 'courier_notice',
@@ -301,7 +301,7 @@ export const CustomerContextPanel = ({
 
                                 {/* Carrier & Route Info */}
                                 <div className="text-[11px] text-slate-600 dark:text-slate-300 mb-2 flex items-center justify-between gap-2">
-                                    <span className="font-bold truncate">{shp.carrierName || shp.carrierCode || 'Target Logistics'}</span>
+                                    <span className="font-bold truncate">{shp.carrierName || shp.carrierCode || '3PL Mawthook'}</span>
                                     {shp.origin && shp.destination && (
                                         <span className="text-slate-500 dark:text-slate-400 truncate max-w-[140px]">
                                             {shp.origin} → {shp.destination}

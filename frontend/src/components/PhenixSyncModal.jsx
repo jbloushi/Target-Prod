@@ -386,7 +386,7 @@ const PhenixSyncModal = ({ isOpen, onClose, onSyncSuccess }) => {
                                                         </a>
                                                     </td>
                                                     <td className="px-3 py-2">
-                                                        <div className="font-bold text-slate-900 dark:text-white">{row.merchantName || 'Target Logistics'}</div>
+                                                        <div className="font-bold text-slate-900 dark:text-white">{row.merchantName || '3PL Mawthook'}</div>
                                                         {row.merchantId && (
                                                             <span className="inline-flex items-center px-1.5 py-0.5 rounded-full text-[10px] font-mono font-semibold bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300">ID: {row.merchantId}</span>
                                                         )}
@@ -490,7 +490,7 @@ const PhenixSyncModal = ({ isOpen, onClose, onSyncSuccess }) => {
                                             <tr key={idx} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
                                                 <td className="px-3 py-2 font-bold text-slate-900 dark:text-white">#{item.receiptNo || item.billId}</td>
                                                 <td className="px-3 py-2">
-                                                    <div className="font-bold text-primary">{item.merchantName || 'Target Logistics'}</div>
+                                                    <div className="font-bold text-primary">{item.merchantName || '3PL Mawthook'}</div>
                                                     {item.merchantId ? (
                                                         <span className="inline-flex items-center px-1.5 py-0.5 rounded-full text-[10px] font-mono font-bold bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300">ID: {item.merchantId}</span>
                                                     ) : (

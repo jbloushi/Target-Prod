@@ -176,10 +176,10 @@ export const ShipmentWizardV2Cockpit = () => {
         const parsedPhone = extractPhonePrefix(user?.phone || SANDBOX_DEFAULT_PHONE, SANDBOX_DEFAULT_DIAL_CODE);
         return {
             name: user?.name || 'Target Dispatch Desk',
-            company: user?.organization?.name || 'Target Logistics Hub',
+            company: user?.organization?.name || '3PL Mawthook Hub',
             phone: parsedPhone.localPhone || SANDBOX_DEFAULT_LOCAL_PHONE,
             phoneCountryCode: parsedPhone.dialCode || SANDBOX_DEFAULT_DIAL_CODE,
-            email: user?.email || 'ops@target-kw.com',
+            email: user?.email || 'ops@3pl.mawthook.io',
             taxId: user?.carrierConfig?.taxId || 'KW-CR-104920',
             addr1: 'Block 1, Street 14, Shuwaikh Industrial Hub',
             addr2: 'Gate 2, Logistics Wing',
@@ -1617,7 +1617,7 @@ export const ShipmentWizardV2Cockpit = () => {
                                                 : 'Open the shipment dossier to review details and click "Book with Carrier & Generate AWB".'
                                             : isRTL
                                             ? 'تم تسجيل الشحنة في النظام مع تفعيل حماية البيئة التجريبية (Sandbox).'
-                                            : 'Registered in Target Logistics with sandbox-safe carrier protection active.'}
+                                            : 'Registered in 3PL Mawthook with sandbox-safe carrier protection active.'}
                                     </p>
                                 </div>
                             </div>
@@ -1647,7 +1647,7 @@ export const ShipmentWizardV2Cockpit = () => {
                                     {canSeeCarrier
                                         ? bookedWaybill.carrierName
                                         : isRTL
-                                        ? 'تارجت لوجستكس'
+                                        ? '3PL موثوق'
                                         : MASKED_CARRIER_LABEL}{' '}
                                     •{' '}
                                     <span dir="ltr" className="font-mono">
@@ -3300,7 +3300,7 @@ export const ShipmentWizardV2Cockpit = () => {
                                                                 ? `حسابك مخصص للناقل المعتمد (${assignedCarrierPolicy.carrierCode})`
                                                                 : `Assigned Carrier Policy Active (${assignedCarrierPolicy.carrierCode})`
                                                             : isRTL
-                                                            ? 'حسابك مخصص للخدمة المعتمدة (تارجت لوجستكس)'
+                                                            ? 'حسابك مخصص للخدمة المعتمدة (3PL موثوق)'
                                                             : `Assigned Service Policy Active (${MASKED_CARRIER_LABEL})`}
                                                     </div>
                                                 </div>
@@ -3891,8 +3891,8 @@ export const ShipmentWizardV2Cockpit = () => {
                                                     className="text-xs font-semibold text-slate-800 dark:text-slate-200 cursor-pointer leading-relaxed select-none"
                                                 >
                                                     {isRTL
-                                                        ? 'أقر بصحة البيانات الجمركية والأوزان ومحتويات الشحنة، والتأكد من التصريح الكامل عن أي مواد خطرة وفق لوائح (IATA DGR)، وأوافق على شروط النقل لشركة تارجت للخدمات اللوجستية.'
-                                                        : 'I confirm that the origin/consignee details, package dimensions, HS codes, and IATA DGR declarations are accurate, and I authorize booking under Target Logistics Terms of Carriage.'}
+                                                        ? 'أقر بصحة البيانات الجمركية والأوزان ومحتويات الشحنة، والتأكد من التصريح الكامل عن أي مواد خطرة وفق لوائح (IATA DGR)، وأوافق على شروط النقل ل3PL موثوق للخدمات اللوجستية.'
+                                                        : 'I confirm that the origin/consignee details, package dimensions, HS codes, and IATA DGR declarations are accurate, and I authorize booking under 3PL Mawthook Terms of Carriage.'}
                                                 </label>
                                             </div>
                                         </div>

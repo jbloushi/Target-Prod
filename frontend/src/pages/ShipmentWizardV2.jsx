@@ -3,8 +3,8 @@ import { useNavigate, useParams } from 'react-router-dom';
 import TargetLogisticsWizard from '../components/shipment/TargetLogisticsWizard';
 
 /**
- * ShipmentWizardV2 — Target Logistics Global Shipment Creator
- * Renders the brand-aligned Target Logistics creation & editing wizard.
+ * ShipmentWizardV2 — 3PL Mawthook Global Shipment Creator
+ * Renders the brand-aligned 3PL Mawthook creation & editing wizard.
  */
 const ShipmentWizardV2 = () => {
     const navigate = useNavigate();

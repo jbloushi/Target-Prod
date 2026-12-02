@@ -196,7 +196,7 @@ export const ShipmentDetailsV2Page = () => {
         if (!shipment) return;
         try {
             await generateWaybillPDF(shipment);
-            enqueueSnackbar(isRTL ? 'تم إصدار بوليصة المستودع بنجاح' : 'Target Hub Waybill PDF generated', { variant: 'success' });
+            enqueueSnackbar(isRTL ? 'تم إصدار بوليصة المستودع بنجاح' : '3PL Mawthook Hub Waybill PDF generated', { variant: 'success' });
         } catch {
             enqueueSnackbar(isRTL ? 'تعذر إصدار المستند' : 'Failed to generate PDF', { variant: 'error' });
         }
@@ -487,7 +487,7 @@ export const ShipmentDetailsV2Page = () => {
     const isManualShipment = Boolean(shipment?.manualShipment || shipment?.serviceType === 'manual' || rawCarrierCode === 'MANUAL');
     const canSeeCarrier = canViewCarrier(user?.role);
     const carrierDisplayName = !canSeeCarrier
-        ? (isRTL ? 'تارجت لوجستكس' : 'Target Logistics')
+        ? (isRTL ? '3PL موثوق' : '3PL Mawthook')
         : (isManualShipment ? (isRTL ? 'شحنة يدوية (Target)' : 'Manual Shipment') : getCarrierDisplayName(rawCarrierCode));
 
     const rawDocuments = Array.isArray(shipment?.documents) ? shipment.documents : [];
@@ -847,7 +847,7 @@ export const ShipmentDetailsV2Page = () => {
                                                         </button>
                                                         {receiverWaDigits && (
                                                             <a
-                                                                href={`https://wa.me/${receiverWaDigits}?text=${encodeURIComponent(`Hello regarding Target Logistics Shipment ${shipment.trackingNumber}`)}`}
+                                                                href={`https://wa.me/${receiverWaDigits}?text=${encodeURIComponent(`Hello regarding 3PL Mawthook Shipment ${shipment.trackingNumber}`)}`}
                                                                 target="_blank"
                                                                 rel="noopener noreferrer"
                                                                 className="px-2 py-1 rounded-lg bg-emerald-600 text-white text-[11px] font-bold"
@@ -1000,7 +1000,7 @@ export const ShipmentDetailsV2Page = () => {
                                             <span>
                                                 {canViewDocuments
                                                     ? (isRTL ? 'وثائق الشحن والبوليصة (AWB)' : 'Official Carrier Paperwork & Customs Hub')
-                                                    : (isRTL ? 'بوليصة تارجت لوجستكس (QR)' : 'Target Hub Waybill & QR')}
+                                                    : (isRTL ? 'بوليصة 3PL موثوق (QR)' : '3PL Mawthook Hub Waybill & QR')}
                                             </span>
                                         </h2>
                                         {canViewDocuments && (isPlatformOps || canBookCarriers) && (
@@ -1102,7 +1102,7 @@ export const ShipmentDetailsV2Page = () => {
 
                                         <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 flex flex-col justify-between gap-3">
                                             <div>
-                                                <div className="text-xs font-bold text-slate-900 dark:text-white">{isRTL ? 'بوليصة المستودع QR' : 'Target Hub QR'}</div>
+                                                <div className="text-xs font-bold text-slate-900 dark:text-white">{isRTL ? 'بوليصة المستودع QR' : '3PL Mawthook Hub QR'}</div>
                                                 <div className="text-[11px] text-slate-500 dark:text-slate-400">{isRTL ? 'مستند النظام' : 'System Waybill'}</div>
                                             </div>
                                             <button type="button" onClick={handleGenerateInvoiceQR} className="min-h-[36px] rounded-lg border border-slate-300 dark:border-slate-600 text-xs font-bold cursor-pointer">

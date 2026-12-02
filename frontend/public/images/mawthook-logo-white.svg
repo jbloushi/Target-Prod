@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 260 56" width="260" height="56" role="img" aria-label="3PL Mawthook - 3rd Party Logistics">
+  <rect x="2" y="6" width="44" height="44" rx="11" fill="#38bdf8"/>
+  <path d="M13 22 L24 15 L35 22 L24 29 Z" fill="#0f172a" opacity="0.92"/>
+  <path d="M13 24 L24 31 L24 41 L13 34 Z" fill="#ffffff" opacity="0.9"/>
+  <path d="M35 24 L24 31 L24 41 L35 34 Z" fill="#e0f2fe"/>
+  <text x="56" y="29" font-family="Inter, system-ui, -apple-system, sans-serif" font-size="21" font-weight="800" fill="#ffffff" letter-spacing="-0.4">3PL <tspan fill="#38bdf8">Mawthook</tspan></text>
+  <text x="57" y="45" font-family="Inter, system-ui, -apple-system, sans-serif" font-size="10.5" font-weight="700" fill="#cbd5e1" letter-spacing="1.1">3RD PARTY LOGISTICS</text>
+</svg>

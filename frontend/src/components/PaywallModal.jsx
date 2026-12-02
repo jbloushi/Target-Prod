@@ -30,7 +30,7 @@ const PaywallModal = ({ isOpen, onClose, featureName = 'Fleet Management Pro' })
   ];
 
   const handleContactSales = () => {
-    const text = encodeURIComponent(`Hello Target Logistics Team, I am interested in upgrading to the ${featureName} Enterprise plan for our organization.`);
+    const text = encodeURIComponent(`Hello 3PL Mawthook Team, I am interested in upgrading to the ${featureName} Enterprise plan for our organization.`);
     window.open(`https://wa.me/96599999999?text=${text}`, '_blank');
   };
 

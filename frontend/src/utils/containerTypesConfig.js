@@ -1,7 +1,7 @@
 /**
  * Container Types Configuration
  * Supports dynamic configuration via VITE_CONTAINER_TYPES_CONFIG env var (JSON array)
- * Falls back to standard Target Logistics brand defaults.
+ * Falls back to standard 3PL Mawthook brand defaults.
  */
 
 export const DEFAULT_CONTAINER_TYPES = [

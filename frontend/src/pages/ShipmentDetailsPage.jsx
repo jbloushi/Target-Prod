@@ -206,7 +206,7 @@ const DaisyPhoneInput = ({
 
 // Presets exactly from KineticShipmentWizard
 const SENDER_PRESETS = [
-  { label: '🏢 Shuwaikh Logistics Hub', city: 'Shuwaikh Industrial', country: 'Kuwait', countryCode: 'KW', phoneCountryCode: '+965', zip: '70001', addr1: 'Block 1, Street 14, Target Logistics Hub' },
+  { label: '🏢 Shuwaikh Logistics Hub', city: 'Shuwaikh Industrial', country: 'Kuwait', countryCode: 'KW', phoneCountryCode: '+965', zip: '70001', addr1: 'Block 1, Street 14, 3PL Mawthook Hub' },
   { label: '🏪 Airport Cargo Terminal', city: 'Farwaniya', country: 'Kuwait', countryCode: 'KW', phoneCountryCode: '+965', zip: '80000', addr1: 'Cargo City, Kuwait International Airport' },
   { label: '🏬 Kuwait City Financial Centre', city: 'Kuwait City', country: 'Kuwait', countryCode: 'KW', phoneCountryCode: '+965', zip: '13001', addr1: 'Sharq, Block 3, Al-Hamra Tower Wing' }
 ];
@@ -258,7 +258,7 @@ const KNOWN_CARRIERS = {
     badge: 'Domestic Same-Day',
     color: '#059669',
     icon: 'electric_rickshaw',
-    desc: 'Target Logistics domestic courier dispatch & same-day local distribution.'
+    desc: '3PL Mawthook domestic courier dispatch & same-day local distribution.'
   }
 };
 
@@ -324,7 +324,7 @@ const formatTimestampKuwait = (timestamp) => {
 };
 
 /**
- * Target Logistics Global — Shipment Details & Tracking Dossier
+ * 3PL Mawthook Global — Shipment Details & Tracking Dossier
  * Fully revamped with DaisyUI v4 + Tailwind CSS.
  * 100% Design Continuity with DashboardPage and ShipmentsPage.
  */
@@ -633,7 +633,7 @@ const ShipmentDetailsPage = () => {
     const handleShareLocationWithCarrier = () => {
         if (!shipment?.trackingNumber) return;
         const url = `${window.location.origin}/track/${shipment.trackingNumber}/location`;
-        const text = encodeURIComponent(`Target Logistics - Pinned GPS Location for Consignment #${shipment.trackingNumber}: ${url}`);
+        const text = encodeURIComponent(`3PL Mawthook - Pinned GPS Location for Consignment #${shipment.trackingNumber}: ${url}`);
         window.open(`https://wa.me/?text=${text}`, '_blank');
     };
 
@@ -648,7 +648,7 @@ const ShipmentDetailsPage = () => {
     const handleShareReturnWithCarrier = () => {
         if (!shipment?.trackingNumber) return;
         const url = `${window.location.origin}/returns/${shipment.trackingNumber}`;
-        const text = encodeURIComponent(`Target Logistics - Reverse Return & Paperwork Portal for Consignment #${shipment.trackingNumber}: ${url}`);
+        const text = encodeURIComponent(`3PL Mawthook - Reverse Return & Paperwork Portal for Consignment #${shipment.trackingNumber}: ${url}`);
         window.open(`https://wa.me/?text=${text}`, '_blank');
     };
 
@@ -811,7 +811,7 @@ const ShipmentDetailsPage = () => {
                 quotedPrice: shipment.price || 0,
                 currency: shipment.currency || 'KWD',
                 selectedAddons: Array.isArray(shipment.selectedAddons) ? shipment.selectedAddons : [],
-                pickupType: shipment.pickupRequired || shipment.pickupDate ? 'Schedule Driver Pickup' : 'Drop-off at Target Hub',
+                pickupType: shipment.pickupRequired || shipment.pickupDate ? 'Schedule Driver Pickup' : 'Drop-off at 3PL Mawthook Hub',
                 pickupDate: shipment.pickupDate ? shipment.pickupDate.slice(0, 10) : '',
                 pickupTime: shipment.pickupTime || '9:00 AM – 12:00 PM',
                 instructions: shipment.specialInstructions || shipment.remarks || ''
@@ -1723,7 +1723,7 @@ const ShipmentDetailsPage = () => {
                             </button>
                         )}
 
-                        {/* Target Hub Standard Document: Invoice / QR */}
+                        {/* 3PL Mawthook Hub Standard Document: Invoice / QR */}
                         <button
                             type="button"
                             onClick={handleGenerateInvoiceQR}
@@ -2412,7 +2412,7 @@ const ShipmentDetailsPage = () => {
                                          Target Shipment Receipt
                                      </h4>
                                      <p className="text-[11px] text-base-content/60">
-                                         {isRTL ? 'إيصال الشحنة الرسمي من تارجت' : 'Target Logistics branded customer receipt'}
+                                         {isRTL ? 'إيصال الشحنة الرسمي من تارجت' : '3PL Mawthook branded customer receipt'}
                                      </p>
                                  </div>
                                  {resolvedTargetReceipt ? (
@@ -2448,7 +2448,7 @@ const ShipmentDetailsPage = () => {
                                  </div>
                              )}
 
-                             {/* Document 3: Target Hub Handover / Invoice QR */}
+                             {/* Document 3: 3PL Mawthook Hub Handover / Invoice QR */}
                              <div className="p-3.5 bg-base-200/40 border border-base-200 rounded-xl flex flex-col justify-between space-y-3">
                                  <div className="space-y-1">
                                      <div className="flex items-center justify-between">
@@ -2460,7 +2460,7 @@ const ShipmentDetailsPage = () => {
                                          </span>
                                      </div>
                                      <h4 className="font-extrabold text-xs text-base-content">
-                                         {isRTL ? 'منافست الفرز وباركود المخزن' : 'Target Hub Invoice & QR'}
+                                         {isRTL ? 'منافست الفرز وباركود المخزن' : '3PL Mawthook Hub Invoice & QR'}
                                      </h4>
                                      <p className="text-[11px] text-base-content/60">
                                          {isRTL ? 'تسليم مركز العمليات ومسح المخازن' : 'Hub handover & warehouse scan sheet'}
@@ -3325,7 +3325,7 @@ const ShipmentDetailsPage = () => {
                 }}
             />
 
-            {/* Centered Wide Digital Modal - Target Logistics Editing Wizard */}
+            {/* Centered Wide Digital Modal - 3PL Mawthook Editing Wizard */}
             {editDrawerOpen && shipment && (
                 <div className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 md:p-6 bg-black/60 backdrop-blur-md animate-in fade-in duration-200">
                     <div 

@@ -25,7 +25,7 @@ export function formatExactMessageCopy(log) {
         const effTel = recvTel || log.recipientPhone || '';
         const docs = log.shipment?.documents || {};
         const effInvoice = invoice || (docs.phenixReceiptNo ? `Bill #${docs.phenixBillId} (Receipt #${docs.phenixReceiptNo})` : (docs.phenixBillId ? `Bill #${docs.phenixBillId}` : (docs.invoiceNumber || shipmentAwb || '')));
-        const effUrl = trackUrl || (shipmentAwb ? `https://target-kw.com/track/${shipmentAwb}` : '');
+        const effUrl = trackUrl || (shipmentAwb ? `https://3pl.mawthook.io/track/${shipmentAwb}` : '');
 
         return (
             (shipmentAwb ? `Shipment: ${shipmentAwb}\n\n` : '') +
@@ -43,7 +43,7 @@ export function formatExactMessageCopy(log) {
         const effAwb = shipmentAwb || headerAwb;
         return (
             (effAwb ? `Shipment: ${effAwb}\n\n` : '') +
-            `Track Order: ${trackUrl || `https://target-kw.com/track/${effAwb}`}\n` +
+            `Track Order: ${trackUrl || `https://3pl.mawthook.io/track/${effAwb}`}\n` +
             `Date: ${date || ''}\n` +
             `Receiver: ${recvName || log.recipientName || 'Recipient'}\n` +
             `Phone: ${recvTel || log.recipientPhone || ''}`
@@ -59,7 +59,7 @@ export function formatExactMessageCopy(log) {
             (estDelivery ? `Estimated Delivery: ${estDelivery}\n` : '') +
             `Status: ${status || 'Shipment In Transit'}\n` +
             (updated ? `Updated: ${updated}\n` : '') +
-            `Track Order: ${trackUrl || `https://target-kw.com/track/${shipmentAwb}`}`
+            `Track Order: ${trackUrl || `https://3pl.mawthook.io/track/${shipmentAwb}`}`
         ).trim();
     }
 
@@ -277,7 +277,7 @@ export const AdminWhatsAppLogsPage = () => {
         const p = (provider || '').toUpperCase();
         if (p === 'SHIPMENT_WHATSAPP' || p === 'TARGET_MSG') {
             return {
-                label: 'msg.target-kw.com',
+                label: 'msg.3pl.mawthook.io',
                 sub: 'Target Microservice',
                 badgeClass: 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border-emerald-500/20'
             };
@@ -302,7 +302,7 @@ export const AdminWhatsAppLogsPage = () => {
                 <div>
                     <div className="flex items-center gap-2 mb-1.5 flex-wrap">
                         <span className="badge badge-success text-white font-mono font-bold text-xs uppercase tracking-wider">
-                            WHATSAPP AUDIT COCKPIT • MSG.TARGET-KW.COM & META
+                            WHATSAPP AUDIT COCKPIT • MSG.3pl.mawthook.io & META
                         </span>
                         <span className="badge badge-outline border-base-300 text-xs font-mono">
                             LIVE FEED
@@ -345,7 +345,7 @@ export const AdminWhatsAppLogsPage = () => {
                         onClick={handleSyncTelemetry}
                         disabled={syncingTelemetry || loading}
                         className="btn btn-sm btn-outline border-emerald-500/40 text-emerald-600 dark:text-emerald-400 hover:bg-emerald-500/10 gap-1.5 font-bold"
-                        title={lang === 'ar' ? 'مزامنة إيصالات التسليم والقراءة من بوابة msg' : 'Sync delivery & read receipts from msg.target-kw.com'}
+                        title={lang === 'ar' ? 'مزامنة إيصالات التسليم والقراءة من بوابة msg' : 'Sync delivery & read receipts from msg.3pl.mawthook.io'}
                     >
                         <span className={`material-symbols-outlined text-[18px] ${syncingTelemetry ? 'animate-spin' : ''}`}>
                             sync_alt
@@ -547,7 +547,7 @@ export const AdminWhatsAppLogsPage = () => {
                         >
                             <option value="ALL">{lang === 'ar' ? 'كافة البوابات' : 'All Gateways'}</option>
                             <option value="EVOLUTION">Evolution API (evo.mawthook.io)</option>
-                            <option value="SHIPMENT_WHATSAPP">Target Microservice (msg.target-kw.com)</option>
+                            <option value="SHIPMENT_WHATSAPP">Target Microservice (msg.3pl.mawthook.io)</option>
                             <option value="META">Meta Cloud API (WABA)</option>
                             <option value="CHATWOOT">Inbox (Legacy)</option>
                         </select>

@@ -451,7 +451,7 @@ export const TargetLogisticsWizard = ({
 
   // ── Quick Location Presets ──
   const senderPresets = useMemo(() => [
-    { label: '🏢 Shuwaikh Logistics Hub', city: 'Shuwaikh Industrial', country: 'Kuwait', countryCode: 'KW', phoneCountryCode: '+965', zip: '70001', addr1: 'Block 1, Street 14, Target Logistics Hub', area: 'Shuwaikh Industrial', state: 'Al Asimah' },
+    { label: '🏢 Shuwaikh Logistics Hub', city: 'Shuwaikh Industrial', country: 'Kuwait', countryCode: 'KW', phoneCountryCode: '+965', zip: '70001', addr1: 'Block 1, Street 14, 3PL Mawthook Hub', area: 'Shuwaikh Industrial', state: 'Al Asimah' },
     { label: '✈️ Airport Cargo Terminal', city: 'Farwaniya', country: 'Kuwait', countryCode: 'KW', phoneCountryCode: '+965', zip: '80000', addr1: 'Cargo City, Kuwait International Airport', area: 'Farwaniya', state: 'Farwaniya' },
     { label: '🏙️ Kuwait City Financial Centre', city: 'Kuwait City', country: 'Kuwait', countryCode: 'KW', phoneCountryCode: '+965', zip: '13001', addr1: 'Sharq, Block 3, Al-Hamra Tower Wing', area: 'Sharq', state: 'Al Asimah' }
   ], []);
@@ -1713,7 +1713,7 @@ export const TargetLogisticsWizard = ({
                           type="text"
                           value={sender.company}
                           onChange={(e) => setSender({ ...sender, company: e.target.value })}
-                          placeholder="Target Logistics Co."
+                          placeholder="3PL Mawthook Co."
                           className="w-full text-xs font-semibold outline-none bg-transparent"
                         />
                       </div>
@@ -3832,8 +3832,8 @@ export const TargetLogisticsWizard = ({
                   />
                   <label htmlFor="policyAgreement" className="text-xs font-semibold text-base-content cursor-pointer leading-relaxed select-none">
                     {isRTL 
-                      ? 'أقر بصحة البيانات الجمركية ومحتويات الشحنة، وخلوها من أي مواد ممنوعة أو غير مصرح بها نظاماً، وأوافق على شروط الخدمة وسياسة النقل لشركة تارجت للخدمات اللوجستية والناقل المعتمد.' 
-                      : 'I confirm that the shipment details and customs declarations are accurate, that no prohibited or unregistered dangerous goods are enclosed, and I agree to the Target Logistics Terms of Service and Carrier Carriage Policy.'}
+                      ? 'أقر بصحة البيانات الجمركية ومحتويات الشحنة، وخلوها من أي مواد ممنوعة أو غير مصرح بها نظاماً، وأوافق على شروط الخدمة وسياسة النقل ل3PL موثوق للخدمات اللوجستية والناقل المعتمد.' 
+                      : 'I confirm that the shipment details and customs declarations are accurate, that no prohibited or unregistered dangerous goods are enclosed, and I agree to the 3PL Mawthook Terms of Service and Carrier Carriage Policy.'}
                   </label>
                 </div>
               </div>

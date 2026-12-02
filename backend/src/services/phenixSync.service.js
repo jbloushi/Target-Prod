@@ -699,7 +699,7 @@ function validatePhenixRow(row) {
     const derivedCarrier = deriveCarrier(costCenter, carrierTracking);
 
     // Merchant Store Organization & Client ID
-    const merchantName = String(row.Client || '').trim() || 'Target Logistics';
+    const merchantName = String(row.Client || '').trim() || '3PL Mawthook';
     const merchantId = String(row.client_id || '').trim();
     
     // Sender Contact (may differ from Merchant Store Name)
@@ -1436,7 +1436,7 @@ class PhenixSyncService {
                     action: wasCreated ? 'CREATED' : 'UPDATED',
                     carrierSynced: existingHistory.length > 0,
                     whatsAppSent: false,
-                    publicTrackingUrl: `https://target-kw.com/track/${shipment.trackingNumber}`
+                    publicTrackingUrl: `https://3pl.mawthook.io/track/${shipment.trackingNumber}`
                 });
 
                 if (wasCreated || needsFinancialSync) {
@@ -1569,7 +1569,7 @@ class PhenixSyncService {
                         if (billId) {
                             const microSent = await whatsappService.checkMicroserviceSent(billId, microRole);
                             if (microSent?.sent) {
-                                logger.info(`[PhenixSync Background] Bill #${billId} (${microRole}) already messaged via msg.target-kw.com autosend (at ${microSent.sentAt}). Skipping dispatch and logging state.`);
+                                logger.info(`[PhenixSync Background] Bill #${billId} (${microRole}) already messaged via msg.3pl.mawthook.io autosend (at ${microSent.sentAt}). Skipping dispatch and logging state.`);
                                 await prisma.shipmentNotificationLog.create({
                                     data: {
                                         shipmentId: item.shipment.id,

@@ -6,7 +6,7 @@ export const TermsPage = () => {
     <div className="p-4 sm:p-6 lg:p-8 max-w-5xl mx-auto space-y-6 font-sans">
       <PageHeader
         title="Commercial Terms of Carriage & Service"
-        subtitle="Last Updated: February 2026 • Target Logistics Global Express W.L.L."
+        subtitle="Last Updated: February 2026 • 3PL Mawthook Global Express W.L.L."
       />
 
       <div className="card bg-base-100 border border-base-200 shadow-sm p-6 sm:p-10 space-y-6 text-sm text-base-content/75 leading-relaxed">
@@ -15,7 +15,7 @@ export const TermsPage = () => {
             1. Agreement of Carriage
           </h2>
           <p>
-            By booking a shipment, generating an Air Waybill (AWB), or accessing the Target Logistics Global platform, the shipper ("Consignor") accepts these Terms and Conditions on behalf of themselves and the receiver ("Consignee"). All airfreight carriage is subject to the Warsaw and Montreal Conventions where applicable.
+            By booking a shipment, generating an Air Waybill (AWB), or accessing the 3PL Mawthook Global platform, the shipper ("Consignor") accepts these Terms and Conditions on behalf of themselves and the receiver ("Consignee"). All airfreight carriage is subject to the Warsaw and Montreal Conventions where applicable.
           </p>
         </div>
 
@@ -24,7 +24,7 @@ export const TermsPage = () => {
             2. Volumetric Weight & Discrepancy Audits
           </h2>
           <p>
-            Chargeable weight is calculated based on the greater of actual gross dead weight or volumetric weight (using the standard IATA divisor: <code className="bg-base-200 px-1 py-0.5 rounded font-mono font-bold">L x W x H (cm) / 5000</code>). In the event of a certified scale discrepancy exceeding 0.05 kg identified during warehouse scan-in, Target Logistics reserves the right to re-rate the consignment based on certified dimensions.
+            Chargeable weight is calculated based on the greater of actual gross dead weight or volumetric weight (using the standard IATA divisor: <code className="bg-base-200 px-1 py-0.5 rounded font-mono font-bold">L x W x H (cm) / 5000</code>). In the event of a certified scale discrepancy exceeding 0.05 kg identified during warehouse scan-in, 3PL Mawthook reserves the right to re-rate the consignment based on certified dimensions.
           </p>
         </div>
 

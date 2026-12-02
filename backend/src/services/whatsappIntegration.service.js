@@ -148,7 +148,7 @@ async function checkMicroserviceSent(billId, role = 'receiver') {
     if (!billId) return { sent: false };
     try {
         const settings = getSystemSettings()?.whatsapp || {};
-        const serviceUrl = String(settings.serviceUrl || 'https://msg.target-kw.com').replace(/\/+$/, '');
+        const serviceUrl = String(settings.serviceUrl || 'https://msg.3pl.mawthook.io').replace(/\/+$/, '');
         const res = await axios.get(`${serviceUrl}/api/send/check-sent`, {
             params: { billId, role },
             timeout: 5000
@@ -160,11 +160,11 @@ async function checkMicroserviceSent(billId, role = 'receiver') {
 }
 
 /**
- * Dispatch message via the Shipment-WhatsApp Microservice (https://msg.target-kw.com)
+ * Dispatch message via the Shipment-WhatsApp Microservice (https://msg.3pl.mawthook.io)
  */
-async function sendViaShipmentWhatsappMicroservice({ serviceUrl = 'https://msg.target-kw.com', templateName, language, toPhone, variables = [], headerVariables = [], billId = null, trackingNumber = null, role = 'receiver', apiKey = null, buttonUrlParam = null }) {
+async function sendViaShipmentWhatsappMicroservice({ serviceUrl = 'https://msg.3pl.mawthook.io', templateName, language, toPhone, variables = [], headerVariables = [], billId = null, trackingNumber = null, role = 'receiver', apiKey = null, buttonUrlParam = null }) {
     const cleanPhone = String(toPhone).replace(/\D/g, '');
-    const cleanServiceUrl = String(serviceUrl || 'https://msg.target-kw.com').replace(/\/+$/, '');
+    const cleanServiceUrl = String(serviceUrl || 'https://msg.3pl.mawthook.io').replace(/\/+$/, '');
     const url = `${cleanServiceUrl}/api/send`;
 
     const lang = language || getTemplateLanguage(templateName);
@@ -353,16 +353,16 @@ function buildEvolutionShipmentText({ context = {}, shipment = {}, customMessage
     const dateDisplay = context.shipmentDateDisplay || formatLegibleDate(shipment.createdAt || context.updatedAt || new Date());
     const receiverName = resolvedReceiverName || shipment.destination?.contactPerson || shipment.destination?.name || '[receiver name]';
     const receiverPhone = resolvedReceiverPhone || shipment.destination?.phone || '[receiver telephone]';
-    const trackingUrl = context.publicTrackingLink || `https://target-kw.com/track/${context.trackingNumber || shipment.trackingNumber}`;
+    const trackingUrl = context.publicTrackingLink || `https://3pl.mawthook.io/track/${context.trackingNumber || shipment.trackingNumber}`;
     return (
         `📦 *Shipment: ${tracking}*\n` +
-        `Thank you for choosing Target Logistics.\n\n` +
+        `Thank you for choosing 3PL Mawthook.\n\n` +
         `Invoice: ${invoice}\n` +
         `Date: ${dateDisplay}\n` +
         `Receiver Name: ${receiverName}\n` +
         `Receiver Tel: ${receiverPhone}\n\n` +
         `Track Order: ${trackingUrl}\n\n` +
-        `Target Logistics\nwww.target-kw.com`
+        `3PL Mawthook\nwww.3pl.mawthook.io`
     );
 }
 
@@ -453,7 +453,7 @@ function buildMicroserviceVariables({
         headerVariables = [displayTracking];
     } else if (chosenTemplate === 'payment_request_v1') {
         const payAmt = customMessage?.amount || context.amountDue || `${Number(shipment.remainingBalance || shipment.price || 0).toFixed(3)} ${shipment.currency || 'KWD'}`;
-        const payUrl = customMessage?.paymentLink || context.publicPaymentLink || `https://target-kw.com/pay/${displayTracking}`;
+        const payUrl = customMessage?.paymentLink || context.publicPaymentLink || `https://3pl.mawthook.io/pay/${displayTracking}`;
         variables = [
             effectiveRecipientName,
             payAmt,
@@ -470,7 +470,7 @@ function buildMicroserviceVariables({
         ];
         headerVariables = [displayTracking];
     } else if (chosenTemplate === 'return_portal_v1') {
-        const retUrl = customMessage?.returnUrl || `https://target-kw.com/returns/${displayTracking}`;
+        const retUrl = customMessage?.returnUrl || `https://3pl.mawthook.io/returns/${displayTracking}`;
         variables = [
             effectiveRecipientName,
             displayTracking,
@@ -519,7 +519,7 @@ function buildMetaMessagePayload(toPhone, eventType, context, templateNameOverri
         : (context.updatedAt ? formatLegibleDate(context.updatedAt) : formatLegibleDate(new Date()));
     const timeFormatted = new Date().toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', hour12: true });
     const fullUpdatedText = `${dateFormatted} at ${timeFormatted}`;
-    const trackingUrl = context.publicTrackingLink || `https://target-kw.com/track/${context.trackingNumber}`;
+    const trackingUrl = context.publicTrackingLink || `https://3pl.mawthook.io/track/${context.trackingNumber}`;
     const displayTracking = context.trackingNumber || 'TRG-SHIPMENT';
 
     let components = [];
@@ -597,7 +597,7 @@ function buildMetaMessagePayload(toPhone, eventType, context, templateNameOverri
             }
         ];
     } else if (targetTemplateName === 'payment_request_v1') {
-        const paymentLink = context.publicPaymentLink || context.paymentUrl || `https://target-kw.com/pay/${displayTracking}`;
+        const paymentLink = context.publicPaymentLink || context.paymentUrl || `https://3pl.mawthook.io/pay/${displayTracking}`;
         components = [
             {
                 type: 'header',
@@ -645,7 +645,7 @@ function buildMetaMessagePayload(toPhone, eventType, context, templateNameOverri
                 parameters: [
                     { type: 'text', text: context.recipientName || 'Valued Customer' },
                     { type: 'text', text: displayTracking },
-                    { type: 'text', text: `https://target-kw.com/returns/${displayTracking}` }
+                    { type: 'text', text: `https://3pl.mawthook.io/returns/${displayTracking}` }
                 ]
             }
         ];
@@ -931,7 +931,7 @@ class WhatsAppIntegrationService {
                 };
             }
 
-            // 2. Check microservice (msg.target-kw.com) sent store
+            // 2. Check microservice (msg.3pl.mawthook.io) sent store
             if (billId) {
                 const microSent = await checkMicroserviceSent(billId, microRole);
                 if (microSent?.sent) {
@@ -1169,16 +1169,16 @@ class WhatsAppIntegrationService {
             throw templateError;
         }
 
-        // 1. Explicit Shipment-WhatsApp Microservice Dispatch (msg.target-kw.com)
+        // 1. Explicit Shipment-WhatsApp Microservice Dispatch (msg.3pl.mawthook.io)
         if (provider === 'SHIPMENT_WHATSAPP' || provider === 'TARGET_MSG') {
-            const serviceUrl = settings.serviceUrl || 'https://msg.target-kw.com';
+            const serviceUrl = settings.serviceUrl || 'https://msg.3pl.mawthook.io';
             const estDeliveryFormatted = formatLegibleDate(context.estimatedDeliveryDate);
             const dateFormatted = chosenTemplate === 'shipment_confirmation_2'
                 ? (context.shipmentDateDisplay || formatLegibleDate(shipment.createdAt || context.updatedAt || new Date()))
                 : (context.updatedAt ? formatLegibleDate(context.updatedAt) : formatLegibleDate(new Date()));
             const timeFormatted = new Date().toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', hour12: true });
             const fullUpdatedText = `${dateFormatted} at ${timeFormatted}`;
-            const trackingUrl = context.publicTrackingLink || `https://target-kw.com/track/${context.trackingNumber}`;
+            const trackingUrl = context.publicTrackingLink || `https://3pl.mawthook.io/track/${context.trackingNumber}`;
             const displayTracking = shipment.dhlTrackingNumber || context.trackingNumber || shipment.trackingNumber;
 
             const { variables, headerVariables } = buildMicroserviceVariables({
@@ -1304,7 +1304,7 @@ class WhatsAppIntegrationService {
             }
         }
 
-        // 2. Primary Chatwoot Outbound Dispatch with Emergency Fallback to msg.target-kw.com
+        // 2. Primary Chatwoot Outbound Dispatch with Emergency Fallback to msg.3pl.mawthook.io
         if (provider === 'CHATWOOT' || (!['MOCK', 'META', 'EVOLUTION'].includes(provider))) {
             const displayTracking = shipment.dhlTrackingNumber || context.trackingNumber || shipment.trackingNumber;
             const estDeliveryFormatted = formatLegibleDate(context.estimatedDeliveryDate);
@@ -1313,7 +1313,7 @@ class WhatsAppIntegrationService {
                 : (context.updatedAt ? formatLegibleDate(context.updatedAt) : formatLegibleDate(new Date()));
             const timeFormatted = new Date().toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', hour12: true });
             const fullUpdatedText = `${dateFormatted} at ${timeFormatted}`;
-            const trackingUrl = context.publicTrackingLink || `https://target-kw.com/track/${context.trackingNumber}`;
+            const trackingUrl = context.publicTrackingLink || `https://3pl.mawthook.io/track/${context.trackingNumber}`;
 
             try {
                 const chatwootResult = await chatwootService.dispatchSingleNotification({
@@ -1353,7 +1353,7 @@ class WhatsAppIntegrationService {
 
                 if (is5xx || isTimeout || isNetwork || isConfigMissing) {
                     const fallbackReason = `Chatwoot dispatch failed (${chatwootErr.response?.status || chatwootErr.status || chatwootErr.code || chatwootErr.message})`;
-                    logger.warn(`[chatwoot fallback] ${fallbackReason} for ${shipment.trackingNumber} to ${role}. Failing over to msg.target-kw.com`);
+                    logger.warn(`[chatwoot fallback] ${fallbackReason} for ${shipment.trackingNumber} to ${role}. Failing over to msg.3pl.mawthook.io`);
 
                     const { variables, headerVariables } = buildMicroserviceVariables({
                         chosenTemplate,
@@ -1375,7 +1375,7 @@ class WhatsAppIntegrationService {
                         let fallbackResult;
                         try {
                             fallbackResult = await sendViaShipmentWhatsappMicroservice({
-                                serviceUrl: settings.serviceUrl || 'https://msg.target-kw.com',
+                                serviceUrl: settings.serviceUrl || 'https://msg.3pl.mawthook.io',
                                 templateName: chosenTemplate,
                                 language: getTemplateLanguage(chosenTemplate),
                                 toPhone: phone,
@@ -1407,7 +1407,7 @@ class WhatsAppIntegrationService {
                                 });
                                 chosenTemplate = fallbackMicroTemplate;
                                 fallbackResult = await sendViaShipmentWhatsappMicroservice({
-                                    serviceUrl: settings.serviceUrl || 'https://msg.target-kw.com',
+                                    serviceUrl: settings.serviceUrl || 'https://msg.3pl.mawthook.io',
                                     templateName: fallbackMicroTemplate,
                                     language: 'en_US',
                                     toPhone: phone,
@@ -1634,7 +1634,7 @@ class WhatsAppIntegrationService {
         }
 
         if (provider === 'SHIPMENT_WHATSAPP' || provider === 'TARGET_MSG') {
-            const serviceUrl = settings.serviceUrl || 'https://msg.target-kw.com';
+            const serviceUrl = settings.serviceUrl || 'https://msg.3pl.mawthook.io';
             const tmpl = metadata.templateName || 'shipment_tracking_quick';
             const vars = metadata.variables || [
                 'TRG-DIRECT',
@@ -1642,7 +1642,7 @@ class WhatsAppIntegrationService {
                 'TRG-DIRECT',
                 recipientName || 'Valued Customer',
                 cleanPhone,
-                'https://target-kw.com'
+                'https://3pl.mawthook.io'
             ];
             return await sendViaShipmentWhatsappMicroservice({
                 serviceUrl,
@@ -1705,7 +1705,7 @@ class WhatsAppIntegrationService {
      */
     async getMetaTemplates() {
         const settings = getSystemSettings()?.whatsapp || {};
-        const serviceUrl = (settings.serviceUrl || 'https://msg.target-kw.com').replace(/\/+$/, '');
+        const serviceUrl = (settings.serviceUrl || 'https://msg.3pl.mawthook.io').replace(/\/+$/, '');
 
         try {
             const url = `${serviceUrl}/api/templates`;
@@ -1773,7 +1773,7 @@ class WhatsAppIntegrationService {
 
         // Microservice Dispatch
         if (provider === 'SHIPMENT_WHATSAPP' || provider === 'TARGET_MSG') {
-            const serviceUrl = settings.serviceUrl || 'https://msg.target-kw.com';
+            const serviceUrl = settings.serviceUrl || 'https://msg.3pl.mawthook.io';
             const variables = [
                 contactName,
                 orgName,
@@ -1800,7 +1800,7 @@ class WhatsAppIntegrationService {
         const unapplied = Number(summary.unappliedBalance || organization?.unappliedBalance || 0).toFixed(3);
 
         const messageText = 
-`${devNotice}📋 *TARGET LOGISTICS - KINETIC ACCOUNT STATEMENT*
+`${devNotice}📋 *3PL MAWTHOOK - KINETIC ACCOUNT STATEMENT*
 ━━━━━━━━━━━━━━━━━━━━
 🏢 *Account:* ${orgName}
 📅 *As of:* ${today}
@@ -1810,11 +1810,11 @@ class WhatsAppIntegrationService {
 💵 *Unapplied Balance:* ${unapplied} ${cur}
 
 ━━━━━━━━━━━━━━━━━━━━
-To review full statement ledger or reconcile invoices, please visit the Target Logistics Portal.
-For remittance assistance, reply directly to this message or contact accounting@target-kw.com.
+To review full statement ledger or reconcile invoices, please visit the 3PL Mawthook Portal.
+For remittance assistance, reply directly to this message or contact accounting@3pl.mawthook.io.
 
-*Target Logistics Services W.L.L.*
-www.target-kw.com | +965 6965 6563`;
+*3PL Mawthook Services W.L.L.*
+www.3pl.mawthook.io | +965 6965 6563`;
 
         return await this.sendDirectTextMessage({
             toPhone: phone,
@@ -1849,7 +1849,7 @@ www.target-kw.com | +965 6965 6563`;
 
         // Microservice Dispatch
         if (provider === 'SHIPMENT_WHATSAPP' || provider === 'TARGET_MSG') {
-            const serviceUrl = settings.serviceUrl || 'https://msg.target-kw.com';
+            const serviceUrl = settings.serviceUrl || 'https://msg.3pl.mawthook.io';
             const variables = [
                 contactName,
                 invNum,
@@ -1876,7 +1876,7 @@ www.target-kw.com | +965 6965 6563`;
         const itemsCount = invoice.lines?.length || 0;
 
         const messageText = 
-`${devNotice}🧾 *TARGET LOGISTICS - INVOICE NOTIFICATION*
+`${devNotice}🧾 *3PL MAWTHOOK - INVOICE NOTIFICATION*
 ━━━━━━━━━━━━━━━━━━━━
 📄 *Invoice #:* ${invNum}
 🏢 *Billed To:* ${orgName}
@@ -1890,8 +1890,8 @@ www.target-kw.com | +965 6965 6563`;
 Please quote invoice number *${invNum}* with your bank remittance or K-Net payment reference.
 To download your PDF invoice, log in to your dashboard.
 
-*Target Logistics Services W.L.L.*
-www.target-kw.com | +965 6965 6563`;
+*3PL Mawthook Services W.L.L.*
+www.3pl.mawthook.io | +965 6965 6563`;
 
         return await this.sendDirectTextMessage({
             toPhone: phone,
@@ -2161,7 +2161,7 @@ www.target-kw.com | +965 6965 6563`;
         const attemptMicroserviceOtp = async () => {
             if (microserviceAttempted) return null;
             microserviceAttempted = true;
-            const serviceUrl = settings.serviceUrl || 'https://msg.target-kw.com';
+            const serviceUrl = settings.serviceUrl || 'https://msg.3pl.mawthook.io';
             try {
                 const res = await sendViaShipmentWhatsappMicroservice({
                     serviceUrl,
@@ -2247,7 +2247,7 @@ www.target-kw.com | +965 6965 6563`;
      * Request Location Pin from Consignee via WhatsApp API using Meta template 'location_request_v1'
      */
     async sendLocationRequestNotification({ shipment, recipientPhone = null, recipientName = null, locationUrl = null }) {
-        const baseUrl = config.publicTrackingBaseUrl || config.frontendUrl || 'https://target-kw.com';
+        const baseUrl = config.publicTrackingBaseUrl || config.frontendUrl || 'https://3pl.mawthook.io';
         const url = locationUrl || `${String(baseUrl).replace(/\/+$/, '')}/track/${encodeURIComponent(shipment.trackingNumber)}/location`;
         const phone = recipientPhone || shipment.destination?.phone || shipment.customerPhone;
         const name = recipientName || shipment.destination?.contactPerson || shipment.destination?.name || shipment.customerName;
@@ -2270,7 +2270,7 @@ www.target-kw.com | +965 6965 6563`;
      * Send Reverse Return & Paperwork Portal link to Consignee via WhatsApp API using Meta template 'return_portal_v1'
      */
     async sendReturnPortalNotification({ shipment, recipientPhone = null, recipientName = null, returnUrl = null }) {
-        const baseUrl = config.publicTrackingBaseUrl || config.frontendUrl || 'https://target-kw.com';
+        const baseUrl = config.publicTrackingBaseUrl || config.frontendUrl || 'https://3pl.mawthook.io';
         const url = returnUrl || `${String(baseUrl).replace(/\/+$/, '')}/returns/${encodeURIComponent(shipment.trackingNumber)}`;
         const phone = recipientPhone || shipment.destination?.phone || shipment.customerPhone;
         const name = recipientName || shipment.destination?.contactPerson || shipment.destination?.name || shipment.customerName;

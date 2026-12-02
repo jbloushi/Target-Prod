@@ -45,7 +45,7 @@ const STANDARD_ACCOUNTS = [
 const VENDORS = [
   { name: 'DHL Express Kuwait', code: 'DHL', carrierCode: 'DGR', currency: 'KWD', contactPerson: 'DHL Corporate Accounts', email: 'billing@dhl.com', termsDays: 30 },
   { name: 'LogesTechs Last-Mile Fleet', code: 'LOGESTECHS', carrierCode: 'OTE', currency: 'KWD', contactPerson: 'LogesTechs Billing', email: 'finance@logestechs.com', termsDays: 15 },
-  { name: 'Target Internal Courier Fleet', code: 'TARGET_INTERNAL', carrierCode: 'INTERNAL', currency: 'KWD', contactPerson: 'Dispatch Ops', email: 'fleet@target-kw.com', termsDays: 0 },
+  { name: 'Target Internal Courier Fleet', code: 'TARGET_INTERNAL', carrierCode: 'INTERNAL', currency: 'KWD', contactPerson: 'Dispatch Ops', email: 'fleet@3pl.mawthook.io', termsDays: 0 },
   { name: 'SMSA Express', code: 'SMSA', carrierCode: 'SMSA', currency: 'KWD', contactPerson: 'SMSA Corporate Accounts', email: 'billing@smsaexpress.com', termsDays: 30 }
 ];
 

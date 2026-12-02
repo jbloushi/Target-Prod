@@ -1,13 +1,13 @@
 import { jsPDF } from 'jspdf';
 
-const API_BASE_URL = 'https://api.target-kw.com/api/v1';
+const API_BASE_URL = 'https://3pl.mawthook.io/api/v1';
 
 export function downloadPostmanCollection() {
     const collection = {
         info: {
-            name: 'Target Logistics API v1',
+            name: '3PL Mawthook API v1',
             description:
-                'Official Target Logistics shipping, quotation, tracking, and address book integration collection. Configure {{apiKey}} from Portal -> Settings -> API & Webhooks.',
+                'Official 3PL Mawthook shipping, quotation, tracking, and address book integration collection. Configure {{apiKey}} from Portal -> Settings -> API & Webhooks.',
             schema: 'https://schema.getpostman.com/json/collection/v2.1.0/collection.json'
         },
         variable: [
@@ -220,11 +220,11 @@ export function downloadApiDocsPdf() {
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(18);
     doc.setTextColor(255, 255, 255);
-    doc.text('Target Logistics — Partner API Integration Guide', margin, 42);
+    doc.text('3PL Mawthook — Partner API Integration Guide', margin, 42);
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(10);
     doc.setTextColor(203, 213, 225);
-    doc.text(`Base URL: ${API_BASE_URL}   |   Portal Docs: https://target-kw.com/api-docs`, margin, 64);
+    doc.text(`Base URL: ${API_BASE_URL}   |   Portal Docs: https://3pl.mawthook.io/api-docs`, margin, 64);
     y = 114;
 
     addHeading('1. Authentication & Required Headers');
@@ -240,7 +240,7 @@ export function downloadApiDocsPdf() {
     addHeading('3. Credit Accounts, Routing & Shipment Lifecycle');
     addBody('- Pre-Configured Routing: Delivery routing is configured directly on your Target account. You do not need to select or pass a carrier in API requests.');
     addBody('- Simple Minimum Payload: Submit sender, receiver, declaredValue (> 0), and parcels[] with flat weight (kg), length, width, height (cm) — a standard default box (e.g. 20x20x10 cm, 1 kg) works cleanly for standard orders.');
-    addBody('- Delivery Cycle: Create (POST /api/v1/shipments) -> Picked Up -> Target Hub Review & Verification -> Confirmed & Booked -> In Transit -> Out for Delivery -> Delivered.');
+    addBody('- Delivery Cycle: Create (POST /api/v1/shipments) -> Picked Up -> 3PL Mawthook Hub Review & Verification -> Confirmed & Booked -> In Transit -> Out for Delivery -> Delivered.');
     addBody('- Rates & Billing: Target bills your credit account directly per shipment. Initial rates from POST /api/v1/quotes are estimates and may adjust once Target verifies actual parcel weight/dimensions at the hub. COD is optional via codAmount and codCurrency.');
 
     addHeading('4. Core Endpoints');

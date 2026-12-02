@@ -67,7 +67,7 @@ async function synthesizeMessagesFromLocalLogs(whereClause) {
             isTemplate: true,
             templateName: l.templateName || l.eventType || 'Meta Template',
             templateParams: l.payloadJson?.template_params?.parameters || l.payloadJson?.variables || null,
-            sender: { id: 'system', name: 'Target Logistics WhatsApp', type: 'user' },
+            sender: { id: 'system', name: '3PL Mawthook WhatsApp', type: 'user' },
             createdAt: l.sentAt || l.createdAt || new Date().toISOString(),
             status: String(l.status || 'delivered').toLowerCase()
         }));
@@ -398,7 +398,7 @@ exports.sendMessage = async (req, res) => {
                                 '2': 'Scheduled',
                                 '3': statusNote,
                                 '4': new Date().toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' }),
-                                '5': `https://target-kw.com/track/${encodeURIComponent(tracking)}`
+                                '5': `https://3pl.mawthook.io/track/${encodeURIComponent(tracking)}`
                             }
                         };
                     }
@@ -558,9 +558,9 @@ exports.getLogisticsContext = async (req, res) => {
                 invoiceUrl: s.invoiceUrl || `/api/shipments/${s.trackingNumber}/invoice`
             },
             links: {
-                tracking: `https://target-kw.com/track/${s.trackingNumber}`,
-                payment: `https://target-kw.com/pay/${s.trackingNumber}`,
-                locationPortal: s.locationToken ? `https://target-kw.com/location#${s.locationToken}` : null
+                tracking: `https://3pl.mawthook.io/track/${s.trackingNumber}`,
+                payment: `https://3pl.mawthook.io/pay/${s.trackingNumber}`,
+                locationPortal: s.locationToken ? `https://3pl.mawthook.io/location#${s.locationToken}` : null
             }
         });
 

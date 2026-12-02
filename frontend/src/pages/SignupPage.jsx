@@ -65,13 +65,13 @@ export const SignupPage = () => {
         <div className="mb-8">
           <Link to="/" className="inline-block">
             <img 
-              src="/images/target-logo.png" 
-              alt="Target Logistics" 
+              src="/images/mawthook-logo.svg" 
+              alt="3PL Mawthook" 
               className="h-10 sm:h-11 w-auto object-contain dark:hidden" 
             />
             <img 
-              src="/images/target-logo-white.png" 
-              alt="Target Logistics" 
+              src="/images/mawthook-logo-white.svg" 
+              alt="3PL Mawthook" 
               className="h-10 sm:h-11 w-auto object-contain hidden dark:block" 
             />
           </Link>
@@ -240,8 +240,8 @@ export const SignupPage = () => {
 
         <div className="relative z-10 flex items-center justify-between">
           <img 
-            src="/images/target-logo-white.png" 
-            alt="Target Logistics" 
+            src="/images/mawthook-logo-white.svg" 
+            alt="3PL Mawthook" 
             className="h-8 w-auto object-contain opacity-95" 
           />
           <div className="badge badge-neutral/80 backdrop-blur-md text-white font-bold text-xs gap-1.5 py-3 px-3">

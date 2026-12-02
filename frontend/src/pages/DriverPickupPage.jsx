@@ -466,12 +466,12 @@ const DriverPickupPage = () => {
                     <div className="flex items-center gap-2.5">
                         <img 
                             src="/images/target-icon.png" 
-                            alt="Target Logistics" 
+                            alt="3PL Mawthook" 
                             className="w-10 h-10 object-contain rounded-xl bg-white p-1 shadow-sm border border-base-200" 
                         />
                         <div>
                             <div className="flex items-center gap-1.5">
-                                <span className="font-black text-sm tracking-tight text-base-content">TARGET LOGISTICS</span>
+                                <span className="font-black text-sm tracking-tight text-base-content">3PL MAWTHOOK</span>
                                 <span className="badge badge-primary badge-xs font-bold uppercase">Driver App</span>
                             </div>
                             <div className="text-xs text-base-content/60 font-semibold">

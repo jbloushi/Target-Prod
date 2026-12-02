@@ -45,7 +45,7 @@ const V2_TO_V1_ROUTES = Object.entries(V1_TO_V2_ROUTES).reduce((acc, [v1, v2]) =
 }, {});
 
 /**
- * Target Logistics Global — Master Top Navigation Bar
+ * 3PL Mawthook Global — Master Top Navigation Bar
  * Replaces the legacy sidebar with a unified, high-speed top cockpit deck.
  * Supports dual-perspective viewports (Target Operations vs Client Organizations)
  * with full Kuwait Arabic (RTL) & English (LTR) responsiveness.
@@ -213,19 +213,19 @@ const Header = () => {
                         </button>
                     )}
 
-                    {/* Target Logistics Brand Logo */}
+                    {/* 3PL Mawthook Brand Logo */}
                     <Link 
                         to={isAuthenticated ? (isDriver ? (isV2Route ? "/driver/pickup-v2" : "/driver/pickup") : (isV2Route ? "/dashboard-v2" : "/dashboard")) : "/"} 
                         className="flex items-center gap-1.5 group cursor-pointer shrink-0"
                     >
                         <img 
-                            src="/images/target-logo.png" 
-                            alt="Target Logistics" 
+                            src="/images/mawthook-logo.svg" 
+                            alt="3PL Mawthook" 
                             className="h-6 sm:h-8 w-auto object-contain dark:hidden group-hover:opacity-90 transition-opacity shrink-0" 
                         />
                         <img 
-                            src="/images/target-logo-white.png" 
-                            alt="Target Logistics" 
+                            src="/images/mawthook-logo-white.svg" 
+                            alt="3PL Mawthook" 
                             className="h-6 sm:h-8 w-auto object-contain hidden dark:block group-hover:opacity-90 transition-opacity shrink-0" 
                         />
                         <span className="hidden 2xl:inline-flex items-center px-2 py-0.5 rounded-full text-[9px] font-extrabold tracking-widest uppercase bg-primary/10 text-primary dark:bg-sky-500/15 dark:text-sky-400 whitespace-nowrap shrink-0">

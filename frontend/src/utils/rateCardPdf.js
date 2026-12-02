@@ -181,7 +181,7 @@ export function exportRateCardPdf(card) {
     doc.line(margin, pageHeight - 14, pageWidth - margin, pageHeight - 14);
     doc.setFontSize(7.5);
     doc.setTextColor(100, 116, 139);
-    doc.text('Target Logistics', margin, pageHeight - 9);
+    doc.text('3PL Mawthook', margin, pageHeight - 9);
     doc.text(
         'Kuwait - Qibla - 9th Commercial Area | Souq Al-Safat - 2nd Floor - Office 5 | Tel: +965 69095959',
         pageWidth - margin,

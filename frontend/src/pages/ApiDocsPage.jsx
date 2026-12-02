@@ -4,7 +4,7 @@ import { useLanguage } from '../context/LanguageContext';
 import { useAuth } from '../context/AuthContext';
 import { downloadApiDocsPdf, downloadPostmanCollection } from '../utils/apiDocsExport';
 
-const API_BASE_URL = 'https://api.target-kw.com/api/v1';
+const API_BASE_URL = 'https://3pl.mawthook.io/api/v1';
 
 const METHOD_STYLES = {
     GET: 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30',
@@ -159,7 +159,7 @@ const ApiDocsPage = () => {
                 <div className="flex flex-col lg:flex-row lg:items-start justify-between gap-4">
                     <div className="space-y-1.5">
                         <h1 className="text-xl sm:text-2xl font-bold text-slate-900 dark:text-slate-100 tracking-tight">
-                            {isRTL ? 'وثائق واجهة برمجة التطبيقات — تارجت لوجستكس (API v1)' : 'Target Logistics Partner API Documentation (v1)'}
+                            {isRTL ? 'وثائق واجهة برمجة التطبيقات — 3PL موثوق (API v1)' : '3PL Mawthook Partner API Documentation (v1)'}
                         </h1>
                         <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-400 max-w-2xl">
                             {isRTL
@@ -324,7 +324,7 @@ Idempotency-Key: order-10001`}
                     method="POST"
                     path="/api/v1/shipments"
                     title={isRTL ? 'إنشاء وحجز شحنة' : 'Create & Book Shipment'}
-                    description="Creates and books a Target Logistics shipment with minimal required fields. Delivery routing is automatically applied from your account configuration."
+                    description="Creates and books a 3PL Mawthook shipment with minimal required fields. Delivery routing is automatically applied from your account configuration."
                     note="Idempotency-Key header is required. Pass isTest: true for test shipments (never charged)."
                     defaultOpen={true}
                     isRTL={isRTL}
@@ -423,7 +423,7 @@ Idempotency-Key: order-10001`}
                     method="GET"
                     path="/api/v1/shipments/:number/label"
                     title={isRTL ? 'تحميل بوليصة الشحن PDF' : 'Download Waybill Label (PDF)'}
-                    description="Streams or returns the official Target Logistics waybill PDF for printing."
+                    description="Streams or returns the official 3PL Mawthook waybill PDF for printing."
                     isRTL={isRTL}
                 />
 

@@ -10,7 +10,7 @@ const APPROVED_META_TEMPLATES = [
         fields: [{ key: 'customer', labelEn: 'Customer name', labelAr: 'اسم العميل', defaultValue: 'contact' }, { key: 'shipment', labelEn: 'Shipment number', labelAr: 'رقم الشحنة', defaultValue: 'tracking' }],
         titleEn: 'Customer Support Engagement (General)',
         titleAr: 'بدء استفسار دعم العملاء',
-        bodyEn: 'Hello {{1}}, we are contacting you regarding your Target Logistics shipment {{2}}. How can we assist you today?',
+        bodyEn: 'Hello {{1}}, we are contacting you regarding your 3PL Mawthook shipment {{2}}. How can we assist you today?',
         bodyAr: 'مرحباً {{1}}، نتواصل معك بخصوص شحنتك رقم {{2}} مع تارجت للخدمات اللوجستية. كيف يمكننا مساعدتك اليوم؟'
     },
     {

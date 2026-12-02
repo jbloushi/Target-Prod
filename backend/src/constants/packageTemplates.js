@@ -1,5 +1,5 @@
 /**
- * Standard Package Templates for Target Logistics
+ * Standard Package Templates for 3PL Mawthook
  * Predefined physical box/flyer specifications optimized for GCC routes.
  */
 
