@@ -693,6 +693,25 @@ const updatePaymentStatus = async (paymentId, txClient = prisma) => {
     });
 };
 
+const syncInvoicesForShipment = async (shipmentId, txClient = prisma) => {
+    if (!shipmentId || typeof txClient.invoiceLine?.findMany !== 'function') return;
+    const activeLines = await txClient.invoiceLine.findMany({
+        where: {
+            shipmentId,
+            isActive: true,
+            invoice: { status: { not: 'void' } }
+        },
+        select: { invoiceId: true }
+    });
+    if (!activeLines || activeLines.length === 0) return;
+
+    const financeInvoiceService = require('./financeInvoice.service');
+    const uniqueInvoiceIds = [...new Set(activeLines.map(l => l.invoiceId).filter(Boolean))];
+    for (const invoiceId of uniqueInvoiceIds) {
+        await financeInvoiceService.syncInvoiceBalances(invoiceId, txClient);
+    }
+};
+
 const updateShipmentPaidStatus = async (shipmentId, txClient = prisma) => {
     const accounting = await getShipmentAccounting(shipmentId, txClient);
     if (!accounting) return;
@@ -784,7 +803,7 @@ const adjustUnappliedOrganizationBalance = async ({ tx, organizationId, currency
     });
 };
 
-const allocatePayment = async ({ organizationId, paymentId, shipmentId, amount, createdBy, isFifo = false }, externalTx = null) => {
+const allocatePayment = async ({ organizationId, paymentId, shipmentId, amount, createdBy, isFifo = false, invoiceId = null, adjustUnapplied = true }, externalTx = null) => {
     const allocAmount = normalizeAmount(amount);
 
     const execute = async (tx) => {
@@ -796,11 +815,25 @@ const allocatePayment = async ({ organizationId, paymentId, shipmentId, amount, 
             allocAmount
         });
 
+        let resolvedInvoiceId = invoiceId;
+        if (!resolvedInvoiceId && typeof tx.invoiceLine?.findFirst === 'function') {
+            const activeLine = await tx.invoiceLine.findFirst({
+                where: {
+                    shipmentId,
+                    isActive: true,
+                    invoice: { status: { not: 'void' } }
+                },
+                select: { invoiceId: true }
+            });
+            if (activeLine?.invoiceId) resolvedInvoiceId = activeLine.invoiceId;
+        }
+
         const allocation = await tx.paymentAllocation.create({
             data: {
                 organizationId: organizationId || null,
                 paymentId,
                 shipmentId,
+                ...(resolvedInvoiceId ? { invoiceId: resolvedInvoiceId } : {}),
                 amount: toApiAmount(allocAmount),
                 currency,
                 createdBy,
@@ -829,13 +862,15 @@ const allocatePayment = async ({ organizationId, paymentId, shipmentId, amount, 
             tx
         );
 
-        await adjustUnappliedOrganizationBalance({
-            tx,
-            organizationId,
-            currency,
-            amount: allocAmount,
-            direction: 'decrement'
-        });
+        if (adjustUnapplied) {
+            await adjustUnappliedOrganizationBalance({
+                tx,
+                organizationId,
+                currency,
+                amount: allocAmount,
+                direction: 'decrement'
+            });
+        }
 
         return allocation;
     };
@@ -843,6 +878,7 @@ const allocatePayment = async ({ organizationId, paymentId, shipmentId, amount, 
     const runPostAction = async (allocation, txClient) => {
         await updatePaymentStatus(paymentId, txClient);
         await updateShipmentPaidStatus(shipmentId, txClient);
+        await syncInvoicesForShipment(shipmentId, txClient);
         return allocation;
     };
 
@@ -884,10 +920,12 @@ const reverseAllocation = async ({ allocationId, reversedBy, reason }, externalT
         return updatedAlloc;
     };
 
+    const txClient = externalTx || prisma;
     const updated = externalTx ? await execute(externalTx) : await executeTransactionWithRetry(execute);
     if (updated && originalAllocation) {
-        await updatePaymentStatus(originalAllocation.paymentId);
-        await updateShipmentPaidStatus(originalAllocation.shipmentId);
+        await updatePaymentStatus(originalAllocation.paymentId, txClient);
+        await updateShipmentPaidStatus(originalAllocation.shipmentId, txClient);
+        await syncInvoicesForShipment(originalAllocation.shipmentId, txClient);
     }
     return updated;
 };
@@ -1317,190 +1355,70 @@ const getProfitabilityReport = async ({
 /**
  * Retrieves COD Cash-Clearing balance & collected shipments for drivers.
  */
-const getDriverCashClearing = async ({ driverId, organizationId }) => {
-    const where = {
-        codAmount: { gt: 0 }
-    };
-
-    if (driverId) where.assignedDriverId = driverId;
-    if (organizationId && organizationId !== 'none') where.organizationId = organizationId;
-
-    const shipments = await prisma.shipment.findMany({
-        where,
-        select: {
-            id: true,
-            trackingNumber: true,
-            status: true,
-            codAmount: true,
-            codCurrency: true,
-            codStatus: true,
-            assignedDriver: {
-                select: { id: true, name: true, phone: true }
-            },
-            updatedAt: true
-        },
-        orderBy: { updatedAt: 'desc' }
-    });
-
-    const totalsByCurrency = {};
-    const unremittedShipments = [];
-    const alerts = [];
-    const now = Date.now();
-    let oldestUnremittedMs = null;
-
-    shipments.forEach(s => {
-        const cur = normalizeCurrencyCode(s.codCurrency);
-        const amount = normalizeAmount(s.codAmount);
-        const isCollected = s.status === 'delivered' || s.codStatus === 'COLLECTED' || s.codStatus === 'PENDING_REMITTANCE';
-        const isRemitted = s.codStatus === 'REMITTED';
-
-        if (isCollected && !isRemitted) {
-            totalsByCurrency[cur] = toApiAmount(normalizeAmount(totalsByCurrency[cur] || 0).plus(amount));
-            unremittedShipments.push(s);
-
-            const collectedTime = new Date(s.updatedAt).getTime();
-            if (!oldestUnremittedMs || collectedTime < oldestUnremittedMs) {
-                oldestUnremittedMs = collectedTime;
-            }
-        }
-    });
-
-    const oldestAgingDays = oldestUnremittedMs
-        ? Math.floor((now - oldestUnremittedMs) / (1000 * 60 * 60 * 24))
-        : 0;
-
-    const baseUnremittedKwd = totalsByCurrency['KWD'] || 0;
-    const holdingLimitKwd = 500.0;
-    const isLimitExceeded = baseUnremittedKwd > holdingLimitKwd;
-    const isAgingCritical = oldestAgingDays >= 3;
-
-    if (isLimitExceeded) {
-        alerts.push({
-            type: 'LIMIT_EXCEEDED',
-            severity: 'HIGH',
-            message: `Driver unremitted COD cash (${baseUnremittedKwd.toFixed(3)} KWD) exceeds the safety holding threshold (${holdingLimitKwd.toFixed(3)} KWD).`
-        });
-    }
-
-    if (isAgingCritical && unremittedShipments.length > 0) {
-        alerts.push({
-            type: 'AGING_CRITICAL',
-            severity: 'HIGH',
-            message: `Oldest unremitted cash collected ${oldestAgingDays} day(s) ago. Immediate hub vault handover required.`
-        });
-    }
-
-    return {
-        unremittedTotalsByCurrency: totalsByCurrency,
-        unremittedCount: unremittedShipments.length,
-        oldestAgingDays,
-        isLimitExceeded,
-        isAgingCritical,
-        holdingLimitKwd,
-        alerts,
-        shipments
-    };
+const getDriverCashClearing = async ({ driverId, organizationId } = {}) => {
+    const driverVaultService = require('./driverVault.service');
+    return driverVaultService.getDriverVaultSummary({ driverId, organizationId });
 };
 
 /**
- * Posts a driver COD cash remittance to the hub vault, clearing driver held funds.
+ * Posts a driver COD cash remittance to the hub vault via driverVaultService (GL 1020 -> 1030).
  */
-const remitDriverCodCash = async ({ driverId, amount, currency, shipmentIds = [], receivedBy, notes }) => {
-    const remitAmount = normalizeAmount(amount);
-    const remitCurrency = normalizeCurrencyCode(currency);
-
-    const driver = await prisma.user.findUnique({
-        where: { id: driverId },
-        select: { id: true, name: true, organizationId: true }
+const remitDriverCodCash = async ({ driverId, amount, currency, shipmentIds = [], receivedBy, verifiedBy, batchId, notes }) => {
+    const driverVaultService = require('./driverVault.service');
+    const actorId = receivedBy || verifiedBy || null;
+    if (batchId) {
+        return driverVaultService.verifyHandoverBatch({
+            batchId,
+            driverId,
+            verifiedCashAmount: amount,
+            resolutionType: 'EXACT',
+            notes,
+            verifiedById: actorId
+        });
+    }
+    const batch = await driverVaultService.requestHandoverBatch({
+        driverId,
+        declaredCashAmount: amount,
+        shipmentIds,
+        notes,
+        requestedById: actorId
     });
-    if (!driver) throw makeClientError('Driver not found', 404);
-
-    return await prisma.$transaction(async (tx) => {
-        let remittedShipments = [];
-        if (shipmentIds.length > 0) {
-            remittedShipments = await tx.shipment.findMany({
-                where: {
-                    id: { in: shipmentIds },
-                    assignedDriverId: driverId
-                },
-                select: {
-                    id: true,
-                    trackingNumber: true,
-                    organizationId: true,
-                    codAmount: true,
-                    codCurrency: true
-                }
-            });
-
-            await tx.shipment.updateMany({
-                where: {
-                    id: { in: shipmentIds },
-                    assignedDriverId: driverId
-                },
-                data: {
-                    codStatus: 'REMITTED'
-                }
-            });
-        }
-
-        const remitRef = `REMIT-${driver.id.slice(0, 6).toUpperCase()}-${Date.now()}`;
-
-        // Post Cash Remittance entry in Hub/Driver Ledger
-        const ledgerEntry = await createLedgerEntry(
-            driver.organizationId || null,
-            {
-                amount: toApiAmount(remitAmount),
-                currency: remitCurrency,
-                entryType: 'CREDIT',
-                category: 'COD_REMITTANCE',
-                description: `COD Cash Remittance from Driver ${driver.name}: ${toApiAmount(remitAmount)} ${remitCurrency}`,
-                reference: remitRef,
-                createdBy: receivedBy,
-                metadata: {
-                    driverId,
-                    driverName: driver.name,
-                    shipmentIds,
-                    notes: notes || 'Hub cash handover'
-                }
-            },
-            tx
-        );
-
-        // Credit each respective merchant organization for collected COD funds (DB-04)
-        for (const s of remittedShipments) {
-            const sCod = normalizeAmount(s.codAmount || 0);
-            if (s.organizationId && s.organizationId !== driver.organizationId && sCod.gt(0)) {
-                await createLedgerEntry(
-                    s.organizationId,
-                    {
-                        sourceRepo: 'Shipment',
-                        sourceId: s.id,
-                        amount: toApiAmount(sCod),
-                        currency: normalizeCurrencyCode(s.codCurrency || remitCurrency),
-                        entryType: 'CREDIT',
-                        category: 'COD_COLLECTED_ESCROW',
-                        description: `COD collected & remitted at hub for shipment ${s.trackingNumber}`,
-                        reference: s.trackingNumber,
-                        createdBy: receivedBy,
-                        metadata: {
-                            remittanceReference: remitRef,
-                            driverId,
-                            trackingNumber: s.trackingNumber
-                        }
-                    },
-                    tx
-                );
-            }
-        }
-
-        return ledgerEntry;
+    return driverVaultService.verifyHandoverBatch({
+        batchId: batch.id,
+        driverId,
+        verifiedCashAmount: amount,
+        resolutionType: 'EXACT',
+        notes,
+        verifiedById: actorId
     });
 };
 
 /**
- * Step 1 of Two-Step COD Remittance: Driver/Dispatcher submits cash handover request.
+ * Step 1 of Two-Step COD Remittance: Delegates to driverVaultService.requestHandoverBatch.
  */
-const requestDriverCodRemittance = async ({ driverId, amount, currency, shipmentIds = [], requestedBy, bagReference, notes }) => {
+const requestDriverCodRemittance = async ({ driverId, amount, currency, shipmentIds = [], requestedBy, bagReference, notes, deliveryRunId = null, knetSlipTotal = 0, knetSlipCount = 0 }) => {
+    if (typeof prisma.codHandoverBatch?.create === 'function') {
+        const driverVaultService = require('./driverVault.service');
+        const batch = await driverVaultService.requestHandoverBatch({
+            driverId,
+            declaredCashAmount: amount,
+            shipmentIds,
+            deliveryRunId,
+            bagReference,
+            notes,
+            requestedById: requestedBy,
+            knetSlipTotal,
+            knetSlipCount
+        });
+        return {
+            ...batch,
+            success: true,
+            status: batch.status || 'PENDING_CASHIER',
+            amount: Number(batch.declaredCashAmount ?? amount),
+            bagReference: batch.batchNumber
+        };
+    }
+
     const remitAmount = normalizeAmount(amount);
     const remitCurrency = normalizeCurrencyCode(currency);
 
@@ -1543,9 +1461,52 @@ const requestDriverCodRemittance = async ({ driverId, amount, currency, shipment
 };
 
 /**
- * Step 2 of Two-Step COD Remittance: Hub Cashier/Accounting verifies physical cash count and confirms.
+ * Step 2 of Two-Step COD Remittance: Delegates to driverVaultService.verifyHandoverBatch.
  */
-const confirmDriverCodRemittance = async ({ driverId, amount, currency, shipmentIds = [], verifiedBy, bagReference, notes, verifiedAmount }) => {
+const confirmDriverCodRemittance = async ({ batchId = null, driverId, amount, currency, shipmentIds = [], verifiedBy, bagReference, notes, verifiedAmount, resolutionType = null }) => {
+    if (typeof prisma.codHandoverBatch?.findUnique === 'function') {
+        const driverVaultService = require('./driverVault.service');
+        let targetBatchId = batchId;
+        if (!targetBatchId) {
+            const pendingBatch = await prisma.codHandoverBatch.findFirst({
+                where: {
+                    driverId,
+                    status: 'PENDING_CASHIER',
+                    ...(bagReference ? { batchNumber: bagReference } : {})
+                },
+                orderBy: { requestedAt: 'desc' },
+                select: { id: true }
+            });
+            if (pendingBatch) {
+                targetBatchId = pendingBatch.id;
+            } else {
+                const created = await driverVaultService.requestHandoverBatch({
+                    driverId,
+                    declaredCashAmount: verifiedAmount !== undefined ? verifiedAmount : amount,
+                    shipmentIds,
+                    bagReference,
+                    notes,
+                    requestedById: verifiedBy
+                });
+                targetBatchId = created.id;
+            }
+        }
+        const result = await driverVaultService.verifyHandoverBatch({
+            batchId: targetBatchId,
+            driverId,
+            verifiedCashAmount: verifiedAmount !== undefined ? verifiedAmount : amount,
+            resolutionType,
+            notes,
+            verifiedById: verifiedBy
+        });
+        return {
+            ...result,
+            success: true,
+            status: result.batch?.status || 'VERIFIED',
+            verifiedAmount: Number(result.batch?.verifiedCashAmount ?? (verifiedAmount !== undefined ? verifiedAmount : amount))
+        };
+    }
+
     const finalAmount = verifiedAmount !== undefined ? normalizeAmount(verifiedAmount) : normalizeAmount(amount);
     const remitCurrency = normalizeCurrencyCode(currency);
 
@@ -1557,7 +1518,6 @@ const confirmDriverCodRemittance = async ({ driverId, amount, currency, shipment
 
     return await prisma.$transaction(async (tx) => {
         let remittedShipments = [];
-        // Mark shipments as REMITTED
         if (shipmentIds.length > 0) {
             if (typeof tx.shipment?.findMany === 'function') {
                 remittedShipments = await tx.shipment.findMany({
@@ -1588,7 +1548,6 @@ const confirmDriverCodRemittance = async ({ driverId, amount, currency, shipment
 
         const remitRef = `REMIT-${driver.id.slice(0, 6).toUpperCase()}-${Date.now()}`;
 
-        // Post Cash Remittance entry in Ledger
         const ledgerEntry = await createLedgerEntry(
             driver.organizationId || null,
             {
@@ -1612,7 +1571,6 @@ const confirmDriverCodRemittance = async ({ driverId, amount, currency, shipment
             tx
         );
 
-        // Credit each respective merchant organization for collected COD funds (DB-04)
         for (const s of remittedShipments) {
             const sCod = normalizeAmount(s.codAmount || 0);
             if (s.organizationId && s.organizationId !== driver.organizationId && sCod.gt(0)) {
@@ -1640,7 +1598,6 @@ const confirmDriverCodRemittance = async ({ driverId, amount, currency, shipment
             }
         }
 
-        // Post Double-Entry GL entry (Dr 1030 Hub Vault Safe, Cr 1020 Cash in Transit - Drivers COD)
         try {
             const generalLedgerService = require('./generalLedger.service');
             await generalLedgerService.postDriverCodRemittanceEntry({
@@ -1786,30 +1743,99 @@ const settleMerchantCod = async ({
             tx
         );
 
-        // Call generalLedgerService.postMerchantSettlementEntry
-        let journalEntry = null;
-        try {
-            const generalLedgerService = require('./generalLedger.service');
-            journalEntry = await generalLedgerService.postMerchantSettlementEntry({
-                organizationId,
-                grossCodAmount: toApiAmount(gross),
-                freightDeductions: toApiAmount(freight),
-                handlingFee: toApiAmount(fee),
-                netPayout: toApiAmount(payout),
-                currency: settlementCurrency,
-                bankAccountGlCode,
-                reference: settlementRef,
-                createdById: settledById
-            }, tx);
-        } catch (glError) {
-            logger.warn(`[financeLedger] GL merchant COD settlement warning: ${glError.message}`);
+        // When freightDeductions > 0, create an internal Payment (method: 'cod_offset') and allocate
+        // against the merchant's open freight shipments (batch COD shipments first, then oldest open)
+        let codOffsetPayment = null;
+        const freightAllocations = [];
+        if (freight.gt(0) && typeof tx.payment?.create === 'function') {
+            codOffsetPayment = await tx.payment.create({
+                data: {
+                    organizationId,
+                    amount: toApiAmount(freight),
+                    currency: settlementCurrency,
+                    status: 'UNAPPLIED',
+                    method: 'cod_offset',
+                    reference: settlementRef,
+                    notes: `COD freight offset from settlement ${settlementRef}`,
+                    createdById: settledById || null
+                }
+            });
+
+            const batchOpenShipments = (Array.isArray(shipmentIds) && shipmentIds.length > 0 && typeof tx.shipment?.findMany === 'function')
+                ? await tx.shipment.findMany({
+                    where: {
+                        id: { in: shipmentIds },
+                        organizationId,
+                        paid: false,
+                        status: { notIn: ['draft', 'cancelled'] }
+                    },
+                    select: { id: true, currency: true, createdAt: true },
+                    orderBy: { createdAt: 'asc' }
+                })
+                : [];
+
+            const olderOpenShipments = typeof tx.shipment?.findMany === 'function'
+                ? await tx.shipment.findMany({
+                    where: {
+                        organizationId,
+                        paid: false,
+                        status: { notIn: ['draft', 'cancelled'] },
+                        ...(Array.isArray(shipmentIds) && shipmentIds.length > 0 ? { id: { notIn: shipmentIds } } : {})
+                    },
+                    select: { id: true, currency: true, createdAt: true },
+                    orderBy: { createdAt: 'asc' }
+                })
+                : [];
+
+            const candidateShipments = [...batchOpenShipments, ...olderOpenShipments];
+            let remainingFreight = freight;
+
+            for (const s of candidateShipments) {
+                if (remainingFreight.lte(0.001)) break;
+                const accounting = await getShipmentAccounting(s.id, tx);
+                if (!accounting || accounting.currency !== settlementCurrency) continue;
+                const remBal = normalizeAmount(accounting.remainingBalance);
+                if (remBal.lte(0.001)) continue;
+
+                const allocDec = Decimal.min(remainingFreight, remBal);
+                const alloc = await allocatePayment(
+                    {
+                        organizationId,
+                        paymentId: codOffsetPayment.id,
+                        shipmentId: s.id,
+                        amount: toApiAmount(allocDec),
+                        createdBy: settledById,
+                        isFifo: true,
+                        adjustUnapplied: false
+                    },
+                    tx
+                );
+                freightAllocations.push(alloc);
+                remainingFreight = remainingFreight.minus(allocDec);
+            }
         }
+
+        // Call generalLedgerService.postMerchantSettlementEntry atomically (errors roll back transaction)
+        const generalLedgerService = require('./generalLedger.service');
+        const journalEntry = await generalLedgerService.postMerchantSettlementEntry({
+            organizationId,
+            grossCodAmount: toApiAmount(gross),
+            freightDeductions: toApiAmount(freight),
+            handlingFee: toApiAmount(fee),
+            netPayout: toApiAmount(payout),
+            currency: settlementCurrency,
+            bankAccountGlCode,
+            reference: settlementRef,
+            createdById: settledById
+        }, tx);
 
         return {
             success: true,
             status: 'SETTLED',
             ledgerEntry,
             journalEntry,
+            codOffsetPayment,
+            freightAllocations,
             organizationId,
             grossCodAmount: toApiAmount(gross),
             freightDeductions: toApiAmount(freight),
