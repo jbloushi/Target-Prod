@@ -10,8 +10,11 @@ import {
     shipmentService
 } from '../../services/api';
 import { CAPABILITIES, hasCapability } from '../../utils/capabilities';
+import jsPDF from 'jspdf';
+import autoTable from 'jspdf-autotable';
 import { TK } from '../../tokens/kineticHorizon';
-import { generateInvoicePDF, generateAccountStatementPDF } from '../../utils/pdfGenerator';
+import { generateAccountStatementPDF, getLogoBase64 } from '../../utils/pdfGenerator';
+import { getInvoiceStatusLabel, getPaymentMethodLabel } from '../../utils/financeLabels';
 
 // Reusable V2 components
 import MetricCardV2 from './components/MetricCardV2';
@@ -29,6 +32,7 @@ import FinanceProfitabilityTabV2 from './finance/FinanceProfitabilityTabV2';
 import FinanceApTabV2 from './finance/FinanceApTabV2';
 import FinanceReconciliationTabV2 from './finance/FinanceReconciliationTabV2';
 import FinanceGlStatementsTabV2 from './finance/FinanceGlStatementsTabV2';
+import FinanceCodVaultTabV2 from '../../components/v2/finance/FinanceCodVaultTabV2';
 
 /**
  * Container-Aware Responsive SVG Chart for AR Aging Buckets & Cash Flow
@@ -568,6 +572,142 @@ const OrgCreditHealthV2 = ({
     );
 };
 
+const generateConsolidatedInvoicePDF = async (invoice) => {
+    const doc = new jsPDF();
+    const pageWidth = doc.internal.pageSize.width;
+    const primaryColor = [25, 118, 210];
+    const lightGrey = [245, 247, 250];
+    const dividerColor = [210, 214, 220];
+
+    const orgName = invoice.organization?.name || 'Client Account';
+    const invoiceNum = invoice.invoiceNumber || 'INVOICE';
+    const currency = invoice.currency || 'KWD';
+    const grossTotal = Number(invoice.total || 0);
+    const amountPaid = Number(invoice.amountPaid ?? (invoice.status === 'paid' ? grossTotal : 0));
+    const remainingDue = Number(
+        invoice.remainingBalance ?? Math.max(0, grossTotal - amountPaid)
+    );
+    const statusLabel = getInvoiceStatusLabel(invoice.status || 'issued', false).toUpperCase();
+
+    const formatDate = (val) =>
+        val
+            ? new Date(val).toLocaleDateString('en-GB', {
+                  day: 'numeric',
+                  month: 'short',
+                  year: 'numeric'
+              })
+            : '—';
+
+    const logoData = await getLogoBase64();
+    if (logoData) {
+        try {
+            doc.addImage(logoData, 'PNG', 15, 12, 36, 11);
+            doc.setFontSize(16);
+            doc.setFont('helvetica', 'bold');
+            doc.setTextColor(primaryColor[0], primaryColor[1], primaryColor[2]);
+            doc.text('TARGET LOGISTICS', 55, 20);
+        } catch {
+            doc.setFontSize(20);
+            doc.setFont('helvetica', 'bold');
+            doc.setTextColor(primaryColor[0], primaryColor[1], primaryColor[2]);
+            doc.text('TARGET LOGISTICS', 15, 20);
+        }
+    } else {
+        doc.setFontSize(20);
+        doc.setFont('helvetica', 'bold');
+        doc.setTextColor(primaryColor[0], primaryColor[1], primaryColor[2]);
+        doc.text('TARGET LOGISTICS', 15, 20);
+    }
+
+    doc.setFontSize(13);
+    doc.setTextColor(60, 60, 60);
+    doc.text('COMMERCIAL INVOICE', pageWidth - 15, 20, { align: 'right' });
+
+    doc.setDrawColor(primaryColor[0], primaryColor[1], primaryColor[2]);
+    doc.setLineWidth(0.9);
+    doc.line(15, 25, pageWidth - 15, 25);
+
+    doc.setFontSize(9);
+    doc.setFont('helvetica', 'bold');
+    doc.setTextColor(0, 0, 0);
+    doc.text('BILLED TO:', 15, 34);
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(10);
+    doc.text(orgName, 15, 40);
+
+    doc.setFontSize(9);
+    doc.setFont('helvetica', 'bold');
+    doc.text('INVOICE NUMBER:', pageWidth - 85, 34);
+    doc.setFont('helvetica', 'normal');
+    doc.text(invoiceNum, pageWidth - 15, 34, { align: 'right' });
+
+    doc.setFont('helvetica', 'bold');
+    doc.text('BILLING PERIOD:', pageWidth - 85, 41);
+    doc.setFont('helvetica', 'normal');
+    doc.text(`${formatDate(invoice.periodStart)} - ${formatDate(invoice.periodEnd)}`, pageWidth - 15, 41, { align: 'right' });
+
+    doc.setFont('helvetica', 'bold');
+    doc.text('DUE DATE:', pageWidth - 85, 48);
+    doc.setFont('helvetica', 'normal');
+    doc.text(invoice.dueDate ? formatDate(invoice.dueDate) : 'Upon Receipt', pageWidth - 15, 48, { align: 'right' });
+
+    doc.setFont('helvetica', 'bold');
+    doc.text('STATUS:', pageWidth - 85, 55);
+    doc.setTextColor(
+        invoice.status === 'paid' ? 22 : invoice.status === 'partially_paid' ? 180 : 30,
+        invoice.status === 'paid' ? 163 : invoice.status === 'partially_paid' ? 83 : 64,
+        invoice.status === 'paid' ? 74 : invoice.status === 'partially_paid' ? 9 : 175
+    );
+    doc.text(statusLabel, pageWidth - 15, 55, { align: 'right' });
+    doc.setTextColor(0, 0, 0);
+
+    // Consolidated Summary Totals Strip: Gross Total, Prior Payments Applied, Net Balance Due
+    doc.setFillColor(lightGrey[0], lightGrey[1], lightGrey[2]);
+    doc.rect(15, 62, pageWidth - 30, 22, 'F');
+
+    doc.setFontSize(8);
+    doc.setFont('helvetica', 'bold');
+    doc.setTextColor(90, 95, 105);
+    doc.text('GROSS TOTAL', 22, 69);
+    doc.text('PRIOR PAYMENTS APPLIED', 82, 69);
+    doc.text('NET BALANCE DUE', 148, 69);
+
+    doc.setFontSize(11);
+    doc.setTextColor(30, 41, 59);
+    doc.text(`${grossTotal.toFixed(3)} ${currency}`, 22, 78);
+    doc.setTextColor(22, 163, 74);
+    doc.text(`-${amountPaid.toFixed(3)} ${currency}`, 82, 78);
+    doc.setTextColor(primaryColor[0], primaryColor[1], primaryColor[2]);
+    doc.text(`${remainingDue.toFixed(3)} ${currency}`, 148, 78);
+
+    const lines = invoice.lines || [];
+    const tableRows = lines.map((line, idx) => {
+        const lineAmt = Number(line.amount || 0);
+        const linePaid = Number(line.amountPaid ?? (line.paid ? lineAmt : 0));
+        const lineDue = Math.max(0, lineAmt - linePaid);
+        return [
+            idx + 1,
+            line.trackingNumber || '—',
+            line.shipmentDate ? formatDate(line.shipmentDate) : '—',
+            `${lineAmt.toFixed(3)} ${line.currency || currency}`,
+            `${linePaid.toFixed(3)} ${line.currency || currency}`,
+            `${lineDue.toFixed(3)} ${line.currency || currency}`,
+            lineDue <= 0.001 ? 'PAID' : linePaid > 0 ? 'PARTIAL' : 'UNPAID'
+        ];
+    });
+
+    autoTable(doc, {
+        startY: 90,
+        head: [['#', 'Tracking #', 'Date', `Gross (${currency})`, 'Prior Paid', 'Net Due', 'Status']],
+        body: tableRows.length > 0 ? tableRows : [['-', 'Consolidated billing statement', '-', `${grossTotal.toFixed(3)}`, `${amountPaid.toFixed(3)}`, `${remainingDue.toFixed(3)}`, statusLabel]],
+        theme: 'plain',
+        headStyles: { fillColor: [15, 23, 42], textColor: 255, fontStyle: 'bold' },
+        styles: { fontSize: 8.5, cellPadding: 2.5, font: 'helvetica', lineColor: dividerColor, lineWidth: 0.1 }
+    });
+
+    doc.save(`${invoiceNum}.pdf`);
+};
+
 /**
  * FinanceV2Page - Isolated, Role-Hardened V2 Financial & Ledger Cockpit
  * Resolves V1 FinancePage issues:
@@ -614,6 +754,7 @@ export const FinanceV2Page = () => {
     const [shipments, setShipments] = useState([]);
     const [codSummary, setCodSummary] = useState(null);
     const [profitability, setProfitability] = useState(null);
+    const [controlChecks, setControlChecks] = useState([]);
     const [loading, setLoading] = useState(true);
     const [syncError, setSyncError] = useState(null);
 
@@ -650,13 +791,36 @@ export const FinanceV2Page = () => {
         };
     });
     const [creatingInvoice, setCreatingInvoice] = useState(false);
+    const [invoiceMode, setInvoiceMode] = useState('shipments'); // 'shipments' | 'period'
+    const [billableShipments, setBillableShipments] = useState([]);
+    const [loadingBillable, setLoadingBillable] = useState(false);
+    const [selectedShipmentIds, setSelectedShipmentIds] = useState([]);
+    const [billableSearch, setBillableSearch] = useState('');
+
+    // Pay / Allocate Invoice Drawer State
+    const [payInvoiceTarget, setPayInvoiceTarget] = useState(null);
+    const [payForm, setPayForm] = useState({
+        amount: '',
+        method: 'bank_transfer',
+        reference: '',
+        notes: '',
+        useUnappliedCredit: false,
+        allocationMode: 'fifo' // 'fifo' | 'custom'
+    });
+    const [lineAllocInputs, setLineAllocInputs] = useState({});
+    const [payingInvoice, setPayingInvoice] = useState(false);
+
+    // Void Invoice Modal State
+    const [voidInvoiceTarget, setVoidInvoiceTarget] = useState(null);
+    const [voidReason, setVoidReason] = useState('');
+    const [voidingInvoice, setVoidingInvoice] = useState(false);
+
     const [manualAllocModalOpen, setManualAllocModalOpen] = useState(false);
     const [manualAllocForm, setManualAllocForm] = useState({
         paymentId: '',
         shipmentId: '',
         amount: ''
     });
-    const [codActionLoadingId, setCodActionLoadingId] = useState(null);
 
     const curLabel = isRTL ? 'د.ك' : 'KWD';
     const formatKWD = useCallback(
@@ -725,7 +889,7 @@ export const FinanceV2Page = () => {
                     track(financeService.getDriverCodSummary(), { data: null })
                 ];
 
-                // Strictly fetch Carrier COGS / Profitability ONLY if user has VIEW_COST_DATA
+                // Strictly fetch Carrier COGS / Profitability & GL Control Reconciliation ONLY if user has VIEW_COST_DATA
                 if (canViewCostData) {
                     requests.push(
                         track(
@@ -735,7 +899,8 @@ export const FinanceV2Page = () => {
                                 search: searchQuery.trim() || undefined
                             }),
                             { data: null }
-                        )
+                        ),
+                        track(financeService.getGlControlReconciliation(), { data: { checks: [] } })
                     );
                 }
 
@@ -746,7 +911,8 @@ export const FinanceV2Page = () => {
                     ledgerRes,
                     shipRes,
                     codRes,
-                    profRes
+                    profRes,
+                    reconRes
                 ] = await Promise.all(requests);
 
                 const orgList = Array.isArray(orgsRes?.data)
@@ -764,6 +930,11 @@ export const FinanceV2Page = () => {
                     setProfitability(profRes.data);
                 } else {
                     setProfitability(null);
+                }
+                if (canViewCostData && Array.isArray(reconRes?.data?.checks)) {
+                    setControlChecks(reconRes.data.checks);
+                } else {
+                    setControlChecks([]);
                 }
             } else {
                 // Client Roles (org_manager, org_agent, solo client)
@@ -1275,13 +1446,43 @@ export const FinanceV2Page = () => {
         }
     };
 
+    const effectiveInvoiceOrgId =
+        invoiceForm.targetOrgId ||
+        (selectedOrgId !== 'all' && selectedOrgId !== 'none' && selectedOrgId !== 'self'
+            ? selectedOrgId
+            : organizations[0]?.id || '');
+
+    useEffect(() => {
+        if (!isInvoiceModalOpen || invoiceMode !== 'shipments' || !effectiveInvoiceOrgId) {
+            return;
+        }
+        let cancelled = false;
+        const fetchBillable = async () => {
+            try {
+                setLoadingBillable(true);
+                const res = await financeService.getBillableShipments(effectiveInvoiceOrgId);
+                if (!cancelled) {
+                    const list = Array.isArray(res?.data) ? res.data : [];
+                    setBillableShipments(list);
+                    setSelectedShipmentIds([]);
+                }
+            } catch {
+                if (!cancelled) {
+                    setBillableShipments([]);
+                }
+            } finally {
+                if (!cancelled) setLoadingBillable(false);
+            }
+        };
+        fetchBillable();
+        return () => {
+            cancelled = true;
+        };
+    }, [isInvoiceModalOpen, invoiceMode, effectiveInvoiceOrgId]);
+
     const handleCreateInvoice = async (e) => {
         e.preventDefault();
-        const targetOrg =
-            invoiceForm.targetOrgId ||
-            (selectedOrgId !== 'all' && selectedOrgId !== 'none'
-                ? selectedOrgId
-                : organizations[0]?.id);
+        const targetOrg = effectiveInvoiceOrgId;
         if (!targetOrg) {
             enqueueSnackbar(
                 isRTL ? 'يرجى اختيار المنظمة' : 'Please select an organization',
@@ -1289,26 +1490,129 @@ export const FinanceV2Page = () => {
             );
             return;
         }
+        if (invoiceMode === 'shipments' && selectedShipmentIds.length === 0) {
+            enqueueSnackbar(
+                isRTL ? 'يرجى تحديد شحنة واحدة على الأقل' : 'Please select at least one shipment',
+                { variant: 'warning' }
+            );
+            return;
+        }
         try {
             setCreatingInvoice(true);
-            await financeService.createInvoice(targetOrg, {
-                periodStart: invoiceForm.periodStart,
-                periodEnd: invoiceForm.periodEnd,
-                dueDate: invoiceForm.dueDate || null,
-                vatRate: parseFloat(invoiceForm.vatRate || 0),
-                notes: invoiceForm.notes,
-                currency: 'KWD'
-            });
+            const payload =
+                invoiceMode === 'shipments'
+                    ? {
+                          shipmentIds: selectedShipmentIds,
+                          dueDate: invoiceForm.dueDate || null,
+                          vatRate: parseFloat(invoiceForm.vatRate || 0),
+                          notes: invoiceForm.notes,
+                          currency: 'KWD'
+                      }
+                    : {
+                          periodStart: invoiceForm.periodStart,
+                          periodEnd: invoiceForm.periodEnd,
+                          dueDate: invoiceForm.dueDate || null,
+                          vatRate: parseFloat(invoiceForm.vatRate || 0),
+                          notes: invoiceForm.notes,
+                          currency: 'KWD'
+                      };
+            await financeService.createInvoice(targetOrg, payload);
             enqueueSnackbar(
-                isRTL ? 'تم إنشاء الفاتورة بنجاح' : 'Draft invoice created',
+                isRTL ? 'تم إنشاء الفاتورة المجمعة بنجاح' : 'Consolidated invoice created',
                 { variant: 'success' }
             );
             setIsInvoiceModalOpen(false);
+            setSelectedShipmentIds([]);
             loadTelemetry();
         } catch (err) {
             enqueueSnackbar(err?.response?.data?.error || err.message || 'Failed to create invoice', { variant: 'error' });
         } finally {
             setCreatingInvoice(false);
+        }
+    };
+
+    const openPayInvoiceDrawer = (inv) => {
+        const gross = Number(inv.total || 0);
+        const paid = Number(inv.amountPaid ?? 0);
+        const remaining = Number(inv.remainingBalance ?? Math.max(0, gross - paid));
+        setPayInvoiceTarget(inv);
+        setPayForm({
+            amount: remaining > 0 ? remaining.toFixed(3) : '',
+            method: 'bank_transfer',
+            reference: '',
+            notes: '',
+            useUnappliedCredit: false,
+            allocationMode: 'fifo'
+        });
+        const initLines = {};
+        (inv.lines || []).forEach((l) => {
+            const key = l.shipmentId || l.id;
+            const lineRem = Math.max(0, Number(l.amount || 0) - Number(l.amountPaid || 0));
+            initLines[key] = lineRem > 0 ? lineRem.toFixed(3) : '0.000';
+        });
+        setLineAllocInputs(initLines);
+    };
+
+    const handlePayInvoiceSubmit = async (e) => {
+        e.preventDefault();
+        if (!payInvoiceTarget) return;
+        const amt = parseFloat(payForm.amount);
+        if (Number.isNaN(amt) || amt <= 0) {
+            enqueueSnackbar(
+                isRTL ? 'يرجى إدخال مبلغ صحيح' : 'Please enter a valid payment amount',
+                { variant: 'warning' }
+            );
+            return;
+        }
+        try {
+            setPayingInvoice(true);
+            const payload = {
+                amount: amt,
+                method: payForm.method,
+                reference: payForm.reference.trim() || undefined,
+                notes: payForm.notes.trim() || undefined,
+                useUnappliedCredit: Boolean(payForm.useUnappliedCredit)
+            };
+            if (payForm.allocationMode === 'custom' && Array.isArray(payInvoiceTarget.lines) && payInvoiceTarget.lines.length > 0) {
+                const lineAllocations = {};
+                for (const l of payInvoiceTarget.lines) {
+                    const key = l.shipmentId || l.id;
+                    const val = parseFloat(lineAllocInputs[key] || 0);
+                    if (val > 0) lineAllocations[key] = val;
+                }
+                payload.lineAllocations = lineAllocations;
+            }
+            await financeService.payInvoice(payInvoiceTarget.id, payload);
+            enqueueSnackbar(
+                isRTL ? 'تم تسجيل وتخصيص الدفعة بنجاح' : 'Invoice payment recorded and allocated',
+                { variant: 'success' }
+            );
+            setPayInvoiceTarget(null);
+            loadTelemetry();
+        } catch (err) {
+            enqueueSnackbar(err?.response?.data?.error || err.message || 'Payment failed', { variant: 'error' });
+        } finally {
+            setPayingInvoice(false);
+        }
+    };
+
+    const handleVoidInvoiceSubmit = async (e) => {
+        e.preventDefault();
+        if (!voidInvoiceTarget) return;
+        try {
+            setVoidingInvoice(true);
+            await financeService.voidInvoice(voidInvoiceTarget.id, voidReason.trim() || 'Voided by finance');
+            enqueueSnackbar(
+                isRTL ? 'تم إلغاء الفاتورة وإتاحة الشحنات لإعادة الفوترة' : 'Invoice voided and shipments released',
+                { variant: 'success' }
+            );
+            setVoidInvoiceTarget(null);
+            setVoidReason('');
+            loadTelemetry();
+        } catch (err) {
+            enqueueSnackbar(err?.response?.data?.error || err.message || 'Void failed', { variant: 'error' });
+        } finally {
+            setVoidingInvoice(false);
         }
     };
 
@@ -1370,37 +1674,6 @@ export const FinanceV2Page = () => {
             loadTelemetry();
         } catch (err) {
             enqueueSnackbar(err?.response?.data?.error || err.message, { variant: 'error' });
-        }
-    };
-
-    const handleCodAction = async (action, shipment) => {
-        try {
-            setCodActionLoadingId(shipment.id);
-            const payload = {
-                driverId: shipment.assignedDriverId || shipment.assignedDriver?.id,
-                amount: Number(shipment.codAmount || 0),
-                currency: shipment.currency || 'KWD',
-                shipmentIds: [shipment.id]
-            };
-            if (action === 'confirm') {
-                await financeService.confirmDriverCodRemittance(payload);
-                enqueueSnackbar(isRTL ? 'تم تأكيد استلام التحصيل النقدي' : 'Driver COD remittance confirmed', { variant: 'success' });
-            } else if (action === 'remit') {
-                await financeService.remitDriverCod(payload);
-                enqueueSnackbar(isRTL ? 'تم توريد التحصيل النقدي' : 'Driver COD remitted', { variant: 'success' });
-            } else if (action === 'settle') {
-                await financeService.settleMerchantCod({
-                    organizationId: shipment.organizationId,
-                    shipmentIds: [shipment.id],
-                    amount: Number(shipment.codAmount || 0)
-                });
-                enqueueSnackbar(isRTL ? 'تمت تسوية التاجر بنجاح' : 'Merchant COD settled', { variant: 'success' });
-            }
-            loadTelemetry();
-        } catch (err) {
-            enqueueSnackbar(err?.response?.data?.error || err.message, { variant: 'error' });
-        } finally {
-            setCodActionLoadingId(null);
         }
     };
 
@@ -2115,6 +2388,43 @@ export const FinanceV2Page = () => {
                             </div>
                         </section>
 
+                        {/* 4-Way Control Account Reconciliation Health Strip (Overview, Admin/Accounting Only) */}
+                        {canViewCostData && controlChecks.length > 0 && (
+                            <div className="rounded-2xl border border-slate-200/90 dark:border-slate-800 bg-white dark:bg-slate-900 px-4 py-3 flex flex-wrap items-center justify-between gap-2.5 shadow-2xs">
+                                <div className="flex items-center gap-2 text-xs font-extrabold text-slate-800 dark:text-slate-100">
+                                    <span className="material-symbols-outlined text-base text-primary" aria-hidden="true">
+                                        verified_user
+                                    </span>
+                                    <span>
+                                        {isRTL ? 'صحة مطابقة حسابات الرقابة:' : 'Control Account Parity:'}
+                                    </span>
+                                </div>
+                                <div className="flex flex-wrap items-center gap-2">
+                                    {controlChecks.map((chk, idx) => {
+                                        const isMatched = chk.matched ?? Math.abs(Number(chk.variance || 0)) < 0.005;
+                                        return (
+                                            <button
+                                                key={chk.key || chk.accountCode || idx}
+                                                type="button"
+                                                onClick={() => setActiveSection('gl')}
+                                                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold cursor-pointer transition-colors ${
+                                                    isMatched
+                                                        ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/20'
+                                                        : 'bg-rose-500/15 text-rose-700 dark:text-rose-300 hover:bg-rose-500/25'
+                                                }`}
+                                            >
+                                                <span className={`w-2 h-2 rounded-full ${isMatched ? 'bg-emerald-500' : 'bg-rose-500'}`} />
+                                                <span>{isRTL ? (chk.labelAr || chk.label || chk.name) : (chk.label || chk.name)}</span>
+                                                <span className="font-mono">
+                                                    {isMatched ? '✓' : formatKWD(chk.variance || 0)}
+                                                </span>
+                                            </button>
+                                        );
+                                    })}
+                                </div>
+                            </div>
+                        )}
+
                         {/* Section Switcher Pill Bar & Search Filter */}
                         <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
                             <div
@@ -2334,7 +2644,13 @@ export const FinanceV2Page = () => {
                                                                 : 'Date'}
                                                         </th>
                                                         <th className="text-end py-2.5 px-2.5 sm:px-3 lg:px-4">
-                                                            {isRTL ? 'المبلغ' : 'Amount'}
+                                                            {isRTL ? 'الإجمالي' : 'Total'}
+                                                        </th>
+                                                        <th className="hidden lg:table-cell text-end py-2.5 px-2.5 lg:px-4">
+                                                            {isRTL ? 'المدفوع' : 'Paid'}
+                                                        </th>
+                                                        <th className="text-end py-2.5 px-2.5 sm:px-3 lg:px-4">
+                                                            {isRTL ? 'المتبقي' : 'Balance Due'}
                                                         </th>
                                                         <th className="hidden sm:table-cell text-end py-2.5 px-2.5 sm:px-3 lg:px-4">
                                                             {isRTL ? 'إجراء' : 'Actions'}
@@ -2352,6 +2668,38 @@ export const FinanceV2Page = () => {
                                                         const orgLabel =
                                                             inv.organization?.name ||
                                                             currentScopeName;
+                                                        const invTotal = Number(inv.total || 0);
+                                                        const invPaid = Number(
+                                                            inv.amountPaid ??
+                                                                (inv.status === 'paid' ? invTotal : 0)
+                                                        );
+                                                        const invBalance = Number(
+                                                            inv.remainingBalance ??
+                                                                Math.max(0, invTotal - invPaid)
+                                                        );
+                                                        const paidPct =
+                                                            invTotal > 0
+                                                                ? Math.min(100, Math.max(0, (invPaid / invTotal) * 100))
+                                                                : 0;
+                                                        const normStatus = String(inv.status || 'issued').toLowerCase();
+                                                        const isVoid = normStatus === 'void';
+                                                        const isPaid = normStatus === 'paid' || (!isVoid && invBalance <= 0.001 && invTotal > 0);
+                                                        const isPartial = normStatus === 'partially_paid' || (!isVoid && !isPaid && invPaid > 0);
+                                                        const canVoid =
+                                                            canManagePayments &&
+                                                            !inv.isShipmentStatement &&
+                                                            ['draft', 'issued', 'sent'].includes(normStatus) &&
+                                                            invPaid <= 0.001;
+
+                                                        const badgeClass = isPaid
+                                                            ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                                                            : isPartial
+                                                            ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
+                                                            : isVoid
+                                                            ? 'bg-slate-200 text-slate-600 dark:bg-slate-800 dark:text-slate-400 line-through'
+                                                            : normStatus === 'draft'
+                                                            ? 'bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300'
+                                                            : 'bg-sky-500/15 text-sky-700 dark:text-sky-300';
 
                                                         return (
                                                             <tr
@@ -2375,12 +2723,17 @@ export const FinanceV2Page = () => {
                                                                     </div>
                                                                 </td>
                                                                 <td className="py-2.5 px-2.5 sm:px-3 lg:px-4 align-middle text-end sm:text-start">
-                                                                    <StatusBadge
-                                                                        status={
-                                                                            inv.status || 'sent'
-                                                                        }
-                                                                        size="xs"
-                                                                    />
+                                                                    <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-bold whitespace-nowrap ${badgeClass}`}>
+                                                                        {getInvoiceStatusLabel(inv.status || 'sent', isRTL)}
+                                                                    </span>
+                                                                    {isPartial && (
+                                                                        <div className="w-20 h-1.5 rounded-full bg-slate-100 dark:bg-slate-800 mt-1 overflow-hidden">
+                                                                            <div
+                                                                                className="h-full bg-amber-500 rounded-full"
+                                                                                style={{ width: `${paidPct}%` }}
+                                                                            />
+                                                                        </div>
+                                                                    )}
                                                                 </td>
                                                                 <td className="hidden sm:table-cell py-2.5 px-2.5 lg:px-4 align-middle">
                                                                     <div className="text-xs font-bold text-slate-800 dark:text-slate-100 truncate max-w-[180px]">
@@ -2394,20 +2747,51 @@ export const FinanceV2Page = () => {
                                                                 </td>
                                                                 <td className="py-2.5 px-2.5 sm:px-3 lg:px-4 align-middle text-end">
                                                                     <span className="font-mono text-xs font-extrabold text-slate-900 dark:text-slate-100 whitespace-nowrap tabular-nums">
-                                                                        {formatKWD(inv.total)}
+                                                                        {formatKWD(invTotal)}
+                                                                    </span>
+                                                                </td>
+                                                                <td className="hidden lg:table-cell py-2.5 px-2.5 lg:px-4 align-middle text-end">
+                                                                    <span className="font-mono text-xs font-bold text-emerald-600 dark:text-emerald-400 whitespace-nowrap tabular-nums">
+                                                                        {formatKWD(invPaid)}
+                                                                    </span>
+                                                                </td>
+                                                                <td className="py-2.5 px-2.5 sm:px-3 lg:px-4 align-middle text-end">
+                                                                    <span className={`font-mono text-xs font-extrabold whitespace-nowrap tabular-nums ${invBalance > 0.001 && !isVoid ? 'text-rose-600 dark:text-rose-400' : 'text-slate-500 dark:text-slate-400'}`}>
+                                                                        {isVoid ? formatKWD(0) : formatKWD(invBalance)}
                                                                     </span>
                                                                 </td>
                                                                 <td className="hidden sm:table-cell py-2.5 px-2.5 sm:px-3 lg:px-4 align-middle text-end">
                                                                     <div className="inline-flex items-center justify-end gap-1" onClick={(e) => e.stopPropagation()}>
-                                                                        {canManagePayments && !inv.isShipmentStatement && (
+                                                                        {canManagePayments && !inv.isShipmentStatement && !isVoid && (
                                                                             <>
-                                                                                {inv.status !== 'paid' && (
+                                                                                {normStatus === 'draft' && (
                                                                                     <button
                                                                                         type="button"
-                                                                                        onClick={() => handleInvoiceStatusUpdate(inv.id, inv.status === 'draft' ? 'sent' : 'paid')}
-                                                                                        className="px-2 py-1 rounded-lg text-[11px] font-bold bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/25 cursor-pointer"
+                                                                                        onClick={() => handleInvoiceStatusUpdate(inv.id, 'sent')}
+                                                                                        className="px-2 py-1 rounded-lg text-[11px] font-bold bg-sky-500/15 text-sky-700 dark:text-sky-300 hover:bg-sky-500/25 cursor-pointer"
                                                                                     >
-                                                                                        {inv.status === 'draft' ? (isRTL ? 'إصدار' : 'Issue') : (isRTL ? 'تسديد' : 'Mark Paid')}
+                                                                                        {isRTL ? 'إصدار' : 'Issue'}
+                                                                                    </button>
+                                                                                )}
+                                                                                {!isPaid && invBalance > 0.001 && (
+                                                                                    <button
+                                                                                        type="button"
+                                                                                        onClick={() => openPayInvoiceDrawer(inv)}
+                                                                                        className="px-2 py-1 rounded-lg text-[11px] font-bold bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/25 cursor-pointer whitespace-nowrap"
+                                                                                    >
+                                                                                        {isRTL ? 'سداد / تخصيص' : 'Pay / Allocate'}
+                                                                                    </button>
+                                                                                )}
+                                                                                {canVoid && (
+                                                                                    <button
+                                                                                        type="button"
+                                                                                        onClick={() => {
+                                                                                            setVoidInvoiceTarget(inv);
+                                                                                            setVoidReason('');
+                                                                                        }}
+                                                                                        className="px-2 py-1 rounded-lg text-[11px] font-bold text-rose-600 dark:text-rose-400 hover:bg-rose-500/10 cursor-pointer"
+                                                                                    >
+                                                                                        {isRTL ? 'إلغاء' : 'Void'}
                                                                                     </button>
                                                                                 )}
                                                                                 <button
@@ -2427,7 +2811,7 @@ export const FinanceV2Page = () => {
                                                                                 if (inv.isShipmentStatement) {
                                                                                     handleDownloadStatementPDF();
                                                                                 } else {
-                                                                                    generateInvoicePDF(inv);
+                                                                                    generateConsolidatedInvoicePDF(inv);
                                                                                 }
                                                                             }}
                                                                             className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-xs font-bold text-primary dark:text-sky-400 hover:bg-primary/10 dark:hover:bg-sky-400/15 transition-colors whitespace-nowrap cursor-pointer"
@@ -2599,120 +2983,12 @@ export const FinanceV2Page = () => {
 
                             {/* VIEW 3: DRIVER COD VAULT (Platform Finance Roles) */}
                             {activeSection === 'cod' && canViewFinance && (
-                                <>
-                                    <div className="p-4 sm:p-5 flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 dark:border-slate-800">
-                                        <div>
-                                            <h2 className="font-extrabold text-sm text-slate-900 dark:text-slate-100">
-                                                {isRTL
-                                                    ? 'خزينة تحصيل السائقين وعُهد النقد (COD)'
-                                                    : 'Driver Cash-on-Delivery (COD) Vault Clearing'}
-                                            </h2>
-                                            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                                                {isRTL
-                                                    ? 'متابعة النقد المحصل طرف المناديب وسقف الائتمان النقدي (500 د.ك)'
-                                                    : 'Physical cash held by fleet couriers against the 500.000 KWD vault handover threshold'}
-                                            </p>
-                                        </div>
-                                        <span className="inline-flex items-center px-2.5 py-1 rounded-full bg-emerald-600 text-white text-xs font-extrabold tabular-nums">
-                                            {formatKWD(metrics.codHeld)}
-                                        </span>
-                                    </div>
-
-                                    {Array.isArray(codSummary?.shipments) &&
-                                    codSummary.shipments.length > 0 ? (
-                                        <div className="overflow-x-auto">
-                                            <table className="w-full text-start border-collapse">
-                                                <thead>
-                                                    <tr className="bg-slate-50/90 dark:bg-slate-800/70 text-[11px] font-extrabold text-slate-500 dark:text-slate-400 uppercase tracking-wider border-b border-slate-200/80 dark:border-slate-800">
-                                                        <th className="text-start py-2.5 px-3 lg:px-4">
-                                                            {isRTL
-                                                                ? 'رقم الشحنة'
-                                                                : 'Tracking #'}
-                                                        </th>
-                                                        <th className="text-start py-2.5 px-3 lg:px-4">
-                                                            {isRTL ? 'السائق' : 'Driver'}
-                                                        </th>
-                                                        <th className="text-end py-2.5 px-3 lg:px-4">
-                                                            {isRTL
-                                                                ? 'مبلغ التحصيل'
-                                                                : 'COD Amount'}
-                                                        </th>
-                                                        {canManagePayments && (
-                                                            <th className="text-end py-2.5 px-3 lg:px-4">
-                                                                {isRTL ? 'إجراء' : 'Actions'}
-                                                            </th>
-                                                        )}
-                                                    </tr>
-                                                </thead>
-                                                <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80">
-                                                    {codSummary.shipments.map((s) => (
-                                                        <tr
-                                                            key={s.id}
-                                                            className="hover:bg-slate-50/90 dark:hover:bg-slate-800/60"
-                                                        >
-                                                            <td className="py-2.5 px-3 lg:px-4 font-mono text-xs font-extrabold text-primary dark:text-sky-400">
-                                                                {s.trackingNumber}
-                                                            </td>
-                                                            <td className="py-2.5 px-3 lg:px-4 text-xs font-bold text-slate-800 dark:text-slate-100">
-                                                                {s.assignedDriver?.name ||
-                                                                    (isRTL
-                                                                        ? 'مندوب التوصيل'
-                                                                        : 'Assigned Courier')}
-                                                            </td>
-                                                            <td className="py-2.5 px-3 lg:px-4 text-end font-mono text-xs font-extrabold text-emerald-600 dark:text-emerald-400">
-                                                                {formatKWD(s.codAmount)}
-                                                            </td>
-                                                            {canManagePayments && (
-                                                                <td className="py-2.5 px-3 lg:px-4 text-end">
-                                                                    <div className="inline-flex items-center justify-end gap-1.5">
-                                                                        <button
-                                                                            type="button"
-                                                                            disabled={codActionLoadingId === s.id}
-                                                                            onClick={() => handleCodAction('remit', s)}
-                                                                            className="px-2 py-1 rounded-lg border border-slate-200 dark:border-slate-700 text-[11px] font-bold cursor-pointer disabled:opacity-40"
-                                                                        >
-                                                                            {isRTL ? 'توريد' : 'Remit'}
-                                                                        </button>
-                                                                        <button
-                                                                            type="button"
-                                                                            disabled={codActionLoadingId === s.id}
-                                                                            onClick={() => handleCodAction('confirm', s)}
-                                                                            className="px-2 py-1 rounded-lg bg-emerald-600 text-white text-[11px] font-bold cursor-pointer disabled:opacity-40"
-                                                                        >
-                                                                            {isRTL ? 'تأكيد' : 'Confirm'}
-                                                                        </button>
-                                                                        <button
-                                                                            type="button"
-                                                                            disabled={codActionLoadingId === s.id}
-                                                                            onClick={() => handleCodAction('settle', s)}
-                                                                            className="px-2 py-1 rounded-lg bg-primary text-white text-[11px] font-bold cursor-pointer disabled:opacity-40"
-                                                                        >
-                                                                            {isRTL ? 'تسوية تاجر' : 'Settle'}
-                                                                        </button>
-                                                                    </div>
-                                                                </td>
-                                                            )}
-                                                        </tr>
-                                                    ))}
-                                                </tbody>
-                                            </table>
-                                        </div>
-                                    ) : (
-                                        <EmptyStateV2
-                                            icon="savings"
-                                            title={
-                                                isRTL
-                                                    ? 'جميع عُهد السائقين النقدية مسواة بالكامل'
-                                                    : 'All Driver COD Handovers Cleared'
-                                            }
-                                            description={
-                                                isRTL
-                                                    ? 'لا توجد مبالغ نقدية معلقة لدى مناديب التوصيل حالياً.'
-                                                    : 'Zero unremitted cash bags pending handover in the fleet vault.'
-                                            }
-                                        />
-                                    )}
-                                </>
+                                <FinanceCodVaultTabV2
+                                    isRTL={isRTL}
+                                    canManagePayments={canManagePayments}
+                                    formatKWD={formatKWD}
+                                    onVaultUpdated={loadTelemetry}
+                                />
                             )}
 
                             {/* VIEW 4: CARRIER COGS & 3-WAY VARIANCE AUDIT (Strictly Gated by canViewCostData!) */}
@@ -2750,11 +3026,63 @@ export const FinanceV2Page = () => {
 
                             {/* VIEW 7: GL & FINANCIAL STATEMENTS (Strictly Gated by canViewCostData!) */}
                             {activeSection === 'gl' && canViewCostData && (
-                                <FinanceGlStatementsTabV2
-                                    isRTL={isRTL}
-                                    canManagePayments={canManagePayments}
-                                    formatKWD={formatKWD}
-                                />
+                                <div className="space-y-4">
+                                    {controlChecks.length > 0 && (
+                                        <div className="p-4 sm:p-5 border-b border-slate-100 dark:border-slate-800 space-y-2.5">
+                                            <div className="flex items-center justify-between">
+                                                <h3 className="font-extrabold text-xs uppercase tracking-wider text-slate-700 dark:text-slate-200">
+                                                    {isRTL ? 'مطابقة حسابات الرقابة الأربعة (الدفاتر الفرعية مقابل دفتر الأستاذ)' : '4-Way Control Account Reconciliation Health'}
+                                                </h3>
+                                                <span className="text-[11px] font-bold text-slate-500">
+                                                    {controlChecks.filter((c) => c.matched || Math.abs(Number(c.variance || 0)) < 0.005).length}/{controlChecks.length} {isRTL ? 'مطابق' : 'Matched'}
+                                                </span>
+                                            </div>
+                                            <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3">
+                                                {controlChecks.map((chk, idx) => {
+                                                    const isMatched = chk.matched ?? Math.abs(Number(chk.variance || 0)) < 0.005;
+                                                    return (
+                                                        <div
+                                                            key={chk.key || chk.accountCode || idx}
+                                                            className={`rounded-xl border p-3 text-xs space-y-1.5 ${
+                                                                isMatched
+                                                                    ? 'bg-emerald-50/50 dark:bg-emerald-950/20 border-emerald-200 dark:border-emerald-800/60'
+                                                                    : 'bg-rose-50/60 dark:bg-rose-950/25 border-rose-200 dark:border-rose-800/60'
+                                                            }`}
+                                                        >
+                                                            <div className="flex items-center justify-between gap-2">
+                                                                <span className="font-extrabold text-slate-800 dark:text-slate-100 truncate">
+                                                                    {isRTL ? (chk.labelAr || chk.label || chk.name) : (chk.label || chk.name)}
+                                                                </span>
+                                                                <span className={`px-1.5 py-0.5 rounded text-[10px] font-extrabold ${isMatched ? 'bg-emerald-600 text-white' : 'bg-rose-600 text-white'}`}>
+                                                                    {isMatched ? (isRTL ? 'مطابق' : 'OK') : (isRTL ? 'فرق' : 'Drift')}
+                                                                </span>
+                                                            </div>
+                                                            <div className="flex justify-between text-[11px] text-slate-500">
+                                                                <span>{isRTL ? 'الفرعي:' : 'Sub-ledger:'}</span>
+                                                                <span className="font-mono font-bold text-slate-700 dark:text-slate-200">{formatKWD(chk.subLedgerBalance ?? chk.subLedger ?? 0)}</span>
+                                                            </div>
+                                                            <div className="flex justify-between text-[11px] text-slate-500">
+                                                                <span>{isRTL ? 'الأستاذ العام:' : 'GL Balance:'}</span>
+                                                                <span className="font-mono font-bold text-slate-700 dark:text-slate-200">{formatKWD(chk.glBalance ?? chk.gl ?? 0)}</span>
+                                                            </div>
+                                                            {!isMatched && (
+                                                                <div className="flex justify-between text-[11px] font-extrabold text-rose-600 dark:text-rose-400 pt-1 border-t border-rose-200/60 dark:border-rose-800/40">
+                                                                    <span>{isRTL ? 'الفرق:' : 'Variance:'}</span>
+                                                                    <span className="font-mono">{formatKWD(chk.variance || 0)}</span>
+                                                                </div>
+                                                            )}
+                                                        </div>
+                                                    );
+                                                })}
+                                            </div>
+                                        </div>
+                                    )}
+                                    <FinanceGlStatementsTabV2
+                                        isRTL={isRTL}
+                                        canManagePayments={canManagePayments}
+                                        formatKWD={formatKWD}
+                                    />
+                                </div>
                             )}
                         </section>
                     </>
@@ -2955,56 +3283,439 @@ export const FinanceV2Page = () => {
                 </div>
             )}
 
-            {/* Create Invoice Modal */}
+            {/* Create Consolidated Invoice Modal */}
             {isInvoiceModalOpen && canManagePayments && (
                 <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-xs" role="dialog" aria-modal="true">
-                    <form onSubmit={handleCreateInvoice} className="w-full max-w-md bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-xl p-5 space-y-3 text-xs">
-                        <div className="flex items-center justify-between pb-2 border-b border-slate-100 dark:border-slate-800">
-                            <h3 className="font-extrabold text-sm text-slate-900 dark:text-white">
-                                {isRTL ? 'إنشاء فاتورة منظمة' : 'Create Organization Invoice'}
-                            </h3>
-                            <button type="button" onClick={() => setIsInvoiceModalOpen(false)} className="text-slate-500 cursor-pointer">✕</button>
-                        </div>
-                        <div>
-                            <label className="font-bold block mb-1">{isRTL ? 'المنظمة' : 'Organization'}</label>
-                            <select
-                                value={invoiceForm.targetOrgId || (selectedOrgId !== 'all' && selectedOrgId !== 'none' ? selectedOrgId : organizations[0]?.id || '')}
-                                onChange={(e) => setInvoiceForm({ ...invoiceForm, targetOrgId: e.target.value })}
-                                className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-bold"
-                            >
-                                {organizations.map((o) => (
-                                    <option key={o.id} value={o.id}>{o.name}</option>
-                                ))}
-                            </select>
-                        </div>
-                        <div className="grid grid-cols-2 gap-2.5">
+                    <form onSubmit={handleCreateInvoice} className="w-full max-w-2xl max-h-[90vh] flex flex-col bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-xl overflow-hidden text-xs">
+                        <div className="flex items-center justify-between px-5 py-3.5 border-b border-slate-100 dark:border-slate-800">
                             <div>
-                                <label className="font-bold block mb-1">{isRTL ? 'من تاريخ' : 'Period Start'}</label>
-                                <input
-                                    type="date"
-                                    required
-                                    value={invoiceForm.periodStart}
-                                    onChange={(e) => setInvoiceForm({ ...invoiceForm, periodStart: e.target.value })}
-                                    className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800"
-                                />
+                                <h3 className="font-extrabold text-sm text-slate-900 dark:text-white">
+                                    {isRTL ? 'إنشاء فاتورة مجمعة' : 'Create Consolidated Invoice'}
+                                </h3>
+                                <p className="text-[11px] text-slate-500 mt-0.5">
+                                    {isRTL ? 'تجميع شحنات محددة أو فترة زمنية في فاتورة واحدة' : 'Consolidate selected shipments or a billing period into one statement'}
+                                </p>
                             </div>
-                            <div>
-                                <label className="font-bold block mb-1">{isRTL ? 'إلى تاريخ' : 'Period End'}</label>
-                                <input
-                                    type="date"
-                                    required
-                                    value={invoiceForm.periodEnd}
-                                    onChange={(e) => setInvoiceForm({ ...invoiceForm, periodEnd: e.target.value })}
-                                    className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800"
-                                />
+                            <button type="button" onClick={() => setIsInvoiceModalOpen(false)} className="text-slate-500 cursor-pointer text-base">✕</button>
+                        </div>
+
+                        <div className="p-5 space-y-3.5 overflow-y-auto flex-1">
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                                <div>
+                                    <label className="font-bold block mb-1">{isRTL ? 'المنظمة' : 'Organization'}</label>
+                                    <select
+                                        value={effectiveInvoiceOrgId}
+                                        onChange={(e) => setInvoiceForm({ ...invoiceForm, targetOrgId: e.target.value })}
+                                        className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-bold"
+                                    >
+                                        {organizations.map((o) => (
+                                            <option key={o.id} value={o.id}>{o.name}</option>
+                                        ))}
+                                    </select>
+                                </div>
+                                <div>
+                                    <label className="font-bold block mb-1">{isRTL ? 'طريقة التجميع' : 'Billing Mode'}</label>
+                                    <div className="grid grid-cols-2 gap-1 bg-slate-100 dark:bg-slate-800 p-1 rounded-xl">
+                                        <button
+                                            type="button"
+                                            onClick={() => setInvoiceMode('shipments')}
+                                            className={`py-1.5 rounded-lg font-bold cursor-pointer transition-colors ${invoiceMode === 'shipments' ? 'bg-white dark:bg-slate-900 text-primary shadow-2xs' : 'text-slate-600 dark:text-slate-300'}`}
+                                        >
+                                            {isRTL ? 'اختيار الشحنات' : 'Select Shipments'}
+                                        </button>
+                                        <button
+                                            type="button"
+                                            onClick={() => setInvoiceMode('period')}
+                                            className={`py-1.5 rounded-lg font-bold cursor-pointer transition-colors ${invoiceMode === 'period' ? 'bg-white dark:bg-slate-900 text-primary shadow-2xs' : 'text-slate-600 dark:text-slate-300'}`}
+                                        >
+                                            {isRTL ? 'حسب الفترة' : 'By Date Period'}
+                                        </button>
+                                    </div>
+                                </div>
+                            </div>
+
+                            {invoiceMode === 'shipments' ? (
+                                <div className="space-y-2">
+                                    <div className="flex flex-wrap items-center justify-between gap-2">
+                                        <input
+                                            type="search"
+                                            value={billableSearch}
+                                            onChange={(e) => setBillableSearch(e.target.value)}
+                                            placeholder={isRTL ? 'بحث برقم التتبع (AWB)...' : 'Search billable shipments by AWB...'}
+                                            className="flex-1 min-w-[180px] px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800"
+                                        />
+                                        <button
+                                            type="button"
+                                            onClick={() => {
+                                                const filtered = billableShipments.filter((s) =>
+                                                    !billableSearch.trim() ||
+                                                    String(s.trackingNumber || '').toLowerCase().includes(billableSearch.trim().toLowerCase())
+                                                );
+                                                if (selectedShipmentIds.length === filtered.length && filtered.length > 0) {
+                                                    setSelectedShipmentIds([]);
+                                                } else {
+                                                    setSelectedShipmentIds(filtered.map((s) => s.id));
+                                                }
+                                            }}
+                                            className="px-2.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 font-bold cursor-pointer"
+                                        >
+                                            {selectedShipmentIds.length > 0 ? (isRTL ? 'إلغاء التحديد' : 'Clear All') : (isRTL ? 'تحديد الكل' : 'Select All')}
+                                        </button>
+                                    </div>
+
+                                    <div className="border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden max-h-56 overflow-y-auto">
+                                        {loadingBillable ? (
+                                            <div className="py-8 text-center text-slate-500">{isRTL ? 'جاري تحميل الشحنات القابلة للفوترة...' : 'Loading billable shipments...'}</div>
+                                        ) : billableShipments.length === 0 ? (
+                                            <div className="py-8 text-center text-slate-500">{isRTL ? 'لا توجد شحنات غير مفوترة لهذه المنظمة.' : 'No un-invoiced billable shipments found for this organization.'}</div>
+                                        ) : (
+                                            <table className="w-full text-start border-collapse">
+                                                <thead className="sticky top-0 bg-slate-50 dark:bg-slate-800 text-[10px] font-extrabold uppercase text-slate-500 border-b border-slate-200 dark:border-slate-700">
+                                                    <tr>
+                                                        <th className="py-2 px-2.5 w-8"></th>
+                                                        <th className="py-2 px-2 text-start">{isRTL ? 'رقم التتبع' : 'AWB'}</th>
+                                                        <th className="py-2 px-2 text-start">{isRTL ? 'التاريخ' : 'Date'}</th>
+                                                        <th className="py-2 px-2 text-end">{isRTL ? 'الإجمالي' : 'Gross'}</th>
+                                                        <th className="py-2 px-2 text-end">{isRTL ? 'مدفوع سابقاً' : 'Prior Paid'}</th>
+                                                        <th className="py-2 px-2.5 text-end">{isRTL ? 'المتبقي' : 'Net Due'}</th>
+                                                    </tr>
+                                                </thead>
+                                                <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                                                    {billableShipments
+                                                        .filter((s) =>
+                                                            !billableSearch.trim() ||
+                                                            String(s.trackingNumber || '').toLowerCase().includes(billableSearch.trim().toLowerCase())
+                                                        )
+                                                        .map((s) => {
+                                                            const gross = Number(s.grossAmount ?? s.totalCharge ?? s.price ?? 0);
+                                                            const priorPaid = Number(s.totalPaid ?? s.amountPaid ?? 0);
+                                                            const netDue = Number(s.remainingBalance ?? Math.max(0, gross - priorPaid));
+                                                            const checked = selectedShipmentIds.includes(s.id);
+                                                            return (
+                                                                <tr
+                                                                    key={s.id}
+                                                                    onClick={() => {
+                                                                        setSelectedShipmentIds((prev) =>
+                                                                            prev.includes(s.id)
+                                                                                ? prev.filter((id) => id !== s.id)
+                                                                                : [...prev, s.id]
+                                                                        );
+                                                                    }}
+                                                                    className={`cursor-pointer ${checked ? 'bg-primary/5 dark:bg-primary/10' : 'hover:bg-slate-50 dark:hover:bg-slate-800/50'}`}
+                                                                >
+                                                                    <td className="py-2 px-2.5">
+                                                                        <input
+                                                                            type="checkbox"
+                                                                            checked={checked}
+                                                                            onChange={() => {}}
+                                                                            className="rounded border-slate-300"
+                                                                        />
+                                                                    </td>
+                                                                    <td className="py-2 px-2 font-mono font-bold text-primary dark:text-sky-400">{s.trackingNumber}</td>
+                                                                    <td className="py-2 px-2 text-slate-500 font-mono">
+                                                                        {s.createdAt ? format(new Date(s.createdAt), 'dd MMM') : '—'}
+                                                                    </td>
+                                                                    <td className="py-2 px-2 text-end font-mono">{formatKWD(gross)}</td>
+                                                                    <td className="py-2 px-2 text-end font-mono text-emerald-600 dark:text-emerald-400">{formatKWD(priorPaid)}</td>
+                                                                    <td className="py-2 px-2.5 text-end font-mono font-extrabold text-slate-900 dark:text-white">{formatKWD(netDue)}</td>
+                                                                </tr>
+                                                            );
+                                                        })}
+                                                </tbody>
+                                            </table>
+                                        )}
+                                    </div>
+                                </div>
+                            ) : (
+                                <div className="grid grid-cols-2 gap-2.5">
+                                    <div>
+                                        <label className="font-bold block mb-1">{isRTL ? 'من تاريخ' : 'Period Start'}</label>
+                                        <input
+                                            type="date"
+                                            required
+                                            value={invoiceForm.periodStart}
+                                            onChange={(e) => setInvoiceForm({ ...invoiceForm, periodStart: e.target.value })}
+                                            className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800"
+                                        />
+                                    </div>
+                                    <div>
+                                        <label className="font-bold block mb-1">{isRTL ? 'إلى تاريخ' : 'Period End'}</label>
+                                        <input
+                                            type="date"
+                                            required
+                                            value={invoiceForm.periodEnd}
+                                            onChange={(e) => setInvoiceForm({ ...invoiceForm, periodEnd: e.target.value })}
+                                            className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800"
+                                        />
+                                    </div>
+                                </div>
+                            )}
+
+                            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+                                <div>
+                                    <label className="font-bold block mb-1">{isRTL ? 'تاريخ الاستحقاق' : 'Due Date'}</label>
+                                    <input
+                                        type="date"
+                                        value={invoiceForm.dueDate}
+                                        onChange={(e) => setInvoiceForm({ ...invoiceForm, dueDate: e.target.value })}
+                                        className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800"
+                                    />
+                                </div>
+                                <div>
+                                    <label className="font-bold block mb-1">{isRTL ? 'ضريبة القيمة المضافة (%)' : 'VAT Rate (%)'}</label>
+                                    <input
+                                        type="number"
+                                        step="0.01"
+                                        min="0"
+                                        value={invoiceForm.vatRate}
+                                        onChange={(e) => setInvoiceForm({ ...invoiceForm, vatRate: e.target.value })}
+                                        className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-mono"
+                                    />
+                                </div>
+                                <div className="col-span-2 sm:col-span-1">
+                                    <label className="font-bold block mb-1">{isRTL ? 'ملاحظات' : 'Notes'}</label>
+                                    <input
+                                        type="text"
+                                        value={invoiceForm.notes}
+                                        onChange={(e) => setInvoiceForm({ ...invoiceForm, notes: e.target.value })}
+                                        className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800"
+                                    />
+                                </div>
                             </div>
                         </div>
-                        <div className="flex justify-end gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
-                            <button type="button" onClick={() => setIsInvoiceModalOpen(false)} className="px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 font-bold cursor-pointer">
+
+                        {/* Sticky Selected Totals Footer */}
+                        {invoiceMode === 'shipments' && (() => {
+                            const selectedRows = billableShipments.filter((s) => selectedShipmentIds.includes(s.id));
+                            const grossSum = selectedRows.reduce((acc, s) => acc + Number(s.grossAmount ?? s.totalCharge ?? s.price ?? 0), 0);
+                            const paidSum = selectedRows.reduce((acc, s) => acc + Number(s.totalPaid ?? s.amountPaid ?? 0), 0);
+                            const netSum = selectedRows.reduce((acc, s) => acc + Number(s.remainingBalance ?? Math.max(0, Number(s.grossAmount ?? s.totalCharge ?? s.price ?? 0) - Number(s.totalPaid ?? s.amountPaid ?? 0))), 0);
+                            return (
+                                <div className="px-5 py-2.5 bg-slate-50 dark:bg-slate-800/70 border-t border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                                    <span className="font-extrabold text-slate-700 dark:text-slate-200">
+                                        {selectedRows.length} {isRTL ? 'شحنة محددة' : 'shipments selected'}
+                                    </span>
+                                    <div className="flex flex-wrap items-center gap-3 font-mono">
+                                        <span>{isRTL ? 'الإجمالي:' : 'Gross:'} <strong>{formatKWD(grossSum)}</strong></span>
+                                        <span className="text-emerald-600 dark:text-emerald-400">{isRTL ? 'مدفوع:' : 'Paid:'} <strong>{formatKWD(paidSum)}</strong></span>
+                                        <span className="text-primary dark:text-sky-400 font-extrabold">{isRTL ? 'المتبقي:' : 'Net Due:'} {formatKWD(netSum)}</span>
+                                    </div>
+                                </div>
+                            );
+                        })()}
+
+                        <div className="flex justify-end gap-2 px-5 py-3 border-t border-slate-100 dark:border-slate-800">
+                            <button type="button" onClick={() => setIsInvoiceModalOpen(false)} className="px-3.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 font-bold cursor-pointer">
                                 {isRTL ? 'إلغاء' : 'Cancel'}
                             </button>
                             <button type="submit" disabled={creatingInvoice} className="px-4 py-1.5 rounded-xl bg-primary text-white font-bold cursor-pointer disabled:opacity-50">
                                 {creatingInvoice ? '...' : (isRTL ? 'إنشاء الفاتورة' : 'Create Invoice')}
+                            </button>
+                        </div>
+                    </form>
+                </div>
+            )}
+
+            {/* Pay / Allocate Invoice Drawer */}
+            {payInvoiceTarget && canManagePayments && (
+                <div className="fixed inset-0 z-50 flex items-center justify-end bg-black/50 backdrop-blur-xs" role="dialog" aria-modal="true">
+                    <form
+                        onSubmit={handlePayInvoiceSubmit}
+                        className="w-full max-w-lg h-full bg-white dark:bg-slate-900 border-s border-slate-200 dark:border-slate-800 shadow-2xl p-5 flex flex-col justify-between overflow-y-auto text-xs"
+                    >
+                        <div className="space-y-4">
+                            <div className="flex items-center justify-between pb-3 border-b border-slate-100 dark:border-slate-800">
+                                <div>
+                                    <h3 className="font-extrabold text-sm text-slate-900 dark:text-white">
+                                        {isRTL ? 'سداد وتخصيص الفاتورة' : 'Pay & Allocate Invoice'}
+                                    </h3>
+                                    <p className="text-[11px] text-slate-500 mt-0.5 font-mono">
+                                        {payInvoiceTarget.invoiceNumber} • {payInvoiceTarget.organization?.name || currentScopeName}
+                                    </p>
+                                </div>
+                                <button type="button" onClick={() => setPayInvoiceTarget(null)} className="text-slate-500 cursor-pointer text-base">✕</button>
+                            </div>
+
+                            <div className="grid grid-cols-3 gap-2 rounded-xl bg-slate-50 dark:bg-slate-800/60 p-3">
+                                <div>
+                                    <span className="text-[10px] text-slate-500 block">{isRTL ? 'الإجمالي' : 'Gross'}</span>
+                                    <span className="font-mono font-extrabold text-slate-900 dark:text-white">{formatKWD(payInvoiceTarget.total)}</span>
+                                </div>
+                                <div>
+                                    <span className="text-[10px] text-slate-500 block">{isRTL ? 'المدفوع' : 'Paid'}</span>
+                                    <span className="font-mono font-extrabold text-emerald-600 dark:text-emerald-400">{formatKWD(payInvoiceTarget.amountPaid || 0)}</span>
+                                </div>
+                                <div>
+                                    <span className="text-[10px] text-slate-500 block">{isRTL ? 'المتبقي' : 'Balance Due'}</span>
+                                    <span className="font-mono font-extrabold text-rose-600 dark:text-rose-400">
+                                        {formatKWD(payInvoiceTarget.remainingBalance ?? Math.max(0, Number(payInvoiceTarget.total || 0) - Number(payInvoiceTarget.amountPaid || 0)))}
+                                    </span>
+                                </div>
+                            </div>
+
+                            <label className="flex items-center gap-2 p-2.5 rounded-xl border border-slate-200 dark:border-slate-700 cursor-pointer">
+                                <input
+                                    type="checkbox"
+                                    checked={Boolean(payForm.useUnappliedCredit)}
+                                    onChange={(e) => setPayForm({ ...payForm, useUnappliedCredit: e.target.checked })}
+                                />
+                                <span className="font-bold text-slate-700 dark:text-slate-200">
+                                    {isRTL ? 'استخدام الرصيد الدائن المتاح للحساب بدلاً من تحصيل دفعة جديدة' : 'Apply organization unapplied credit balance instead of new receipt'}
+                                </span>
+                            </label>
+
+                            <div className="grid grid-cols-2 gap-2.5">
+                                <div>
+                                    <label className="font-bold block mb-1">{isRTL ? 'المبلغ (د.ك)' : 'Amount (KWD)'}</label>
+                                    <input
+                                        type="number"
+                                        step="0.001"
+                                        min="0.001"
+                                        required
+                                        value={payForm.amount}
+                                        onChange={(e) => setPayForm({ ...payForm, amount: e.target.value })}
+                                        className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-mono font-bold"
+                                    />
+                                </div>
+                                {!payForm.useUnappliedCredit && (
+                                    <div>
+                                        <label className="font-bold block mb-1">{isRTL ? 'طريقة الدفع' : 'Payment Method'}</label>
+                                        <select
+                                            value={payForm.method}
+                                            onChange={(e) => setPayForm({ ...payForm, method: e.target.value })}
+                                            className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-bold"
+                                        >
+                                            <option value="bank_transfer">{getPaymentMethodLabel('BANK_TRANSFER', isRTL)}</option>
+                                            <option value="cash">{getPaymentMethodLabel('CASH', isRTL)}</option>
+                                            <option value="knet">{getPaymentMethodLabel('KNET', isRTL)}</option>
+                                            <option value="wamd">{getPaymentMethodLabel('WAMD', isRTL)}</option>
+                                            <option value="cheque">{getPaymentMethodLabel('CHEQUE', isRTL)}</option>
+                                        </select>
+                                    </div>
+                                )}
+                            </div>
+
+                            {!payForm.useUnappliedCredit && (
+                                <div>
+                                    <label className="font-bold block mb-1">{isRTL ? 'المرجع / رقم الإيصال' : 'Reference / Receipt #'}</label>
+                                    <input
+                                        type="text"
+                                        value={payForm.reference}
+                                        onChange={(e) => setPayForm({ ...payForm, reference: e.target.value })}
+                                        className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800"
+                                    />
+                                </div>
+                            )}
+
+                            {Array.isArray(payInvoiceTarget.lines) && payInvoiceTarget.lines.length > 0 && (
+                                <div className="space-y-2 pt-2 border-t border-slate-100 dark:border-slate-800">
+                                    <div className="flex items-center justify-between">
+                                        <span className="font-bold text-slate-700 dark:text-slate-200">
+                                            {isRTL ? 'توزيع الدفعة على الشحنات' : 'Line Allocation Mode'}
+                                        </span>
+                                        <div className="inline-flex rounded-lg bg-slate-100 dark:bg-slate-800 p-0.5">
+                                            <button
+                                                type="button"
+                                                onClick={() => setPayForm({ ...payForm, allocationMode: 'fifo' })}
+                                                className={`px-2 py-1 rounded-md font-bold cursor-pointer ${payForm.allocationMode === 'fifo' ? 'bg-white dark:bg-slate-900 text-primary' : 'text-slate-500'}`}
+                                            >
+                                                {isRTL ? 'الأقدم أولاً (FIFO)' : 'Oldest First (FIFO)'}
+                                            </button>
+                                            <button
+                                                type="button"
+                                                onClick={() => setPayForm({ ...payForm, allocationMode: 'custom' })}
+                                                className={`px-2 py-1 rounded-md font-bold cursor-pointer ${payForm.allocationMode === 'custom' ? 'bg-white dark:bg-slate-900 text-primary' : 'text-slate-500'}`}
+                                            >
+                                                {isRTL ? 'توزيع مخصص' : 'Custom Split'}
+                                            </button>
+                                        </div>
+                                    </div>
+
+                                    {payForm.allocationMode === 'custom' && (
+                                        <div className="border border-slate-200 dark:border-slate-800 rounded-xl divide-y divide-slate-100 dark:divide-slate-800 max-h-48 overflow-y-auto">
+                                            {payInvoiceTarget.lines.map((line) => {
+                                                const key = line.shipmentId || line.id;
+                                                const lineRem = Math.max(0, Number(line.amount || 0) - Number(line.amountPaid || 0));
+                                                return (
+                                                    <div key={key} className="flex items-center justify-between gap-2 px-3 py-2">
+                                                        <div>
+                                                            <div className="font-mono font-bold text-primary dark:text-sky-400">{line.trackingNumber || key}</div>
+                                                            <div className="text-[10px] text-slate-500">
+                                                                {isRTL ? 'المتبقي:' : 'Due:'} {formatKWD(lineRem)}
+                                                            </div>
+                                                        </div>
+                                                        <input
+                                                            type="number"
+                                                            step="0.001"
+                                                            min="0"
+                                                            max={lineRem}
+                                                            value={lineAllocInputs[key] ?? ''}
+                                                            onChange={(e) => setLineAllocInputs({ ...lineAllocInputs, [key]: e.target.value })}
+                                                            className="w-28 px-2 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-mono text-end"
+                                                        />
+                                                    </div>
+                                                );
+                                            })}
+                                        </div>
+                                    )}
+                                </div>
+                            )}
+
+                            <div>
+                                <label className="font-bold block mb-1">{isRTL ? 'ملاحظات' : 'Notes'}</label>
+                                <input
+                                    type="text"
+                                    value={payForm.notes}
+                                    onChange={(e) => setPayForm({ ...payForm, notes: e.target.value })}
+                                    className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800"
+                                />
+                            </div>
+                        </div>
+
+                        <div className="flex justify-end gap-2 pt-4 mt-4 border-t border-slate-100 dark:border-slate-800">
+                            <button type="button" onClick={() => setPayInvoiceTarget(null)} className="px-4 py-2 rounded-xl border border-slate-200 dark:border-slate-700 font-bold cursor-pointer">
+                                {isRTL ? 'إلغاء' : 'Cancel'}
+                            </button>
+                            <button type="submit" disabled={payingInvoice} className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold cursor-pointer disabled:opacity-50">
+                                {payingInvoice ? '...' : (isRTL ? 'تأكيد السداد والتخصيص' : 'Confirm Payment & Allocate')}
+                            </button>
+                        </div>
+                    </form>
+                </div>
+            )}
+
+            {/* Void Invoice Modal */}
+            {voidInvoiceTarget && canManagePayments && (
+                <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-xs" role="dialog" aria-modal="true">
+                    <form onSubmit={handleVoidInvoiceSubmit} className="w-full max-w-md bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-xl p-5 space-y-3 text-xs">
+                        <div className="flex items-center justify-between pb-2 border-b border-slate-100 dark:border-slate-800">
+                            <h3 className="font-extrabold text-sm text-rose-600 dark:text-rose-400">
+                                {isRTL ? `إلغاء الفاتورة ${voidInvoiceTarget.invoiceNumber}` : `Void Invoice ${voidInvoiceTarget.invoiceNumber}`}
+                            </h3>
+                            <button type="button" onClick={() => setVoidInvoiceTarget(null)} className="text-slate-500 cursor-pointer">✕</button>
+                        </div>
+                        <p className="text-slate-600 dark:text-slate-300">
+                            {isRTL
+                                ? 'سيؤدي إلغاء هذه الفاتورة إلى تحرير جميع شحناتها لإعادة الفوترة في كشف آخر.'
+                                : 'Voiding this invoice will immediately release its shipments so they can be included on another consolidated invoice.'}
+                        </p>
+                        <div>
+                            <label className="font-bold block mb-1">{isRTL ? 'سبب الإلغاء' : 'Void Reason'}</label>
+                            <input
+                                type="text"
+                                required
+                                value={voidReason}
+                                onChange={(e) => setVoidReason(e.target.value)}
+                                placeholder={isRTL ? 'مثال: إعادة تجميع الشحنات' : 'e.g. Re-grouping shipments for client'}
+                                className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800"
+                            />
+                        </div>
+                        <div className="flex justify-end gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
+                            <button type="button" onClick={() => setVoidInvoiceTarget(null)} className="px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 font-bold cursor-pointer">
+                                {isRTL ? 'تراجع' : 'Keep Invoice'}
+                            </button>
+                            <button type="submit" disabled={voidingInvoice} className="px-4 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-bold cursor-pointer disabled:opacity-50">
+                                {voidingInvoice ? '...' : (isRTL ? 'تأكيد الإلغاء' : 'Confirm Void')}
                             </button>
                         </div>
                     </form>
