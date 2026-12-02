@@ -8,6 +8,7 @@ const STANDARD_ACCOUNTS = [
   { code: '1030', name: 'Hub Vault Safe Cash', type: 'ASSET', subType: 'CASH', currency: 'KWD', isSystem: true, description: 'Cashier safe at Central Logistics Hub' },
   { code: '1100', name: 'Accounts Receivable (Trade Debtors)', type: 'ASSET', subType: 'AR', currency: 'KWD', isSystem: true, description: 'B2B and individual client receivables' },
   { code: '1150', name: 'Customs Duty Advances Receivable', type: 'ASSET', subType: 'AR', currency: 'KWD', isSystem: true, description: 'Reimbursable customs duty paid on behalf of consignees' },
+  { code: '1160', name: 'Driver Cash Shortages & Advances', type: 'ASSET', subType: 'AR', currency: 'KWD', isSystem: true, description: 'Unresolved driver COD cash shortages and advances owed back to the company' },
 
   // LIABILITIES (2xxx)
   { code: '2010', name: 'Accounts Payable - Carriers', type: 'LIABILITY', subType: 'AP', currency: 'KWD', isSystem: true, description: 'Amounts owed to DHL, LogesTechs, airlines, and linehaul' },
