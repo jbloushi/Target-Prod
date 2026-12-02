@@ -485,7 +485,7 @@ export const ShipmentWizardV2Cockpit = () => {
             }
 
             shipmentService
-                .getAvailableCarriers()
+                .getAvailableCarriers(undefined, isPlatformOperator ? { scope: 'assignment' } : undefined)
                 .then((res) => {
                     const list = Array.isArray(res?.data) ? res.data : [];
                     if (isMounted && list.length > 0) setDynamicCarriers(list);
