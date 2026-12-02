@@ -32,6 +32,8 @@ const THIRD_PARTY_CARRIER_REGEX = new RegExp(
     '\\bDGR\\b',
     '\\bARM\\b',
     '\\bFDX\\b',
+    '\\bOTE_KW\\b',
+    '\\bOTE_UAE\\b',
     '\\bOTE\\b',
   ].join('|'),
   'gi'

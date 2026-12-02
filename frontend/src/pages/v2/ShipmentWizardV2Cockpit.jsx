@@ -398,6 +398,9 @@ export const ShipmentWizardV2Cockpit = () => {
                         DHL: 'DGR',
                         DHL2: 'DGR2',
                         LOGESTECHS: 'OTE',
+                        OTE_UAE: 'OTE',
+                        LOGESTECHS_KW: 'OTE_KW',
+                        OTEKW: 'OTE_KW',
                         MANUAL: 'INTERNAL',
                         MAN: 'INTERNAL'
                     };
