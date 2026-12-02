@@ -58,6 +58,7 @@ export const WarehouseScanV2Page = () => {
 
     // Inbound queue state
     const [incomingShipments, setIncomingShipments] = useState([]);
+    const [custodyFilter, setCustodyFilter] = useState('ALL'); // 'ALL' | 'picked_up' | 'exception'
     const [refreshing, setRefreshing] = useState(false);
     const [loadError, setLoadError] = useState('');
     const [inboundSearch, setInboundSearch] = useState('');
@@ -75,14 +76,18 @@ export const WarehouseScanV2Page = () => {
         setRefreshing(true);
         setLoadError('');
         try {
-            const response = await shipmentService.getAllShipments({ status: 'picked_up' });
-            if (response?.success && Array.isArray(response.data)) {
-                setIncomingShipments(response.data);
-            } else if (Array.isArray(response?.data?.shipments)) {
-                setIncomingShipments(response.data.shipments);
-            } else {
-                setIncomingShipments([]);
-            }
+            const [pickedUpRes, exceptionRes] = await Promise.all([
+                shipmentService.getAllShipments({ status: 'picked_up' }),
+                shipmentService.getAllShipments({ status: 'exception' })
+            ]);
+            const extractList = (res) => {
+                if (res?.success && Array.isArray(res.data)) return res.data;
+                if (Array.isArray(res?.data?.shipments)) return res.data.shipments;
+                return [];
+            };
+            const pickedUpList = extractList(pickedUpRes);
+            const exceptionList = extractList(exceptionRes);
+            setIncomingShipments([...pickedUpList, ...exceptionList]);
         } catch (err) {
             const msg = err?.response?.data?.error || err?.message || (isRTL ? 'تعذر تحميل قائمة الشحنات الواردة.' : 'Failed to load incoming shipments.');
             setLoadError(msg);
@@ -173,17 +178,30 @@ export const WarehouseScanV2Page = () => {
         }
     };
 
+    const pickedUpCount = useMemo(
+        () => incomingShipments.filter((s) => s.status === 'picked_up').length,
+        [incomingShipments]
+    );
+    const exceptionCount = useMemo(
+        () => incomingShipments.filter((s) => s.status === 'exception').length,
+        [incomingShipments]
+    );
+
     const filteredInbound = useMemo(() => {
-        if (!inboundSearch.trim()) return incomingShipments;
+        let list = incomingShipments;
+        if (custodyFilter !== 'ALL') {
+            list = list.filter((s) => s.status === custodyFilter);
+        }
+        if (!inboundSearch.trim()) return list;
         const q = inboundSearch.toLowerCase();
-        return incomingShipments.filter((s) =>
+        return list.filter((s) =>
             (s.trackingNumber && s.trackingNumber.toLowerCase().includes(q)) ||
             (s.senderAddress?.contactPerson && s.senderAddress.contactPerson.toLowerCase().includes(q)) ||
             (s.receiverAddress?.contactPerson && s.receiverAddress.contactPerson.toLowerCase().includes(q)) ||
             (s.originCity && s.originCity.toLowerCase().includes(q)) ||
             (s.destCity && s.destCity.toLowerCase().includes(q))
         );
-    }, [incomingShipments, inboundSearch]);
+    }, [incomingShipments, custodyFilter, inboundSearch]);
 
     return (
         <div
@@ -254,9 +272,9 @@ export const WarehouseScanV2Page = () => {
                 {/* KPI Metrics */}
                 <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
                     <MetricCardV2
-                        title={isRTL ? 'شحنات في الطريق' : 'Pickups En Route'}
+                        title={isRTL ? 'بانتظار دخول المستودع (مركبات المندوبين)' : 'Pending Hub Check-In (Driver Vans)'}
                         value={incomingShipments.length}
-                        subtitle={isRTL ? 'بانتظار المسح' : 'Awaiting hub check-in'}
+                        subtitle={isRTL ? `${pickedUpCount} استلام • ${exceptionCount} مرتجع` : `${pickedUpCount} picked up • ${exceptionCount} returns`}
                         icon="local_shipping"
                         tone="info"
                     />
@@ -418,22 +436,47 @@ export const WarehouseScanV2Page = () => {
                         </section>
                     </div>
 
-                    {/* Right: Inbound Queue */}
+                    {/* Right: Pending Hub Check-In (Driver Vans) */}
                     <section className="lg:col-span-5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4 sm:p-5 space-y-3.5 shadow-2xs min-w-0">
                         <div className="flex items-center justify-between gap-2">
                             <h2 className="text-base font-extrabold text-slate-900 dark:text-white">
-                                {isRTL ? `الطرود الواردة (${incomingShipments.length})` : `Inbound Queue (${incomingShipments.length})`}
+                                {isRTL
+                                    ? `بانتظار دخول المستودع — مركبات المندوبين (${incomingShipments.length})`
+                                    : `Pending Hub Check-In (Driver Vans) (${incomingShipments.length})`}
                             </h2>
                             <button
                                 type="button"
                                 onClick={fetchIncomingShipments}
                                 disabled={refreshing}
-                                className="min-h-[36px] px-2.5 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-bold inline-flex items-center gap-1 cursor-pointer"
+                                className="min-h-[36px] px-2.5 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-bold inline-flex items-center gap-1 cursor-pointer shrink-0"
                             >
                                 <span className={`material-symbols-outlined text-sm ${refreshing ? 'animate-spin' : ''}`} aria-hidden="true">refresh</span>
                                 <span>{isRTL ? 'تحديث' : 'Refresh'}</span>
                             </button>
                         </div>
+
+                        {incomingShipments.length > 0 && (
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                                {[
+                                    { id: 'ALL', label: isRTL ? `الكل (${incomingShipments.length})` : `All (${incomingShipments.length})` },
+                                    { id: 'picked_up', label: isRTL ? `مستلم (${pickedUpCount})` : `Picked Up (${pickedUpCount})` },
+                                    { id: 'exception', label: isRTL ? `مرتجع (${exceptionCount})` : `Returns (${exceptionCount})` }
+                                ].map((f) => (
+                                    <button
+                                        key={f.id}
+                                        type="button"
+                                        onClick={() => setCustodyFilter(f.id)}
+                                        className={`min-h-[32px] px-2.5 rounded-lg text-[11px] font-bold cursor-pointer ${
+                                            custodyFilter === f.id
+                                                ? 'bg-primary text-white'
+                                                : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300'
+                                        }`}
+                                    >
+                                        {f.label}
+                                    </button>
+                                ))}
+                            </div>
+                        )}
 
                         {incomingShipments.length > 0 && (
                             <div className="relative">

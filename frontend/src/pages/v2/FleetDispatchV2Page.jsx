@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { Link } from 'react-router-dom';
 import { useSnackbar } from 'notistack';
-import { fleetService } from '../../services/api';
+import { fleetService, shipmentService } from '../../services/api';
 import { useLanguage } from '../../context/LanguageContext';
 import { useAuth } from '../../context/AuthContext';
 import { CAPABILITIES, hasCapability } from '../../utils/capabilities';
@@ -28,6 +28,7 @@ export const FleetDispatchV2Page = () => {
     const [totalPending, setTotalPending] = useState(0);
     const [drivers, setDrivers] = useState([]);
     const [vehicles, setVehicles] = useState([]);
+    const [vanCustodyShipments, setVanCustodyShipments] = useState([]);
 
     // Selection
     const [selectedZone, setSelectedZone] = useState('ALL');
@@ -38,6 +39,7 @@ export const FleetDispatchV2Page = () => {
     const [selectedDriverId, setSelectedDriverId] = useState('');
     const [selectedVehicleId, setSelectedVehicleId] = useState('');
     const [runNotes, setRunNotes] = useState('');
+    const [codOverrideReason, setCodOverrideReason] = useState('');
     const [isSubmittingRun, setIsSubmittingRun] = useState(false);
 
     // Runs data
@@ -60,7 +62,11 @@ export const FleetDispatchV2Page = () => {
         try {
             setLoading(true);
             setLoadError('');
-            const res = await fleetService.getDispatchDeck();
+            const [res, pickedUpRes, exceptionRes] = await Promise.all([
+                fleetService.getDispatchDeck(),
+                shipmentService.getAllShipments({ status: 'picked_up' }).catch(() => null),
+                shipmentService.getAllShipments({ status: 'exception' }).catch(() => null)
+            ]);
             if (res?.success && res.data) {
                 setClusters(res.data.clusters || {});
                 setTotalPending(res.data.totalPending || 0);
@@ -69,6 +75,9 @@ export const FleetDispatchV2Page = () => {
             } else {
                 setLoadError(res?.error || (isRTL ? 'تعذر تحميل لوحة توزيع الأسطول.' : 'Failed loading fleet dispatch deck.'));
             }
+            const pickedUpList = pickedUpRes?.success && Array.isArray(pickedUpRes.data) ? pickedUpRes.data : [];
+            const exceptionList = exceptionRes?.success && Array.isArray(exceptionRes.data) ? exceptionRes.data : [];
+            setVanCustodyShipments([...pickedUpList, ...exceptionList]);
         } catch (err) {
             setLoadError(err?.response?.data?.error || err?.message || (isRTL ? 'تعذر تحميل لوحة توزيع الأسطول.' : 'Failed loading fleet dispatch deck.'));
         } finally {
@@ -110,6 +119,30 @@ export const FleetDispatchV2Page = () => {
         setSelectedShipmentIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
     };
 
+    const getDriverMetrics = (driver) => {
+        if (!driver) return { heldCod: 0, oldestHours: 0, isCodBlocked: false, vanCustodyCount: 0 };
+        const unsettledRuns = runs.filter((r) => r.driverId === driver.id && !r.codSettled && Number(r.totalCodCollected || 0) > 0);
+        const computedHeldCod = unsettledRuns.reduce((sum, r) => sum + Number(r.totalCodCollected || 0), 0);
+        const heldCod = Number(driver.heldCodKwd ?? driver.unremittedCodKwd ?? computedHeldCod);
+        const computedOldestHours = unsettledRuns.reduce((maxH, r) => {
+            const ts = new Date(r.completedAt || r.dispatchedAt || r.createdAt).getTime();
+            if (Number.isNaN(ts)) return maxH;
+            const hrs = (Date.now() - ts) / (1000 * 60 * 60);
+            return Math.max(maxH, hrs);
+        }, 0);
+        const oldestHours = Number(driver.oldestUnremittedHours ?? computedOldestHours);
+        const isCodBlocked = Boolean(driver.codBlocked) || heldCod > 500 || (heldCod > 0 && oldestHours > 24);
+        const computedVanCount = vanCustodyShipments.filter((s) => s.driverId === driver.id || s.assignedDriverId === driver.id).length;
+        const vanCustodyCount = Number(driver.vanCustodyCount ?? computedVanCount);
+        return { heldCod, oldestHours, isCodBlocked, vanCustodyCount };
+    };
+
+    const selectedShipmentsList = Object.values(clusters).flat().filter((s) => selectedShipmentIds.includes(s.id));
+    const selectedCodTotal = selectedShipmentsList.reduce((sum, s) => sum + Number(s.codAmount || 0), 0);
+    const selectedDriverObj = drivers.find((d) => d.id === selectedDriverId) || null;
+    const selectedDriverMetrics = getDriverMetrics(selectedDriverObj);
+    const isDispatchBlockedByCod = Boolean(selectedDriverObj && selectedDriverMetrics.isCodBlocked && selectedCodTotal > 0);
+
     const handleCreateRun = async () => {
         if (!canManageFleet) return;
         if (!selectedDriverId) {
@@ -120,6 +153,13 @@ export const FleetDispatchV2Page = () => {
             enqueueSnackbar(isRTL ? 'يرجى تحديد شحنة واحدة على الأقل' : 'Please select at least one shipment', { variant: 'warning' });
             return;
         }
+        if (isDispatchBlockedByCod && (!canSettleCod || !codOverrideReason.trim())) {
+            enqueueSnackbar(
+                isRTL ? 'المندوب تجاوز حد COD (500 د.ك / 24 ساعة) — يلزم تسوية العهدة أو سبب تجاوز من المالية' : 'Driver exceeds COD ceiling (>500 KWD / >24h) — settle COD or provide Finance override reason',
+                { variant: 'error' }
+            );
+            return;
+        }
 
         try {
             setIsSubmittingRun(true);
@@ -128,12 +168,14 @@ export const FleetDispatchV2Page = () => {
                 vehicleId: selectedVehicleId || null,
                 zone: selectedZone !== 'ALL' ? selectedZone : 'MULTI_ZONE',
                 shipmentIds: selectedShipmentIds,
-                notes: runNotes
+                notes: runNotes,
+                ...(isDispatchBlockedByCod && codOverrideReason.trim() ? { overrideReason: codOverrideReason.trim() } : {})
             });
             enqueueSnackbar(res?.message || (isRTL ? 'تم إنشاء وإرسال المسار بنجاح' : 'Delivery run created & dispatched!'), { variant: 'success' });
             setIsDispatchModalOpen(false);
             setSelectedShipmentIds([]);
             setRunNotes('');
+            setCodOverrideReason('');
             fetchDeck();
             fetchRuns();
             setActiveTab('runs');
@@ -241,7 +283,7 @@ export const FleetDispatchV2Page = () => {
                 )}
 
                 {/* KPI Summary */}
-                <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+                <div className="grid grid-cols-2 lg:grid-cols-5 gap-3 sm:gap-4">
                     <MetricCardV2
                         title={isRTL ? 'بانتظار التوزيع' : 'Pending Dispatch'}
                         value={totalPending}
@@ -255,6 +297,13 @@ export const FleetDispatchV2Page = () => {
                         tone="neutral"
                     />
                     <MetricCardV2
+                        title={isRTL ? 'عهدة المركبات' : 'Van Custody'}
+                        value={vanCustodyShipments.length}
+                        subtitle={isRTL ? 'بانتظار المستودع' : 'Awaiting hub scan'}
+                        icon="rv_hookup"
+                        tone="warning"
+                    />
+                    <MetricCardV2
                         title={isRTL ? 'المندوبون المتاحون' : 'Active Drivers'}
                         value={drivers.length}
                         icon="badge"
@@ -264,7 +313,7 @@ export const FleetDispatchV2Page = () => {
                         title={isRTL ? 'مركبات الأسطول' : 'Fleet Vehicles'}
                         value={vehicles.length}
                         icon="directions_car"
-                        tone="warning"
+                        tone="neutral"
                     />
                 </div>
 
@@ -654,15 +703,57 @@ export const FleetDispatchV2Page = () => {
                                 <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">{isRTL ? 'تعيين المندوب *' : 'Assign Driver *'}</label>
                                 <select
                                     value={selectedDriverId}
-                                    onChange={(e) => setSelectedDriverId(e.target.value)}
+                                    onChange={(e) => {
+                                        setSelectedDriverId(e.target.value);
+                                        setCodOverrideReason('');
+                                    }}
                                     className="w-full min-h-[44px] px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-sm"
                                 >
                                     <option value="">{isRTL ? 'اختر مندوب...' : 'Select a Driver...'}</option>
-                                    {drivers.map((d) => (
-                                        <option key={d.id} value={d.id}>{d.name} ({d.phone || '—'})</option>
-                                    ))}
+                                    {drivers.map((d) => {
+                                        const m = getDriverMetrics(d);
+                                        return (
+                                            <option key={d.id} value={d.id}>
+                                                {d.name} ({d.phone || '—'}) • Van: {m.vanCustodyCount} {m.isCodBlocked ? '• ⚠ COD Hold' : ''}
+                                            </option>
+                                        );
+                                    })}
                                 </select>
                             </div>
+
+                            {selectedDriverObj && (
+                                <div className={`p-3 rounded-xl border text-xs space-y-2 ${
+                                    isDispatchBlockedByCod
+                                        ? 'bg-rose-50 dark:bg-rose-950/30 border-rose-200 dark:border-rose-800 text-rose-900 dark:text-rose-200'
+                                        : selectedDriverMetrics.heldCod > 0
+                                        ? 'bg-amber-50 dark:bg-amber-950/30 border-amber-200 dark:border-amber-800 text-amber-900 dark:text-amber-200'
+                                        : 'bg-slate-50 dark:bg-slate-800/60 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300'
+                                }`}>
+                                    <div className="flex items-center justify-between font-bold">
+                                        <span>{isRTL ? 'عهدة المركبة:' : 'Van Custody:'} {selectedDriverMetrics.vanCustodyCount} {isRTL ? 'طرد' : 'parcels'}</span>
+                                        <span className="tabular-nums">{isRTL ? 'COD معلق:' : 'Held COD:'} {selectedDriverMetrics.heldCod.toFixed(3)} KWD</span>
+                                    </div>
+                                    {selectedDriverMetrics.isCodBlocked && (
+                                        <div className="font-semibold flex items-start gap-1.5">
+                                            <span className="material-symbols-outlined text-base shrink-0" aria-hidden="true">warning</span>
+                                            <span>
+                                                {isRTL
+                                                    ? `تحذير/حظر: تجاوز المندوب حد العهدة النقدية (>500 د.ك أو >24 ساعة${selectedDriverMetrics.oldestHours > 0 ? ` — ${Math.round(selectedDriverMetrics.oldestHours)}س` : ''}).`
+                                                    : `COD Limit Reached: Driver holds >500 KWD or >24h unremitted COD${selectedDriverMetrics.oldestHours > 0 ? ` (${Math.round(selectedDriverMetrics.oldestHours)}h)` : ''}.`}
+                                            </span>
+                                        </div>
+                                    )}
+                                    {isDispatchBlockedByCod && canSettleCod && (
+                                        <input
+                                            type="text"
+                                            value={codOverrideReason}
+                                            onChange={(e) => setCodOverrideReason(e.target.value)}
+                                            placeholder={isRTL ? 'سبب تجاوز حظر COD (صلاحية المالية)...' : 'Finance override reason (to allow dispatch)...'}
+                                            className="w-full min-h-[38px] px-3 rounded-lg border border-rose-300 dark:border-rose-700 bg-white dark:bg-slate-900 text-xs text-slate-900 dark:text-white"
+                                        />
+                                    )}
+                                </div>
+                            )}
                             <div>
                                 <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">{isRTL ? 'المركبة (اختياري)' : 'Assign Vehicle (Optional)'}</label>
                                 <select
@@ -691,7 +782,12 @@ export const FleetDispatchV2Page = () => {
                             <button type="button" onClick={() => setIsDispatchModalOpen(false)} className="min-h-[44px] px-4 rounded-xl text-xs font-bold text-slate-600 dark:text-slate-300 cursor-pointer">
                                 {isRTL ? 'إلغاء' : 'Cancel'}
                             </button>
-                            <button type="button" disabled={isSubmittingRun} onClick={handleCreateRun} className="min-h-[44px] px-5 rounded-xl bg-primary text-white text-xs font-bold cursor-pointer disabled:opacity-50">
+                            <button
+                                type="button"
+                                disabled={isSubmittingRun || (isDispatchBlockedByCod && (!canSettleCod || !codOverrideReason.trim()))}
+                                onClick={handleCreateRun}
+                                className="min-h-[44px] px-5 rounded-xl bg-primary text-white text-xs font-bold cursor-pointer disabled:opacity-50"
+                            >
                                 {isSubmittingRun ? (isRTL ? 'جاري الإنشاء...' : 'Creating...') : (isRTL ? 'تأكيد وإرسال' : 'Confirm & Dispatch')}
                             </button>
                         </div>

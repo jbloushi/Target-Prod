@@ -347,15 +347,14 @@ export const shipmentService = {
     }
   },
 
-  // Driver: Scan to Pickup
-  driverPickupScan: async (trackingNumber) => {
+  // Driver: Scan to Pickup (supports single or batch trackingNumbers[] + freight collection)
+  driverPickupScan: async (trackingNumber, payload = {}) => {
     try {
-      const response = await api.post(`shipments/${trackingNumber}/pickup`);
+      const target = trackingNumber || payload?.trackingNumbers?.[0] || 'batch';
+      const response = await api.post(`shipments/${encodeURIComponent(target)}/pickup`, payload);
       return response.data;
     } catch (error) {
       console.error('Error processing driver pickup for :', error);
-      // Return error object instead of throwing if we want to handle it gracefully in UI without try/catch there?
-      // But existing pattern throws, so let's stick to consistent error handling or return data.
       // The UI (DriverScannerPage) uses try/catch blocks.
       throw error;
     }
@@ -430,12 +429,8 @@ export const shipmentService = {
   },
 
   generateTargetShipmentReceipt: async (trackingNumber, options = {}) => {
-    try {
-      const response = await api.post(`shipments/${trackingNumber}/target-receipt/generate`, options);
-      return response.data;
-    } catch (error) {
-      throw error;
-    }
+    const response = await api.post(`shipments/${trackingNumber}/target-receipt/generate`, options);
+    return response.data;
   },
 
   downloadInternalShipmentReceipt: async (trackingNumber) => {
@@ -1781,8 +1776,12 @@ export const fleetService = {
     const response = await api.post('fleet/driver/record-exception', payload);
     return response.data;
   },
-  settleRunCod: async (id) => {
-    const response = await api.post(`fleet/runs/${id}/settle-cod`);
+  settleRunCod: async (id, payload = {}) => {
+    const response = await api.post(`fleet/runs/${id}/settle-cod`, payload);
+    return response.data;
+  },
+  getVanCustody: async (params = {}) => {
+    const response = await api.get('fleet/van-custody', { params });
     return response.data;
   },
   getVehicles: async () => {

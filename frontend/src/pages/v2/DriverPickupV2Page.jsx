@@ -105,7 +105,19 @@ export const DriverPickupV2Page = () => {
     // Manifest state
     const [readyShipments, setReadyShipments] = useState([]);
     const [deliveryShipments, setDeliveryShipments] = useState([]);
+    const [vanCustodyShipments, setVanCustodyShipments] = useState([]);
     const [actionLoadingId, setActionLoadingId] = useState(null);
+
+    // Batch pickup + shipper handover + optional freight collection modal state
+    const [selectedPickupTrackings, setSelectedPickupTrackings] = useState([]);
+    const [isPickupModalOpen, setIsPickupModalOpen] = useState(false);
+    const [pickupModalTrackings, setPickupModalTrackings] = useState([]);
+    const [handoverConfirmed, setHandoverConfirmed] = useState(false);
+    const [handoverNotes, setHandoverNotes] = useState('');
+    const [collectFreight, setCollectFreight] = useState(false);
+    const [freightAmount, setFreightAmount] = useState('');
+    const [freightPaymentMethod, setFreightPaymentMethod] = useState('CASH');
+    const [pickupSubmitting, setPickupSubmitting] = useState(false);
 
     // COD state
     const [driversList, setDriversList] = useState([]);
@@ -150,9 +162,11 @@ export const DriverPickupV2Page = () => {
                 }
             }
 
-            const [pickupRes, deliverRes] = await Promise.all([
+            const [pickupRes, deliverRes, pickedUpRes, exceptionRes] = await Promise.all([
                 shipmentService.getAllShipments({ status: 'ready_for_pickup' }),
-                shipmentService.getAllShipments({ status: 'out_for_delivery' })
+                shipmentService.getAllShipments({ status: 'out_for_delivery' }),
+                shipmentService.getAllShipments({ status: 'picked_up' }),
+                shipmentService.getAllShipments({ status: 'exception' })
             ]);
 
             if (pickupRes?.success && Array.isArray(pickupRes.data)) {
@@ -162,8 +176,16 @@ export const DriverPickupV2Page = () => {
                 setDeliveryShipments(deliverRes.data);
             }
 
+            const pickedUpList = pickedUpRes?.success && Array.isArray(pickedUpRes.data) ? pickedUpRes.data : [];
+            const exceptionList = exceptionRes?.success && Array.isArray(exceptionRes.data) ? exceptionRes.data : [];
+            const combinedCustody = [...pickedUpList, ...exceptionList];
+            const targetId = overrideDriverId || selectedDriverId || (user?.role === 'driver' ? user.id : undefined);
+            const filteredCustody = targetId
+                ? combinedCustody.filter((s) => !s.driverId || s.driverId === targetId || s.assignedDriverId === targetId)
+                : combinedCustody;
+            setVanCustodyShipments(filteredCustody);
+
             try {
-                const targetId = overrideDriverId || selectedDriverId || (user?.role === 'driver' ? user.id : undefined);
                 const codRes = await financeService.getDriverUnremittedCod(targetId);
                 if (codRes?.success && codRes.data) {
                     setCodSummary(codRes.data);
@@ -189,16 +211,64 @@ export const DriverPickupV2Page = () => {
         await fetchDriverData(driverId);
     };
 
-    const processPickup = async (trackingNumber) => {
-        setActionLoadingId(trackingNumber);
+    const togglePickupSelection = (trackingNumber) => {
+        setSelectedPickupTrackings((prev) =>
+            prev.includes(trackingNumber)
+                ? prev.filter((t) => t !== trackingNumber)
+                : [...prev, trackingNumber]
+        );
+    };
+
+    const openPickupHandoverModal = (trackings) => {
+        const list = Array.isArray(trackings) ? trackings.filter(Boolean) : [trackings].filter(Boolean);
+        if (list.length === 0) return;
+        setPickupModalTrackings(list);
+        setHandoverConfirmed(false);
+        setHandoverNotes('');
+        setCollectFreight(false);
+        setFreightAmount('');
+        setFreightPaymentMethod('CASH');
+        setIsPickupModalOpen(true);
+    };
+
+    const handleConfirmBatchPickup = async () => {
+        if (!handoverConfirmed) {
+            enqueueSnackbar(isRTL ? 'يرجى تأكيد استلام الطرود من المرسل' : 'Please confirm physical shipper handover', { variant: 'warning' });
+            return;
+        }
+        if (collectFreight && (!freightAmount || parseFloat(freightAmount) <= 0)) {
+            enqueueSnackbar(isRTL ? 'أدخل مبلغ أجرة الشحن المحصل' : 'Enter a valid freight amount collected', { variant: 'warning' });
+            return;
+        }
+        const primaryTracking = pickupModalTrackings[0];
+        setPickupSubmitting(true);
+        setActionLoadingId(primaryTracking);
         try {
-            const response = await shipmentService.driverPickupScan(trackingNumber);
+            const payload = {
+                ...(pickupModalTrackings.length > 1 ? { trackingNumbers: pickupModalTrackings } : {}),
+                handoverConfirmed: true,
+                ...(handoverNotes.trim() ? { handoverNotes: handoverNotes.trim() } : {}),
+                ...(collectFreight
+                    ? {
+                        collectedFreightAmount: parseFloat(freightAmount),
+                        paymentMethod: freightPaymentMethod
+                    }
+                    : {})
+            };
+            const response = await shipmentService.driverPickupScan(primaryTracking, payload);
             if (response?.success) {
+                const countLabel = pickupModalTrackings.length > 1
+                    ? `${pickupModalTrackings.length} ${isRTL ? 'شحنات' : 'shipments'}`
+                    : `#${primaryTracking}`;
                 setResult({
                     type: 'success',
-                    message: isRTL ? `تم تأكيد استلام الشحنة #${trackingNumber}` : `Shipment #${trackingNumber} Confirmed`,
-                    detail: isRTL ? 'تم تسجيل الطرد كـ "تم الاستلام" بنجاح' : 'Package marked as Picked Up'
+                    message: isRTL ? `تم تأكيد استلام ${countLabel}` : `Pickup Confirmed (${countLabel})`,
+                    detail: collectFreight
+                        ? (isRTL ? `تم تسجيل العهدة وتحصيل أجرة الشحن (${parseFloat(freightAmount).toFixed(3)} KWD)` : `Van custody recorded • Freight ${parseFloat(freightAmount).toFixed(3)} KWD (${freightPaymentMethod})`)
+                        : (isRTL ? 'تم تأكيد تسليم المرسل وتسجيل الطرود في عهدة المركبة' : 'Shipper handover confirmed • Added to Van Custody')
                 });
+                setIsPickupModalOpen(false);
+                setSelectedPickupTrackings((prev) => prev.filter((t) => !pickupModalTrackings.includes(t)));
                 fetchDriverData();
             } else {
                 setResult({
@@ -210,12 +280,17 @@ export const DriverPickupV2Page = () => {
         } catch (err) {
             setResult({
                 type: 'error',
-                message: isRTL ? 'خطأ في عملية الاستلام' : 'Scan Error',
-                detail: err?.message || 'Could not connect to server'
+                message: isRTL ? 'خطأ في عملية الاستلام' : 'Pickup Error',
+                detail: err?.response?.data?.error || err?.message || 'Could not connect to server'
             });
         } finally {
+            setPickupSubmitting(false);
             setActionLoadingId(null);
         }
+    };
+
+    const processPickup = async (trackingNumber) => {
+        openPickupHandoverModal([trackingNumber]);
     };
 
     const initiatePodFlow = async (trackingNumber) => {
@@ -391,6 +466,7 @@ export const DriverPickupV2Page = () => {
     const isDeliverMode = scanMode === 'deliver';
     const isCashMode = scanMode === 'cash';
     const isScanTab = scanMode === 'scan';
+    const isCustodyMode = scanMode === 'custody';
     const rawList = isDeliverMode ? deliveryShipments : readyShipments;
     const totalHeldCashKwd = parseFloat(codSummary.unremittedTotalsByCurrency?.KWD || 0);
 
@@ -500,7 +576,7 @@ export const DriverPickupV2Page = () => {
                 )}
 
                 {/* Summary Metrics */}
-                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 sm:gap-3">
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 sm:gap-3">
                     <MetricCardV2
                         title={isRTL ? 'للاستلام' : 'Pickups'}
                         value={readyShipments.length}
@@ -518,6 +594,14 @@ export const DriverPickupV2Page = () => {
                         onClick={() => { setScanMode('deliver'); setSelectedGovFilter('ALL'); }}
                     />
                     <MetricCardV2
+                        title={isRTL ? 'عهدة المركبة' : 'Van Custody'}
+                        value={vanCustodyShipments.length}
+                        icon="inventory_2"
+                        tone="warning"
+                        isActive={scanMode === 'custody'}
+                        onClick={() => setScanMode('custody')}
+                    />
+                    <MetricCardV2
                         title={isRTL ? 'عهدة COD' : 'Held COD'}
                         value={totalHeldCashKwd.toFixed(3)}
                         subtitle="KWD"
@@ -529,10 +613,11 @@ export const DriverPickupV2Page = () => {
                 </div>
 
                 {/* Mode Switcher Tabs */}
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 p-1 rounded-2xl bg-slate-200/70 dark:bg-slate-800/80">
+                <div className="grid grid-cols-2 sm:grid-cols-5 gap-1.5 p-1 rounded-2xl bg-slate-200/70 dark:bg-slate-800/80">
                     {[
                         { id: 'pickup', label: isRTL ? 'استلام' : 'Pickups', icon: 'flight_takeoff' },
                         { id: 'deliver', label: isRTL ? 'تسليم' : 'Deliver', icon: 'local_shipping' },
+                        { id: 'custody', label: isRTL ? 'عهدة المركبة' : 'Van Custody', icon: 'inventory_2' },
                         { id: 'cash', label: isRTL ? 'النقدية' : 'Cash', icon: 'savings' },
                         { id: 'scan', label: isRTL ? 'مسح' : 'Scan', icon: 'qr_code_scanner' }
                     ].map((tab) => {
@@ -747,8 +832,78 @@ export const DriverPickupV2Page = () => {
                     </section>
                 )}
 
+                {/* VAN CUSTODY / HUB RETURN MODE */}
+                {isCustodyMode && (
+                    <section className="space-y-4">
+                        <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                            <div>
+                                <h2 className="text-sm sm:text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                                    <span className="material-symbols-outlined text-amber-600 dark:text-amber-400" aria-hidden="true">inventory_2</span>
+                                    <span>{isRTL ? 'عهدة المركبة / الإرجاع للمستودع' : 'Van Custody / Hub Return'}</span>
+                                </h2>
+                                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                                    {isRTL
+                                        ? 'الطرود المستلمة والمرتجعات المتعثرة التي تنتظر مسح الدخول في المستودع المركزي.'
+                                        : 'Picked-up and failed-delivery parcels currently in van custody awaiting warehouse hub check-in.'}
+                                </p>
+                            </div>
+                            <button
+                                type="button"
+                                onClick={() => fetchDriverData()}
+                                className="min-h-[40px] px-3.5 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer shrink-0"
+                            >
+                                <span className={`material-symbols-outlined text-base ${loading ? 'animate-spin' : ''}`} aria-hidden="true">refresh</span>
+                                <span>{isRTL ? 'تحديث' : 'Refresh'}</span>
+                            </button>
+                        </div>
+
+                        {vanCustodyShipments.length === 0 ? (
+                            <EmptyStateV2
+                                icon="warehouse"
+                                title={isRTL ? 'المركبة فارغة — لا توجد عهدة' : 'Van Custody Clear'}
+                                description={isRTL ? 'جميع الطرود المستلمة والمرتجعة تم تسليمها للمستودع.' : 'No picked-up or failed-delivery parcels awaiting warehouse check-in.'}
+                            />
+                        ) : (
+                            <div className="space-y-2.5">
+                                {vanCustodyShipments.map((s) => {
+                                    const party = s.status === 'exception' ? (s.destination || s.receiver || {}) : (s.origin || s.sender || {});
+                                    return (
+                                        <article
+                                            key={s.id || s.trackingNumber}
+                                            className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4 flex items-center justify-between gap-3"
+                                        >
+                                            <div className="min-w-0 space-y-1">
+                                                <div className="flex items-center gap-2">
+                                                    <Link
+                                                        to={`/shipment-v2/${s.trackingNumber}`}
+                                                        className="font-mono text-xs sm:text-sm font-bold text-primary dark:text-sky-400 hover:underline truncate"
+                                                    >
+                                                        {s.trackingNumber}
+                                                    </Link>
+                                                    <StatusBadge status={s.status} size="xs" />
+                                                </div>
+                                                <div className="text-xs font-semibold text-slate-700 dark:text-slate-300 truncate">
+                                                    {party.contactPerson || party.name || (isRTL ? 'العميل' : 'Customer')}
+                                                </div>
+                                                <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                                                    {s.status === 'exception'
+                                                        ? (isRTL ? 'مرتجع تعذر توصيل — مطلوب إرجاع للمستودع' : 'Failed delivery return — hub check-in required')
+                                                        : (isRTL ? 'مستلم من المرسل — بانتظار مسح المستودع' : 'Picked up — awaiting hub intake scan')}
+                                                </div>
+                                            </div>
+                                            <span className="px-2.5 py-1 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 text-amber-800 dark:text-amber-200 text-[11px] font-bold shrink-0">
+                                                {isRTL ? 'بانتظار المستودع' : 'Hub Pending'}
+                                            </span>
+                                        </article>
+                                    );
+                                })}
+                            </div>
+                        )}
+                    </section>
+                )}
+
                 {/* PICKUP / DELIVER QUEUE */}
-                {!isCashMode && !isScanTab && (
+                {!isCashMode && !isScanTab && !isCustodyMode && (
                     <section className="space-y-3">
                         {/* Governorate Filter + Multi-stop Route */}
                         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -793,6 +948,38 @@ export const DriverPickupV2Page = () => {
                             )}
                         </div>
 
+                        {!isDeliverMode && filteredList.length > 0 && (
+                            <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-3 flex flex-wrap items-center justify-between gap-2">
+                                <div className="flex items-center gap-2">
+                                    <button
+                                        type="button"
+                                        onClick={() => {
+                                            const visibleTrackings = filteredList.map((s) => s.trackingNumber);
+                                            const allSelected = visibleTrackings.every((t) => selectedPickupTrackings.includes(t));
+                                            setSelectedPickupTrackings(allSelected ? [] : visibleTrackings);
+                                        }}
+                                        className="min-h-[36px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-700 dark:text-slate-200 cursor-pointer"
+                                    >
+                                        {filteredList.every((s) => selectedPickupTrackings.includes(s.trackingNumber))
+                                            ? (isRTL ? 'إلغاء تحديد الكل' : 'Deselect All')
+                                            : (isRTL ? 'تحديد الكل للاستلام الجماعي' : 'Select All for Batch')}
+                                    </button>
+                                    <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">
+                                        {selectedPickupTrackings.length} {isRTL ? 'محدد' : 'selected'}
+                                    </span>
+                                </div>
+                                <button
+                                    type="button"
+                                    disabled={selectedPickupTrackings.length === 0}
+                                    onClick={() => openPickupHandoverModal(selectedPickupTrackings)}
+                                    className="min-h-[38px] px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-40"
+                                >
+                                    <span className="material-symbols-outlined text-base" aria-hidden="true">done_all</span>
+                                    <span>{isRTL ? `استلام جماعي (${selectedPickupTrackings.length})` : `Batch Pickup (${selectedPickupTrackings.length})`}</span>
+                                </button>
+                            </div>
+                        )}
+
                         {loading ? (
                             <div className="space-y-3" aria-busy="true">
                                 {[1, 2, 3].map((i) => (
@@ -829,6 +1016,15 @@ export const DriverPickupV2Page = () => {
                                         >
                                             <div className="flex items-center justify-between gap-2 pb-2 border-b border-slate-100 dark:border-slate-800">
                                                 <div className="flex items-center gap-2 min-w-0">
+                                                    {!isDeliverMode && (
+                                                        <input
+                                                            type="checkbox"
+                                                            checked={selectedPickupTrackings.includes(shipment.trackingNumber)}
+                                                            onChange={() => togglePickupSelection(shipment.trackingNumber)}
+                                                            aria-label={`Select ${shipment.trackingNumber}`}
+                                                            className="w-4 h-4 rounded text-primary focus:ring-primary cursor-pointer shrink-0"
+                                                        />
+                                                    )}
                                                     <span className="px-2 py-0.5 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 font-bold font-mono text-xs tabular-nums shrink-0">
                                                         #{index + 1}
                                                     </span>
@@ -1030,6 +1226,139 @@ export const DriverPickupV2Page = () => {
                                 className="min-h-[44px] px-5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold cursor-pointer disabled:opacity-50"
                             >
                                 {remitLoading ? (isRTL ? 'جاري الإرسال...' : 'Submitting...') : (isRTL ? 'تأكيد التوريد' : 'Submit Handover')}
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            )}
+
+            {/* Batch Pickup + Shipper Handover + Freight Collection Modal */}
+            {isPickupModalOpen && (
+                <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-slate-900/70 backdrop-blur-xs">
+                    <div
+                        role="dialog"
+                        aria-modal="true"
+                        className="w-full max-w-md max-h-[90vh] overflow-y-auto bg-white dark:bg-slate-900 rounded-t-3xl sm:rounded-2xl border border-slate-200 dark:border-slate-800 p-5 sm:p-6 space-y-4"
+                    >
+                        <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-3">
+                            <h3 className="font-bold text-base text-slate-900 dark:text-white flex items-center gap-2">
+                                <span className="material-symbols-outlined text-primary" aria-hidden="true">inventory</span>
+                                <span>
+                                    {pickupModalTrackings.length > 1
+                                        ? (isRTL ? `تأكيد استلام جماعي (${pickupModalTrackings.length})` : `Confirm Batch Pickup (${pickupModalTrackings.length})`)
+                                        : (isRTL ? 'تأكيد الاستلام من المرسل' : 'Confirm Shipper Pickup')}
+                                </span>
+                            </h3>
+                            <button
+                                type="button"
+                                onClick={() => setIsPickupModalOpen(false)}
+                                className="min-h-[36px] min-w-[36px] rounded-lg flex items-center justify-center text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                            >
+                                <span className="material-symbols-outlined text-lg" aria-hidden="true">close</span>
+                            </button>
+                        </div>
+
+                        <div className="space-y-3">
+                            <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 space-y-1.5">
+                                <div className="text-[11px] font-bold uppercase text-slate-500 dark:text-slate-400">
+                                    {isRTL ? 'أرقام البوالص' : 'Waybills'}
+                                </div>
+                                <div className="flex flex-wrap gap-1.5 max-h-24 overflow-y-auto">
+                                    {pickupModalTrackings.map((tn) => (
+                                        <span key={tn} className="px-2 py-0.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 font-mono text-xs font-bold text-primary dark:text-sky-400">
+                                            {tn}
+                                        </span>
+                                    ))}
+                                </div>
+                            </div>
+
+                            <label className="flex items-start gap-2.5 p-3 rounded-xl border border-sky-200 dark:border-sky-800 bg-sky-50/70 dark:bg-sky-950/30 text-xs font-semibold text-slate-800 dark:text-slate-100 cursor-pointer">
+                                <input
+                                    type="checkbox"
+                                    checked={handoverConfirmed}
+                                    onChange={(e) => setHandoverConfirmed(e.target.checked)}
+                                    className="mt-0.5 w-4 h-4 rounded text-primary focus:ring-primary"
+                                />
+                                <span>
+                                    {isRTL
+                                        ? 'أؤكد استلام الطرود فعلياً من المرسل وسلامة التغليف والملصقات.'
+                                        : 'I confirm physical handover of parcel(s) from the shipper with intact packaging & labels.'}
+                                </span>
+                            </label>
+
+                            <div>
+                                <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+                                    {isRTL ? 'ملاحظات التسليم من المرسل (اختياري)' : 'Shipper Handover Notes (Optional)'}
+                                </label>
+                                <input
+                                    type="text"
+                                    value={handoverNotes}
+                                    onChange={(e) => setHandoverNotes(e.target.value)}
+                                    placeholder={isRTL ? 'اسم المرسل أو ملاحظات...' : 'Shipper name or condition notes...'}
+                                    className="w-full min-h-[42px] px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs"
+                                />
+                            </div>
+
+                            <div className="p-3 rounded-xl border border-slate-200 dark:border-slate-700 space-y-2.5">
+                                <label className="flex items-center gap-2 text-xs font-bold text-slate-800 dark:text-slate-200 cursor-pointer">
+                                    <input
+                                        type="checkbox"
+                                        checked={collectFreight}
+                                        onChange={(e) => setCollectFreight(e.target.checked)}
+                                        className="w-4 h-4 rounded text-primary focus:ring-primary"
+                                    />
+                                    <span>{isRTL ? 'تحصيل أجرة الشحن عند الاستلام (اختياري)' : 'Collect Freight Charges at Pickup (Optional)'}</span>
+                                </label>
+
+                                {collectFreight && (
+                                    <div className="grid grid-cols-2 gap-2 pt-1">
+                                        <div>
+                                            <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-400 mb-1">
+                                                {isRTL ? 'المبلغ (KWD)' : 'Amount (KWD)'}
+                                            </label>
+                                            <input
+                                                type="number"
+                                                step="0.001"
+                                                value={freightAmount}
+                                                onChange={(e) => setFreightAmount(e.target.value)}
+                                                placeholder="0.000"
+                                                className="w-full min-h-[40px] px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 font-mono text-xs"
+                                            />
+                                        </div>
+                                        <div>
+                                            <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-400 mb-1">
+                                                {isRTL ? 'طريقة الدفع' : 'Method'}
+                                            </label>
+                                            <select
+                                                value={freightPaymentMethod}
+                                                onChange={(e) => setFreightPaymentMethod(e.target.value)}
+                                                className="w-full min-h-[40px] px-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-bold"
+                                            >
+                                                <option value="CASH">{isRTL ? 'نقدي' : 'CASH'}</option>
+                                                <option value="KNET">KNET / POS</option>
+                                                <option value="LINK">{isRTL ? 'رابط دفع' : 'PAY LINK'}</option>
+                                            </select>
+                                        </div>
+                                    </div>
+                                )}
+                            </div>
+                        </div>
+
+                        <div className="flex justify-end gap-2 pt-3 border-t border-slate-100 dark:border-slate-800">
+                            <button
+                                type="button"
+                                onClick={() => setIsPickupModalOpen(false)}
+                                className="min-h-[44px] px-4 rounded-xl text-xs font-bold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                            >
+                                {isRTL ? 'إلغاء' : 'Cancel'}
+                            </button>
+                            <button
+                                type="button"
+                                disabled={pickupSubmitting || !handoverConfirmed}
+                                onClick={handleConfirmBatchPickup}
+                                className="min-h-[44px] px-5 rounded-xl bg-primary hover:bg-primary/90 text-white text-xs font-bold cursor-pointer disabled:opacity-50"
+                            >
+                                {pickupSubmitting ? (isRTL ? 'جاري التأكيد...' : 'Confirming...') : (isRTL ? 'تأكيد الاستلام' : 'Confirm Pickup')}
                             </button>
                         </div>
                     </div>

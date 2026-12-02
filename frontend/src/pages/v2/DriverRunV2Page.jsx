@@ -1,9 +1,10 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { Link } from 'react-router-dom';
 import { useSnackbar } from 'notistack';
-import { fleetService } from '../../services/api';
+import { fleetService, shipmentService } from '../../services/api';
 import { useLanguage } from '../../context/LanguageContext';
 import { useAuth } from '../../context/AuthContext';
+import { CAPABILITIES, hasCapability } from '../../utils/capabilities';
 import StatusBadge from '../../components/common/StatusBadge';
 import MetricCardV2 from './components/MetricCardV2';
 import ErrorBannerV2 from './components/ErrorBannerV2';
@@ -20,11 +21,32 @@ const formatWhatsAppDigits = (rawPhone) => {
     return digits;
 };
 
+const captureBrowserGeolocation = () =>
+    new Promise((resolve) => {
+        if (typeof navigator === 'undefined' || !navigator.geolocation) {
+            resolve(null);
+            return;
+        }
+        navigator.geolocation.getCurrentPosition(
+            (pos) => {
+                resolve({
+                    lat: Number(pos.coords.latitude.toFixed(6)),
+                    lng: Number(pos.coords.longitude.toFixed(6))
+                });
+            },
+            () => resolve(null),
+            { enableHighAccuracy: true, timeout: 4500, maximumAge: 30000 }
+        );
+    });
+
+const PHOTO_REQUIRED_EXCEPTIONS = ['CUSTOMER_UNREACHABLE', 'WRONG_ADDRESS'];
+
 export const DriverRunV2Page = () => {
     const { enqueueSnackbar } = useSnackbar();
     const { lang } = useLanguage();
     const { user } = useAuth();
     const isRTL = lang === 'ar';
+    const canOverrideCod = hasCapability(user?.role, CAPABILITIES.MANAGE_PAYMENTS) || hasCapability(user?.role, CAPABILITIES.MANAGE_FLEET);
 
     const [loading, setLoading] = useState(true);
     const [loadError, setLoadError] = useState('');
@@ -35,7 +57,14 @@ export const DriverRunV2Page = () => {
     const [isDeliverModalOpen, setIsDeliverModalOpen] = useState(false);
     const [recipientName, setRecipientName] = useState('');
     const [collectedCod, setCollectedCod] = useState('');
+    const [codOverrideEnabled, setCodOverrideEnabled] = useState(false);
+    const [codOverrideReason, setCodOverrideReason] = useState('');
     const [paymentMethod, setPaymentMethod] = useState('CASH');
+    const [paymentRef, setPaymentRef] = useState('');
+    const [slipPhotoData, setSlipPhotoData] = useState('');
+    const [deliveryOtp, setDeliveryOtp] = useState('');
+    const [podLocation, setPodLocation] = useState(null);
+    const [sendingPayLink, setSendingPayLink] = useState(false);
     const [signatureData, setSignatureData] = useState('');
     const [photoData, setPhotoData] = useState('');
     const [isSubmittingDelivery, setIsSubmittingDelivery] = useState(false);
@@ -45,6 +74,7 @@ export const DriverRunV2Page = () => {
     const [failureReason, setFailureReason] = useState('CUSTOMER_UNREACHABLE');
     const [failureNotes, setFailureNotes] = useState('');
     const [rescheduleDate, setRescheduleDate] = useState('');
+    const [exceptionPhotoData, setExceptionPhotoData] = useState('');
     const [isSubmittingException, setIsSubmittingException] = useState(false);
 
     const canvasRef = useRef(null);
@@ -128,23 +158,35 @@ export const DriverRunV2Page = () => {
         }
     };
 
-    const handlePhotoUpload = (e) => {
-        const file = e.target.files?.[0];
+    const readFileAsDataUrl = (file, setter) => {
         if (!file) return;
         const reader = new FileReader();
-        reader.onload = () => setPhotoData(reader.result);
+        reader.onload = () => setter(reader.result);
         reader.readAsDataURL(file);
     };
+
+    const handlePhotoUpload = (e) => readFileAsDataUrl(e.target.files?.[0], setPhotoData);
+    const handleSlipPhotoUpload = (e) => readFileAsDataUrl(e.target.files?.[0], setSlipPhotoData);
+    const handleExceptionPhotoUpload = (e) => readFileAsDataUrl(e.target.files?.[0], setExceptionPhotoData);
 
     const handleOpenDeliverModal = (shipment) => {
         setSelectedShipment(shipment);
         const dest = shipment.destination || {};
         setRecipientName(dest.contactPerson || dest.name || '');
-        setCollectedCod(shipment.codAmount ? String(shipment.codAmount) : '0');
+        setCollectedCod(shipment.codAmount ? String(Number(shipment.codAmount).toFixed(3)) : '0');
+        setCodOverrideEnabled(false);
+        setCodOverrideReason('');
         setPaymentMethod('CASH');
+        setPaymentRef('');
+        setSlipPhotoData('');
+        setDeliveryOtp('');
+        setPodLocation(null);
         setSignatureData('');
         setPhotoData('');
         setIsDeliverModalOpen(true);
+        captureBrowserGeolocation().then((loc) => {
+            if (loc) setPodLocation(loc);
+        });
     };
 
     const handleOpenExceptionModal = (shipment) => {
@@ -152,7 +194,30 @@ export const DriverRunV2Page = () => {
         setFailureReason('CUSTOMER_UNREACHABLE');
         setFailureNotes('');
         setRescheduleDate('');
+        setExceptionPhotoData('');
+        setPodLocation(null);
         setIsExceptionModalOpen(true);
+        captureBrowserGeolocation().then((loc) => {
+            if (loc) setPodLocation(loc);
+        });
+    };
+
+    const handleSendPayLink = async () => {
+        if (!selectedShipment?.trackingNumber) return;
+        try {
+            setSendingPayLink(true);
+            await shipmentService.sendPaymentLink(selectedShipment.trackingNumber, {
+                amount: Number(selectedShipment.codAmount || 0)
+            });
+            enqueueSnackbar(
+                isRTL ? 'تم إرسال رابط الدفع الإلكتروني للعميل.' : 'Online payment link sent to customer.',
+                { variant: 'success' }
+            );
+        } catch (err) {
+            enqueueSnackbar(err?.response?.data?.error || err?.message || (isRTL ? 'تعذر إرسال رابط الدفع' : 'Failed sending payment link'), { variant: 'error' });
+        } finally {
+            setSendingPayLink(false);
+        }
     };
 
     const handleSubmitDelivery = async () => {
@@ -160,16 +225,43 @@ export const DriverRunV2Page = () => {
             enqueueSnackbar(isRTL ? 'اسم المستلم مطلوب' : 'Recipient name is required', { variant: 'warning' });
             return;
         }
+        const expectedCod = Number(selectedShipment?.codAmount || 0);
+        const actualCod = codOverrideEnabled ? parseFloat(collectedCod || 0) : expectedCod;
+        if (expectedCod > 0) {
+            if (Number.isNaN(actualCod) || actualCod < 0) {
+                enqueueSnackbar(isRTL ? 'يرجى إدخال مبلغ تحصيل صحيح' : 'Please enter a valid COD amount', { variant: 'warning' });
+                return;
+            }
+            if (codOverrideEnabled && actualCod !== expectedCod && !codOverrideReason.trim()) {
+                enqueueSnackbar(isRTL ? 'سبب تعديل مبلغ COD مطلوب' : 'Override reason is required when changing COD amount', { variant: 'warning' });
+                return;
+            }
+            if ((paymentMethod === 'KNET' || paymentMethod === 'POS') && !paymentRef.trim()) {
+                enqueueSnackbar(isRTL ? 'رقم مرجع إيصال KNET / POS مطلوب' : 'KNET / POS receipt reference is required', { variant: 'warning' });
+                return;
+            }
+        }
+        const trimmedOtp = deliveryOtp.trim();
+        if (trimmedOtp && !/^\d{4}$/.test(trimmedOtp)) {
+            enqueueSnackbar(isRTL ? 'رمز التحقق OTP يجب أن يكون 4 أرقام' : 'Delivery OTP must be a 4-digit code', { variant: 'warning' });
+            return;
+        }
         try {
             setIsSubmittingDelivery(true);
+            const resolvedLocation = podLocation || (await captureBrowserGeolocation());
             await fleetService.completeStop({
                 shipmentId: selectedShipment.id,
                 trackingNumber: selectedShipment.trackingNumber,
                 recipientName: recipientName.trim(),
                 signatureUrl: signatureData || null,
                 photoUrl: photoData || null,
-                collectedCodAmount: parseFloat(collectedCod || 0),
-                paymentMethod
+                collectedCodAmount: expectedCod > 0 ? actualCod : 0,
+                paymentMethod: expectedCod > 0 ? paymentMethod : 'CASH',
+                ...(expectedCod > 0 && paymentRef.trim() ? { paymentRef: paymentRef.trim(), receiptRef: paymentRef.trim() } : {}),
+                ...(expectedCod > 0 && slipPhotoData ? { slipPhotoUrl: slipPhotoData } : {}),
+                ...(codOverrideEnabled && actualCod !== expectedCod ? { overrideReason: codOverrideReason.trim() } : {}),
+                ...(trimmedOtp ? { deliveryOtp: trimmedOtp } : {}),
+                ...(resolvedLocation ? { podLocation: resolvedLocation, latitude: resolvedLocation.lat, longitude: resolvedLocation.lng } : {})
             });
             enqueueSnackbar(
                 isRTL ? `تم تسليم ${selectedShipment.trackingNumber} وحفظ الإثبات.` : `Delivered ${selectedShipment.trackingNumber}. POD saved.`,
@@ -185,14 +277,25 @@ export const DriverRunV2Page = () => {
     };
 
     const handleSubmitException = async () => {
+        const requiresPhoto = PHOTO_REQUIRED_EXCEPTIONS.includes(failureReason);
+        if (requiresPhoto && !exceptionPhotoData) {
+            enqueueSnackbar(
+                isRTL ? 'يجب إرفاق صورة إثبات للموقع أو المحاولة لهذا السبب' : 'A photo is required for Customer Unreachable / Wrong Address exceptions',
+                { variant: 'warning' }
+            );
+            return;
+        }
         try {
             setIsSubmittingException(true);
+            const resolvedLocation = podLocation || (await captureBrowserGeolocation());
             await fleetService.recordException({
                 shipmentId: selectedShipment.id,
                 trackingNumber: selectedShipment.trackingNumber,
                 failureReason,
                 failureNotes,
-                rescheduleDate: rescheduleDate || null
+                rescheduleDate: rescheduleDate || null,
+                ...(exceptionPhotoData ? { photoUrl: exceptionPhotoData } : {}),
+                ...(resolvedLocation ? { podLocation: resolvedLocation, latitude: resolvedLocation.lat, longitude: resolvedLocation.lng } : {})
             });
             enqueueSnackbar(
                 isRTL ? `تم تسجيل تعذر التسليم للشحنة ${selectedShipment.trackingNumber}` : `Delivery exception logged for ${selectedShipment.trackingNumber}`,
@@ -500,21 +603,170 @@ export const DriverRunV2Page = () => {
                             </div>
 
                             {Number(selectedShipment.codAmount) > 0 && (
-                                <div className="p-3.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800 space-y-2">
+                                <div className="p-3.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800 space-y-3">
                                     <div className="flex items-center justify-between text-xs font-bold text-emerald-800 dark:text-emerald-300">
                                         <span>{isRTL ? 'الدفع عند الاستلام (COD)' : 'Cash on Delivery (COD)'}</span>
                                         <span className="text-sm tabular-nums">{Number(selectedShipment.codAmount).toFixed(3)} KWD</span>
                                     </div>
-                                    <input
-                                        type="number"
-                                        step="0.001"
-                                        value={collectedCod}
-                                        onChange={(e) => setCollectedCod(e.target.value)}
-                                        placeholder={isRTL ? 'المبلغ المحصل (KWD)' : 'Amount Collected in KWD'}
-                                        className="w-full min-h-[44px] px-3.5 py-2 rounded-xl border border-emerald-300 dark:border-emerald-700 bg-white dark:bg-slate-900 text-sm font-bold text-emerald-700 dark:text-emerald-300 tabular-nums"
-                                    />
+
+                                    {!codOverrideEnabled ? (
+                                        <div className="w-full min-h-[44px] px-3.5 py-2 rounded-xl border border-emerald-300 dark:border-emerald-700 bg-emerald-100/60 dark:bg-emerald-900/40 flex items-center justify-between text-sm font-bold text-emerald-800 dark:text-emerald-200 tabular-nums">
+                                            <span>{Number(selectedShipment.codAmount).toFixed(3)} KWD</span>
+                                            <span className="text-[11px] font-semibold uppercase tracking-wide flex items-center gap-1 text-emerald-700 dark:text-emerald-300">
+                                                <span className="material-symbols-outlined text-sm" aria-hidden="true">lock</span>
+                                                {isRTL ? 'مقفل' : 'Locked'}
+                                            </span>
+                                        </div>
+                                    ) : (
+                                        <div className="space-y-2">
+                                            <input
+                                                type="number"
+                                                step="0.001"
+                                                value={collectedCod}
+                                                onChange={(e) => setCollectedCod(e.target.value)}
+                                                placeholder={isRTL ? 'المبلغ المحصل (KWD)' : 'Amount Collected in KWD'}
+                                                className="w-full min-h-[44px] px-3.5 py-2 rounded-xl border border-emerald-300 dark:border-emerald-700 bg-white dark:bg-slate-900 text-sm font-bold text-emerald-700 dark:text-emerald-300 tabular-nums"
+                                            />
+                                            {parseFloat(collectedCod || 0) !== Number(selectedShipment.codAmount) && (
+                                                <input
+                                                    type="text"
+                                                    value={codOverrideReason}
+                                                    onChange={(e) => setCodOverrideReason(e.target.value)}
+                                                    placeholder={isRTL ? 'سبب تعديل مبلغ COD *' : 'Override reason (required) *'}
+                                                    className="w-full min-h-[40px] px-3 py-1.5 rounded-xl border border-amber-300 dark:border-amber-700 bg-white dark:bg-slate-900 text-xs text-slate-900 dark:text-white"
+                                                />
+                                            )}
+                                        </div>
+                                    )}
+
+                                    {canOverrideCod && (
+                                        <label className="flex items-center gap-2 text-xs font-semibold text-emerald-900 dark:text-emerald-200 cursor-pointer">
+                                            <input
+                                                type="checkbox"
+                                                checked={codOverrideEnabled}
+                                                onChange={(e) => {
+                                                    setCodOverrideEnabled(e.target.checked);
+                                                    if (!e.target.checked) {
+                                                        setCollectedCod(String(Number(selectedShipment.codAmount).toFixed(3)));
+                                                        setCodOverrideReason('');
+                                                    }
+                                                }}
+                                                className="rounded text-primary focus:ring-primary"
+                                            />
+                                            <span>{isRTL ? 'تفعيل تعديل المبلغ (صلاحية المالية/التشغيل)' : 'Enable COD amount override (Ops/Finance)'}</span>
+                                        </label>
+                                    )}
+
+                                    {/* Payment Method Selector */}
+                                    <div className="space-y-2 pt-2 border-t border-emerald-200/70 dark:border-emerald-800/70">
+                                        <label className="block text-[11px] font-bold text-emerald-900 dark:text-emerald-200 uppercase">
+                                            {isRTL ? 'طريقة الدفع' : 'Payment Method'}
+                                        </label>
+                                        <div className="grid grid-cols-3 gap-1.5">
+                                            {[
+                                                { id: 'CASH', label: isRTL ? 'نقدي' : 'Cash', icon: 'payments' },
+                                                { id: 'KNET', label: 'KNET / POS', icon: 'credit_card' },
+                                                { id: 'LINK', label: isRTL ? 'رابط / QR' : 'Pay Link / QR', icon: 'qr_code_2' }
+                                            ].map((m) => (
+                                                <button
+                                                    key={m.id}
+                                                    type="button"
+                                                    onClick={() => setPaymentMethod(m.id)}
+                                                    className={`min-h-[40px] px-2 rounded-xl text-xs font-bold flex items-center justify-center gap-1 border transition-colors cursor-pointer ${
+                                                        paymentMethod === m.id
+                                                            ? 'bg-emerald-600 text-white border-emerald-600'
+                                                            : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 border-emerald-200 dark:border-emerald-800'
+                                                    }`}
+                                                >
+                                                    <span className="material-symbols-outlined text-sm" aria-hidden="true">{m.icon}</span>
+                                                    <span className="truncate">{m.label}</span>
+                                                </button>
+                                            ))}
+                                        </div>
+
+                                        {paymentMethod === 'KNET' && (
+                                            <div className="space-y-2 pt-1">
+                                                <input
+                                                    type="text"
+                                                    value={paymentRef}
+                                                    onChange={(e) => setPaymentRef(e.target.value)}
+                                                    placeholder={isRTL ? 'رقم مرجع إيصال KNET / POS *' : 'KNET / POS Receipt Reference *'}
+                                                    className="w-full min-h-[40px] px-3 rounded-xl border border-emerald-300 dark:border-emerald-700 bg-white dark:bg-slate-900 text-xs font-mono"
+                                                />
+                                                <div>
+                                                    <label className="block text-[11px] font-semibold text-emerald-900 dark:text-emerald-200 mb-1">
+                                                        {isRTL ? 'صورة إيصال نقاط البيع (POS Slip)' : 'POS Receipt Slip Photo'}
+                                                    </label>
+                                                    <input
+                                                        type="file"
+                                                        accept="image/*"
+                                                        capture="environment"
+                                                        onChange={handleSlipPhotoUpload}
+                                                        className="w-full text-xs text-slate-600 dark:text-slate-300 file:me-2 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-emerald-100 dark:file:bg-emerald-900/50 file:text-emerald-800 dark:file:text-emerald-200 cursor-pointer"
+                                                    />
+                                                </div>
+                                            </div>
+                                        )}
+
+                                        {paymentMethod === 'LINK' && (
+                                            <div className="space-y-2 pt-1">
+                                                <div className="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-white dark:bg-slate-900 border border-emerald-200 dark:border-emerald-800 text-xs">
+                                                    <span className="text-slate-600 dark:text-slate-300">
+                                                        {isRTL ? 'أرسل رابط الدفع أو اعرض رمز QR للعميل' : 'Send online payment link or show QR to customer'}
+                                                    </span>
+                                                    <button
+                                                        type="button"
+                                                        disabled={sendingPayLink}
+                                                        onClick={handleSendPayLink}
+                                                        className="px-3 py-1.5 rounded-lg bg-primary text-white text-xs font-bold shrink-0 cursor-pointer disabled:opacity-50"
+                                                    >
+                                                        {sendingPayLink ? '...' : (isRTL ? 'إرسال الرابط' : 'Send Link')}
+                                                    </button>
+                                                </div>
+                                                <input
+                                                    type="text"
+                                                    value={paymentRef}
+                                                    onChange={(e) => setPaymentRef(e.target.value)}
+                                                    placeholder={isRTL ? 'مرجع العملية الإلكترونية (اختياري)' : 'Online Transaction Ref (Optional)'}
+                                                    className="w-full min-h-[40px] px-3 rounded-xl border border-emerald-300 dark:border-emerald-700 bg-white dark:bg-slate-900 text-xs font-mono"
+                                                />
+                                            </div>
+                                        )}
+                                    </div>
                                 </div>
                             )}
+
+                            {/* Optional 4-digit Delivery OTP & GPS indicator */}
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                                <div>
+                                    <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 uppercase mb-1">
+                                        {isRTL ? 'رمز التحقق OTP (اختياري - 4 أرقام)' : 'Delivery OTP (Optional, 4 digits)'}
+                                    </label>
+                                    <input
+                                        type="text"
+                                        inputMode="numeric"
+                                        maxLength={4}
+                                        value={deliveryOtp}
+                                        onChange={(e) => setDeliveryOtp(e.target.value.replace(/\D/g, '').slice(0, 4))}
+                                        placeholder="••••"
+                                        className="w-full min-h-[44px] px-3.5 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 font-mono text-sm tracking-widest text-slate-900 dark:text-white"
+                                    />
+                                </div>
+                                <div className="flex flex-col justify-end">
+                                    <div className={`min-h-[44px] px-3 rounded-xl border text-xs font-semibold flex items-center gap-1.5 ${
+                                        podLocation
+                                            ? 'border-emerald-200 dark:border-emerald-800 bg-emerald-50/70 dark:bg-emerald-950/30 text-emerald-700 dark:text-emerald-300'
+                                            : 'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/60 text-slate-500 dark:text-slate-400'
+                                    }`}>
+                                        <span className="material-symbols-outlined text-base" aria-hidden="true">my_location</span>
+                                        <span className="truncate">
+                                            {podLocation
+                                                ? `GPS: ${podLocation.lat.toFixed(4)}, ${podLocation.lng.toFixed(4)}`
+                                                : (isRTL ? 'جاري تحديد الموقع GPS...' : 'Capturing GPS...')}
+                                        </span>
+                                    </div>
+                                </div>
+                            </div>
 
                             <div>
                                 <div className="flex items-center justify-between mb-1">
@@ -646,6 +898,39 @@ export const DriverRunV2Page = () => {
                                     rows={3}
                                     className="w-full px-3.5 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-sm text-slate-900 dark:text-white"
                                 />
+                            </div>
+
+                            <div>
+                                <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 uppercase mb-1">
+                                    {PHOTO_REQUIRED_EXCEPTIONS.includes(failureReason)
+                                        ? (isRTL ? 'صورة إثبات المحاولة / الموقع *' : 'Attempt / Location Photo *')
+                                        : (isRTL ? 'صورة إضافية (اختياري)' : 'Photo Evidence (Optional)')}
+                                </label>
+                                <input
+                                    type="file"
+                                    accept="image/*"
+                                    capture="environment"
+                                    onChange={handleExceptionPhotoUpload}
+                                    className="w-full text-xs text-slate-600 dark:text-slate-300 file:me-3 file:py-2 file:px-4 file:rounded-xl file:border-0 file:text-xs file:font-semibold file:bg-rose-50 dark:file:bg-rose-900/40 file:text-rose-700 dark:file:text-rose-300 cursor-pointer"
+                                />
+                                {exceptionPhotoData && (
+                                    <p className="text-[11px] font-semibold text-emerald-600 dark:text-emerald-400 mt-1">
+                                        {isRTL ? '✓ تم إرفاق الصورة' : '✓ Photo attached'}
+                                    </p>
+                                )}
+                            </div>
+
+                            <div className={`px-3 py-2 rounded-xl border text-xs font-semibold flex items-center gap-1.5 ${
+                                podLocation
+                                    ? 'border-emerald-200 dark:border-emerald-800 bg-emerald-50/70 dark:bg-emerald-950/30 text-emerald-700 dark:text-emerald-300'
+                                    : 'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/60 text-slate-500 dark:text-slate-400'
+                            }`}>
+                                <span className="material-symbols-outlined text-base" aria-hidden="true">my_location</span>
+                                <span>
+                                    {podLocation
+                                        ? `GPS: ${podLocation.lat.toFixed(4)}, ${podLocation.lng.toFixed(4)}`
+                                        : (isRTL ? 'جاري تحديد الموقع GPS...' : 'Capturing GPS coordinates...')}
+                                </span>
                             </div>
                         </div>
 
