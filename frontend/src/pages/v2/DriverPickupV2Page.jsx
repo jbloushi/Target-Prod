@@ -53,6 +53,24 @@ const resolveGovernorate = (addressObj = {}) => {
     return 'Other';
 };
 
+const isKuwaitParty = (party = {}, defaultIfMissing = false) => {
+    if (!party || typeof party !== 'object') return defaultIfMissing;
+    const code = String(party.countryCode || '').trim().toUpperCase();
+    const name = String(party.country || '').trim().toLowerCase();
+    if (code) return code === 'KW';
+    if (name) return name === 'kw' || name === 'kuwait' || name === 'الكويت';
+    return defaultIfMissing;
+};
+
+const isKuwaitPickup = (s) => isKuwaitParty(s?.origin || s?.sender, true);
+
+const isLocalKuwaitDelivery = (s) => {
+    const carrier = String(s?.carrierCode || '').trim().toUpperCase();
+    const isExternalCarrier = carrier && !['INTERNAL', 'MANUAL'].includes(carrier);
+    if (isExternalCarrier) return false;
+    return isKuwaitParty(s?.destination || s?.receiver, false);
+};
+
 const getPartyAddress = (party = {}) => {
     return party.formattedAddress || [party.addressLine1 || party.street, party.area, party.city, party.country].filter(Boolean).join(', ') || 'Kuwait';
 };
@@ -170,10 +188,10 @@ export const DriverPickupV2Page = () => {
             ]);
 
             if (pickupRes?.success && Array.isArray(pickupRes.data)) {
-                setReadyShipments(pickupRes.data);
+                setReadyShipments(pickupRes.data.filter(isKuwaitPickup));
             }
             if (deliverRes?.success && Array.isArray(deliverRes.data)) {
-                setDeliveryShipments(deliverRes.data);
+                setDeliveryShipments(deliverRes.data.filter(isLocalKuwaitDelivery));
             }
 
             const pickedUpList = pickedUpRes?.success && Array.isArray(pickedUpRes.data) ? pickedUpRes.data : [];

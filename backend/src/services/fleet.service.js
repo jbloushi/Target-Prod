@@ -96,11 +96,29 @@ async function generateRunNumber() {
     return `${prefix}${nextSeq}`;
 }
 
+function isKuwaitParty(party = {}) {
+    if (!party || typeof party !== 'object') return false;
+    const code = String(party.countryCode || '').trim().toUpperCase();
+    const name = String(party.country || '').trim().toLowerCase();
+    if (code) return code === 'KW';
+    if (name) return name === 'kw' || name === 'kuwait' || name === 'الكويت';
+    return false;
+}
+
+function isLocalFleetDelivery(shipment) {
+    if (!shipment) return false;
+    const carrier = String(shipment.carrierCode || '').trim().toUpperCase();
+    const isExternalCarrier = carrier && !['INTERNAL', 'MANUAL'].includes(carrier);
+    if (isExternalCarrier) return false;
+    return isKuwaitParty(shipment.destination);
+}
+
 /**
  * Get unassigned shipments ready for dispatch clustered by Zone
+ * Restricted to local Kuwait non-carrier deliveries only.
  */
 async function getDispatchableShipments() {
-    const shipments = await prisma.shipment.findMany({
+    const rawShipments = await prisma.shipment.findMany({
         where: {
             status: { in: ['approved', 'in_warehouse', 'pickup_completed', 'out_for_delivery'] },
             deliveryRunId: null
@@ -111,6 +129,8 @@ async function getDispatchableShipments() {
             organization: { select: { id: true, name: true } }
         }
     });
+
+    const shipments = rawShipments.filter(isLocalFleetDelivery);
 
     const clustered = {};
     for (const s of shipments) {
