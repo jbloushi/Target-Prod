@@ -10,6 +10,7 @@ const eomStatementCronService = require('../services/eomStatementCron.service');
 const generalLedgerService = require('../services/generalLedger.service');
 const accountsPayableService = require('../services/accountsPayable.service');
 const treasuryService = require('../services/treasury.service');
+const driverVaultService = require('../services/driverVault.service');
 const {
     isOrgRole,
     isPlatformRole,
@@ -89,30 +90,148 @@ exports.listOrganizationInvoices = async (req, res) => {
     }
 };
 
+exports.listBillableShipments = async (req, res) => {
+    try {
+        const organizationId = normalizeOrgParam(req.params.orgId);
+        if (!assertFinanceOrgAccess(req, res, organizationId)) return;
+
+        const result = await financeInvoiceService.listBillableShipments({
+            organizationId,
+            search: req.query.search,
+            fromDate: req.query.fromDate,
+            toDate: req.query.toDate,
+            currency: req.query.currency
+        });
+
+        const shipments = Array.isArray(result) ? result : (result?.shipments || result?.data || []);
+        res.status(200).json({ success: true, data: shipments });
+    } catch (error) {
+        return handleControllerError(res, error, 'Billable shipments listing');
+    }
+};
+
 exports.createOrganizationInvoice = async (req, res) => {
     try {
         const organizationId = normalizeOrgParam(req.params.orgId);
         if (!assertFinanceOrgAccess(req, res, organizationId)) return;
 
-        const { periodStart, periodEnd, dueDate, notes, vatRate } = req.body;
-        if (!periodStart || !periodEnd) {
-            return res.status(400).json({ success: false, error: 'periodStart and periodEnd are required' });
+        const { shipmentIds, periodStart, periodEnd, dueDate, notes, vatRate, currency } = req.body || {};
+        const hasShipmentIds = Array.isArray(shipmentIds) && shipmentIds.length > 0;
+        const hasPeriod = Boolean(periodStart && periodEnd);
+
+        if (!hasShipmentIds && !hasPeriod) {
+            return res.status(400).json({
+                success: false,
+                error: 'Either shipmentIds[] or periodStart and periodEnd are required'
+            });
         }
 
-        const invoice = await financeInvoiceService.createInvoiceFromPeriod({
-            organizationId,
-            periodStart,
-            periodEnd,
-            dueDate,
-            notes,
-            vatRate,
-            currency: req.body.currency,
-            createdBy: req.user.id
+        const invoice = hasShipmentIds
+            ? await financeInvoiceService.createConsolidatedInvoice({
+                organizationId,
+                shipmentIds,
+                dueDate,
+                notes,
+                vatRate,
+                currency,
+                createdBy: req.user.id
+            })
+            : await financeInvoiceService.createInvoiceFromPeriod({
+                organizationId,
+                periodStart,
+                periodEnd,
+                dueDate,
+                notes,
+                vatRate,
+                currency,
+                createdBy: req.user.id
+            });
+
+        await recordFinancialAuditLog({
+            userId: req.user.id,
+            action: 'CREATE_INVOICE',
+            resource: 'Invoice',
+            resourceId: invoice?.id,
+            details: {
+                organizationId,
+                mode: hasShipmentIds ? 'consolidated_shipments' : 'period',
+                shipmentCount: hasShipmentIds ? shipmentIds.length : undefined,
+                periodStart,
+                periodEnd
+            },
+            req
         });
 
         res.status(201).json({ success: true, data: invoice });
     } catch (error) {
         return handleControllerError(res, error, 'Invoice creation');
+    }
+};
+
+exports.payInvoice = async (req, res) => {
+    try {
+        const invoice = await prisma.invoice.findUnique({
+            where: { id: req.params.invoiceId },
+            select: { id: true, organizationId: true }
+        });
+        if (!invoice) return res.status(404).json({ success: false, error: 'Invoice not found' });
+        if (!assertFinanceOrgAccess(req, res, invoice.organizationId)) return;
+
+        const { amount, method, reference, notes, useUnappliedCredit, lineAllocations } = req.body || {};
+        const result = await financeInvoiceService.payInvoice({
+            invoiceId: req.params.invoiceId,
+            amount,
+            method,
+            reference,
+            notes,
+            useUnappliedCredit: Boolean(useUnappliedCredit),
+            lineAllocations,
+            createdBy: req.user.id
+        });
+
+        await recordFinancialAuditLog({
+            userId: req.user.id,
+            action: 'PAY_INVOICE',
+            resource: 'Invoice',
+            resourceId: req.params.invoiceId,
+            details: { amount: Number(amount || 0), method, useUnappliedCredit: Boolean(useUnappliedCredit) },
+            req
+        });
+
+        res.status(200).json({ success: true, data: result });
+    } catch (error) {
+        return handleControllerError(res, error, 'Invoice payment');
+    }
+};
+
+exports.voidInvoice = async (req, res) => {
+    try {
+        const invoice = await prisma.invoice.findUnique({
+            where: { id: req.params.invoiceId },
+            select: { id: true, organizationId: true }
+        });
+        if (!invoice) return res.status(404).json({ success: false, error: 'Invoice not found' });
+        if (!assertFinanceOrgAccess(req, res, invoice.organizationId)) return;
+
+        const { reason } = req.body || {};
+        const result = await financeInvoiceService.voidInvoice({
+            invoiceId: req.params.invoiceId,
+            reason,
+            voidedBy: req.user.id
+        });
+
+        await recordFinancialAuditLog({
+            userId: req.user.id,
+            action: 'VOID_INVOICE',
+            resource: 'Invoice',
+            resourceId: req.params.invoiceId,
+            details: { reason: reason || null },
+            req
+        });
+
+        res.status(200).json({ success: true, data: result });
+    } catch (error) {
+        return handleControllerError(res, error, 'Invoice void');
     }
 };
 
@@ -729,198 +848,361 @@ exports.getDriverCodSummary = async (req, res) => {
     }
 };
 
+const resolveCodShipmentIdsAndDriver = async (shipmentIds, initialDriverId) => {
+    let targetDriverId = initialDriverId || null;
+    let resolvedShipmentIds = Array.isArray(shipmentIds) ? [...shipmentIds] : [];
+    if (resolvedShipmentIds.length > 0 && prisma.shipment?.findMany) {
+        const matched = await prisma.shipment.findMany({
+            where: {
+                OR: [
+                    { id: { in: resolvedShipmentIds } },
+                    { trackingNumber: { in: resolvedShipmentIds } }
+                ]
+            },
+            select: { id: true, assignedDriverId: true }
+        });
+        if (matched.length > 0) {
+            if (!targetDriverId) {
+                targetDriverId = matched.find(s => s.assignedDriverId)?.assignedDriverId || null;
+            }
+            if (targetDriverId && prisma.shipment?.updateMany) {
+                const unassigned = matched.filter(s => s.assignedDriverId !== targetDriverId);
+                if (unassigned.length > 0) {
+                    await prisma.shipment.updateMany({
+                        where: { id: { in: unassigned.map(s => s.id) } },
+                        data: { assignedDriverId: targetDriverId }
+                    });
+                }
+            }
+            resolvedShipmentIds = matched.map(s => s.id);
+        }
+    }
+    return { targetDriverId, resolvedShipmentIds };
+};
+
 /**
- * Remit driver COD collected cash to the hub vault (Instant 1-step reconciliation)
+ * Remit driver COD collected cash to the hub vault (Instant 1-step reconciliation via driverVaultService)
  */
 exports.remitDriverCod = async (req, res) => {
     try {
-        const { driverId, amount, currency, shipmentIds, notes } = req.body;
-        let targetDriverId = req.user.role === 'driver' ? req.user.id : (driverId || null);
+        const { driverId, amount, currency, shipmentIds, notes } = req.body || {};
+        const initialDriverId = req.user.role === 'driver' ? req.user.id : (driverId || null);
+        const { targetDriverId, resolvedShipmentIds } = await resolveCodShipmentIdsAndDriver(shipmentIds, initialDriverId);
 
-        let resolvedShipmentIds = Array.isArray(shipmentIds) ? [...shipmentIds] : [];
-        if (resolvedShipmentIds.length > 0 && prisma.shipment?.findMany) {
-            const matched = await prisma.shipment.findMany({
-                where: {
-                    OR: [
-                        { id: { in: resolvedShipmentIds } },
-                        { trackingNumber: { in: resolvedShipmentIds } }
-                    ]
-                },
-                select: { id: true, assignedDriverId: true }
-            });
-            if (matched.length > 0) {
-                if (!targetDriverId) {
-                    targetDriverId = matched.find(s => s.assignedDriverId)?.assignedDriverId || null;
-                }
-                if (targetDriverId && prisma.shipment?.updateMany) {
-                    const unassigned = matched.filter(s => s.assignedDriverId !== targetDriverId);
-                    if (unassigned.length > 0) {
-                        await prisma.shipment.updateMany({
-                            where: { id: { in: unassigned.map(s => s.id) } },
-                            data: { assignedDriverId: targetDriverId }
-                        });
-                    }
-                }
-                resolvedShipmentIds = matched.map(s => s.id);
-            }
-        }
-
-        if (!targetDriverId || !amount) {
+        if (!targetDriverId || amount === undefined || amount === null) {
             return res.status(400).json({ success: false, error: 'driverId and amount are required' });
         }
 
-        const entry = await financeLedgerService.remitDriverCodCash({
+        const batch = await driverVaultService.requestHandoverBatch({
             driverId: targetDriverId,
-            amount,
-            currency: currency || 'KWD',
+            declaredCashAmount: amount,
             shipmentIds: resolvedShipmentIds,
-            receivedBy: req.user.id,
-            notes
+            notes,
+            requestedById: req.user.id
+        });
+        const verification = await driverVaultService.verifyHandoverBatch({
+            batchId: batch.id,
+            driverId: targetDriverId,
+            verifiedCashAmount: amount,
+            resolutionType: 'EXACT',
+            notes,
+            verifiedById: req.user.id
         });
 
         await recordFinancialAuditLog({
             userId: req.user.id,
             action: 'REMIT_COD_CASH',
-            resource: 'DriverCodRemittance',
-            resourceId: entry.id,
-            details: { driverId: targetDriverId, amount: Number(amount), currency, shipmentIds: resolvedShipmentIds },
+            resource: 'CodHandoverBatch',
+            resourceId: batch.id,
+            details: { driverId: targetDriverId, amount: Number(amount), currency: currency || 'KWD', shipmentIds: resolvedShipmentIds },
             req
         });
 
-        res.status(201).json({ success: true, data: entry });
+        res.status(201).json({ success: true, data: verification });
     } catch (error) {
         return handleControllerError(res, error, 'Driver COD remittance');
     }
 };
 
 /**
- * Step 1: Request driver COD remittance (Driver / Dispatcher handover submission)
+ * Step 1: Request driver COD remittance (Driver / Dispatcher handover submission via driverVaultService)
  */
 exports.requestDriverCodRemittance = async (req, res) => {
     try {
-        const { driverId, amount, currency, shipmentIds, bagReference, notes } = req.body;
-        let targetDriverId = req.user.role === 'driver' ? req.user.id : (driverId || null);
+        const { driverId, amount, shipmentIds, bagReference, notes, knetSlipTotal, knetSlipCount } = req.body || {};
+        const initialDriverId = req.user.role === 'driver' ? req.user.id : (driverId || null);
+        const { targetDriverId, resolvedShipmentIds } = await resolveCodShipmentIdsAndDriver(shipmentIds, initialDriverId);
 
-        let resolvedShipmentIds = Array.isArray(shipmentIds) ? [...shipmentIds] : [];
-        if (resolvedShipmentIds.length > 0 && prisma.shipment?.findMany) {
-            const matched = await prisma.shipment.findMany({
-                where: {
-                    OR: [
-                        { id: { in: resolvedShipmentIds } },
-                        { trackingNumber: { in: resolvedShipmentIds } }
-                    ]
-                },
-                select: { id: true, assignedDriverId: true }
-            });
-            if (matched.length > 0) {
-                if (!targetDriverId) {
-                    targetDriverId = matched.find(s => s.assignedDriverId)?.assignedDriverId || null;
-                }
-                if (targetDriverId && prisma.shipment?.updateMany) {
-                    const unassigned = matched.filter(s => s.assignedDriverId !== targetDriverId);
-                    if (unassigned.length > 0) {
-                        await prisma.shipment.updateMany({
-                            where: { id: { in: unassigned.map(s => s.id) } },
-                            data: { assignedDriverId: targetDriverId }
-                        });
-                    }
-                }
-                resolvedShipmentIds = matched.map(s => s.id);
-            }
-        }
-
-        if (!targetDriverId || !amount) {
+        if (!targetDriverId || amount === undefined || amount === null) {
             return res.status(400).json({ success: false, error: 'driverId and amount are required' });
         }
 
-        const result = await financeLedgerService.requestDriverCodRemittance({
+        const batch = await driverVaultService.requestHandoverBatch({
             driverId: targetDriverId,
-            amount,
-            currency: currency || 'KWD',
+            declaredCashAmount: amount,
             shipmentIds: resolvedShipmentIds,
-            requestedBy: req.user.id,
             bagReference,
-            notes
+            notes,
+            requestedById: req.user.id,
+            knetSlipTotal: knetSlipTotal || 0,
+            knetSlipCount: knetSlipCount || 0
         });
 
         await recordFinancialAuditLog({
             userId: req.user.id,
             action: 'REQUEST_COD_REMITTANCE',
-            resource: 'DriverCodRemittance',
-            resourceId: result.requestId,
-            details: { driverId: targetDriverId, amount: Number(amount), bagReference, shipmentIds: resolvedShipmentIds },
+            resource: 'CodHandoverBatch',
+            resourceId: batch.id,
+            details: { driverId: targetDriverId, amount: Number(amount), bagReference: batch.batchNumber, shipmentIds: resolvedShipmentIds },
             req
         });
 
-        res.status(200).json({ success: true, data: result, message: 'COD remittance request submitted awaiting cashier verification' });
+        res.status(200).json({
+            success: true,
+            data: { ...batch, requestId: batch.id },
+            message: 'COD remittance request submitted awaiting cashier verification'
+        });
     } catch (error) {
         return handleControllerError(res, error, 'Request Driver COD remittance');
     }
 };
 
 /**
- * Step 2: Confirm driver COD remittance (Cashier / Hub officer physical verification)
+ * Step 2: Confirm driver COD remittance (Cashier / Hub officer physical verification via driverVaultService)
  */
 exports.confirmDriverCodRemittance = async (req, res) => {
     try {
-        const { driverId, amount, currency, shipmentIds, bagReference, notes, verifiedAmount } = req.body;
-        let targetDriverId = req.user.role === 'driver' ? req.user.id : (driverId || null);
+        const { batchId, driverId, amount, currency, shipmentIds, bagReference, notes, verifiedAmount, resolutionType } = req.body || {};
+        const initialDriverId = req.user.role === 'driver' ? req.user.id : (driverId || null);
+        const { targetDriverId, resolvedShipmentIds } = await resolveCodShipmentIdsAndDriver(shipmentIds, initialDriverId);
+        const effectiveVerified = verifiedAmount !== undefined && verifiedAmount !== null ? verifiedAmount : amount;
 
-        let resolvedShipmentIds = Array.isArray(shipmentIds) ? [...shipmentIds] : [];
-        if (resolvedShipmentIds.length > 0 && prisma.shipment?.findMany) {
-            const matched = await prisma.shipment.findMany({
-                where: {
-                    OR: [
-                        { id: { in: resolvedShipmentIds } },
-                        { trackingNumber: { in: resolvedShipmentIds } }
-                    ]
-                },
-                select: { id: true, assignedDriverId: true }
+        if (!batchId && (!targetDriverId || effectiveVerified === undefined || effectiveVerified === null)) {
+            return res.status(400).json({ success: false, error: 'batchId or driverId and amount/verifiedAmount are required' });
+        }
+
+        let targetBatchId = batchId;
+        if (!targetBatchId) {
+            const batch = await driverVaultService.requestHandoverBatch({
+                driverId: targetDriverId,
+                declaredCashAmount: amount ?? effectiveVerified,
+                shipmentIds: resolvedShipmentIds,
+                bagReference,
+                notes,
+                requestedById: req.user.id
             });
-            if (matched.length > 0) {
-                if (!targetDriverId) {
-                    targetDriverId = matched.find(s => s.assignedDriverId)?.assignedDriverId || null;
-                }
-                if (targetDriverId && prisma.shipment?.updateMany) {
-                    const unassigned = matched.filter(s => s.assignedDriverId !== targetDriverId);
-                    if (unassigned.length > 0) {
-                        await prisma.shipment.updateMany({
-                            where: { id: { in: unassigned.map(s => s.id) } },
-                            data: { assignedDriverId: targetDriverId }
-                        });
-                    }
-                }
-                resolvedShipmentIds = matched.map(s => s.id);
-            }
+            targetBatchId = batch.id;
         }
 
-        if (!targetDriverId || (!amount && !verifiedAmount)) {
-            return res.status(400).json({ success: false, error: 'driverId and amount/verifiedAmount are required' });
-        }
-
-        const result = await financeLedgerService.confirmDriverCodRemittance({
+        const result = await driverVaultService.verifyHandoverBatch({
+            batchId: targetBatchId,
             driverId: targetDriverId,
-            amount: amount || verifiedAmount,
-            currency: currency || 'KWD',
-            shipmentIds: resolvedShipmentIds,
-            verifiedBy: req.user.id,
-            bagReference,
+            verifiedCashAmount: effectiveVerified,
+            resolutionType: resolutionType || null,
             notes,
-            verifiedAmount
+            verifiedById: req.user.id
         });
 
         await recordFinancialAuditLog({
             userId: req.user.id,
             action: 'CONFIRM_COD_REMITTANCE',
-            resource: 'DriverCodRemittance',
-            resourceId: result.ledgerEntry?.id || targetDriverId,
-            details: { driverId: targetDriverId, verifiedAmount: result.verifiedAmount, currency: result.currency, bagReference, shipmentIds: resolvedShipmentIds },
+            resource: 'CodHandoverBatch',
+            resourceId: result.batch?.id || targetBatchId,
+            details: {
+                driverId: result.batch?.driverId || targetDriverId,
+                verifiedAmount: Number(result.batch?.verifiedCashAmount ?? effectiveVerified),
+                currency: currency || 'KWD',
+                bagReference: result.batch?.batchNumber || bagReference,
+                shipmentIds: resolvedShipmentIds
+            },
             req
         });
 
         res.status(201).json({ success: true, data: result, message: 'COD remittance verified and posted to financial ledger' });
     } catch (error) {
         return handleControllerError(res, error, 'Confirm Driver COD remittance');
+    }
+};
+
+/**
+ * Unified Per-Driver COD Vault Summary
+ */
+exports.getDriverVaults = async (req, res) => {
+    try {
+        const { driverId, orgId } = req.query;
+        const effectiveDriverId = req.user.role === 'driver'
+            ? req.user.id
+            : (driverId && driverId !== 'ALL' ? driverId : undefined);
+        const organizationId = isOrgRole(req.user.role)
+            ? (await prisma.user.findUnique({ where: { id: req.user.id } }))?.organizationId
+            : normalizeOrgParam(orgId);
+
+        const summary = await driverVaultService.getDriverVaultSummary({
+            driverId: effectiveDriverId,
+            organizationId
+        });
+
+        if (effectiveDriverId) {
+            return res.status(200).json({
+                success: true,
+                data: {
+                    ...summary,
+                    drivers: [summary],
+                    pendingBatches: summary.pendingBatches || [],
+                    totalCashInCustody: summary.physicalCashInCustody || 0,
+                    totalShortages: summary.shortageBalance1160 || 0
+                }
+            });
+        }
+
+        const pendingBatches = (summary.drivers || []).flatMap((d) =>
+            (d.pendingBatches || []).map((b) => ({ ...b, driver: d.driver }))
+        );
+
+        res.status(200).json({
+            success: true,
+            data: {
+                ...summary,
+                pendingBatches,
+                totalCashInCustody: summary.totals?.totalPhysicalCash || 0,
+                totalShortages: summary.totals?.totalShortages || 0
+            }
+        });
+    } catch (error) {
+        return handleControllerError(res, error, 'Driver vaults summary');
+    }
+};
+
+/**
+ * Paginated DriverVaultEntry ledger for a specific driver
+ */
+exports.getDriverVaultLedger = async (req, res) => {
+    try {
+        if (req.user.role === 'driver' && req.params.driverId !== req.user.id) {
+            return res.status(403).json({ success: false, error: 'Unauthorized' });
+        }
+
+        const result = await driverVaultService.getDriverVaultLedger({
+            driverId: req.params.driverId,
+            limit: req.query.limit,
+            page: req.query.page
+        });
+
+        res.status(200).json({ success: true, data: result });
+    } catch (error) {
+        return handleControllerError(res, error, 'Driver vault ledger');
+    }
+};
+
+/**
+ * Create a persisted CodHandoverBatch (sealed bag)
+ */
+exports.createHandoverBatch = async (req, res) => {
+    try {
+        const { driverId, declaredCashAmount, shipmentIds, deliveryRunId, bagReference, notes, knetSlipTotal, knetSlipCount } = req.body || {};
+        const initialDriverId = req.user.role === 'driver' ? req.user.id : (driverId || null);
+        const { targetDriverId, resolvedShipmentIds } = await resolveCodShipmentIdsAndDriver(shipmentIds, initialDriverId);
+
+        if (!targetDriverId || declaredCashAmount === undefined || declaredCashAmount === null) {
+            return res.status(400).json({ success: false, error: 'driverId and declaredCashAmount are required' });
+        }
+
+        const batch = await driverVaultService.requestHandoverBatch({
+            driverId: targetDriverId,
+            declaredCashAmount,
+            shipmentIds: resolvedShipmentIds,
+            deliveryRunId: deliveryRunId || null,
+            bagReference: bagReference || null,
+            notes: notes || null,
+            requestedById: req.user.id,
+            knetSlipTotal: knetSlipTotal || 0,
+            knetSlipCount: knetSlipCount || 0
+        });
+
+        await recordFinancialAuditLog({
+            userId: req.user.id,
+            action: 'CREATE_COD_HANDOVER_BATCH',
+            resource: 'CodHandoverBatch',
+            resourceId: batch.id,
+            details: { driverId: targetDriverId, declaredCashAmount: Number(declaredCashAmount), batchNumber: batch.batchNumber },
+            req
+        });
+
+        res.status(201).json({ success: true, data: batch });
+    } catch (error) {
+        return handleControllerError(res, error, 'Create handover batch');
+    }
+};
+
+/**
+ * Cashier physical count verification for a CodHandoverBatch
+ */
+exports.verifyHandoverBatch = async (req, res) => {
+    try {
+        const { verifiedCashAmount, resolutionType, notes, driverId } = req.body || {};
+        if (verifiedCashAmount === undefined || verifiedCashAmount === null) {
+            return res.status(400).json({ success: false, error: 'verifiedCashAmount is required' });
+        }
+
+        const result = await driverVaultService.verifyHandoverBatch({
+            batchId: req.params.batchId,
+            driverId: driverId || null,
+            verifiedCashAmount,
+            resolutionType: resolutionType || null,
+            notes: notes || null,
+            verifiedById: req.user.id
+        });
+
+        await recordFinancialAuditLog({
+            userId: req.user.id,
+            action: 'VERIFY_COD_HANDOVER_BATCH',
+            resource: 'CodHandoverBatch',
+            resourceId: req.params.batchId,
+            details: {
+                verifiedCashAmount: Number(verifiedCashAmount),
+                resolutionType: result.batch?.resolutionType,
+                varianceAmount: Number(result.batch?.varianceAmount || 0)
+            },
+            req
+        });
+
+        res.status(200).json({ success: true, data: result });
+    } catch (error) {
+        return handleControllerError(res, error, 'Verify handover batch');
+    }
+};
+
+/**
+ * Record driver shortage repayment against GL 1160
+ */
+exports.repayDriverShortage = async (req, res) => {
+    try {
+        const { amount, method, reference, notes } = req.body || {};
+        if (amount === undefined || amount === null) {
+            return res.status(400).json({ success: false, error: 'amount is required' });
+        }
+
+        const result = await driverVaultService.repayDriverShortage({
+            driverId: req.params.driverId,
+            amount,
+            method: method || 'CASH',
+            reference: reference || null,
+            notes: notes || null,
+            receivedById: req.user.id
+        });
+
+        await recordFinancialAuditLog({
+            userId: req.user.id,
+            action: 'REPAY_DRIVER_SHORTAGE',
+            resource: 'DriverShortage',
+            resourceId: req.params.driverId,
+            details: { amount: Number(amount), method: result.method, reference: reference || null },
+            req
+        });
+
+        res.status(201).json({ success: true, data: result });
+    } catch (error) {
+        return handleControllerError(res, error, 'Repay driver shortage');
     }
 };
 
@@ -1588,6 +1870,19 @@ exports.getAccountLedger = async (req, res) => {
         res.status(200).json({ success: true, ...ledger });
     } catch (error) {
         return handleControllerError(res, error, 'Get account ledger');
+    }
+};
+
+exports.getControlAccountReconciliation = async (req, res) => {
+    try {
+        const asOfDate = req.query.asOfDate ? new Date(req.query.asOfDate) : new Date();
+        if (Number.isNaN(asOfDate.getTime())) {
+            return res.status(400).json({ success: false, error: 'Invalid asOfDate' });
+        }
+        const result = await generalLedgerService.getControlAccountReconciliation({ asOfDate });
+        res.status(200).json({ success: true, data: result });
+    } catch (error) {
+        return handleControllerError(res, error, 'Control account reconciliation');
     }
 };
 

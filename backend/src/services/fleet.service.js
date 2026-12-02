@@ -8,6 +8,7 @@ const chatwootNotificationService = require('./chatwootNotificationService');
 const WebhookDispatcher = require('./WebhookDispatcher');
 const { postJournalEntry, postDriverCodCollectionEntry } = require('./generalLedger.service');
 const financeLedgerService = require('./financeLedger.service');
+const driverVaultService = require('./driverVault.service');
 const { compactHistory } = require('../controllers/shipment.helpers');
 
 const DRIVER_COD_CEILING_KWD = 500;
@@ -553,6 +554,25 @@ async function completeDeliveryStop({
                 logger.warn(`GL COD collection entry skipped for ${updatedShipment.trackingNumber}:`, glErr.message);
             }
 
+            // For physical CASH collection, record DELIVERY_COD_CASH in per-driver vault sub-ledger
+            // (KNET/WAMD/LINK never inflate physical cash custody)
+            if (isCash && typeof tx.driverVaultEntry?.create === 'function') {
+                const effectiveDriverId = driverId || updatedShipment.assignedDriverId;
+                if (effectiveDriverId) {
+                    await driverVaultService.recordVaultEntry({
+                        driverId: effectiveDriverId,
+                        entryType: 'DEBIT',
+                        sourceType: 'DELIVERY_COD_CASH',
+                        amount: codAmt,
+                        currency: updatedShipment.codCurrency || updatedShipment.currency || 'KWD',
+                        shipmentId: updatedShipment.id,
+                        deliveryRunId: updatedShipment.deliveryRunId || null,
+                        notes: `COD cash collected at delivery for ${updatedShipment.trackingNumber}`,
+                        createdById: effectiveDriverId
+                    }, tx);
+                }
+            }
+
             // For non-cash POS/Online collection, credit merchant escrow sub-ledger immediately since it bypasses driver cash bag remittance
             if (!isCash && updatedShipment.organizationId) {
                 await financeLedgerService.createLedgerEntry(
@@ -704,7 +724,112 @@ async function settleDeliveryRunCod(runIdOrObj, maybeCashierUser) {
     const runId = isObj ? runIdOrObj.runId : runIdOrObj;
     const cashierUser = isObj ? (runIdOrObj.cashierUser || maybeCashierUser) : maybeCashierUser;
     const countedAmount = isObj ? runIdOrObj.countedAmount : undefined;
+    const resolutionType = isObj ? runIdOrObj.resolutionType : undefined;
     const notes = isObj ? runIdOrObj.notes : undefined;
+
+    const useUnifiedVault =
+        typeof prisma.codHandoverBatch?.create === 'function' &&
+        typeof prisma.driverVaultEntry?.create === 'function';
+
+    if (useUnifiedVault) {
+        const run = await prisma.deliveryRun.findUnique({
+            where: { id: runId },
+            include: { driver: true, shipments: true }
+        });
+        if (!run) throw makeFleetError('Delivery run not found', 404);
+        if (run.codSettled) throw makeFleetError('This delivery run COD has already been settled', 400);
+
+        const expectedCashAmt = Number(run.totalCodCollected || 0);
+        let countedAmt = expectedCashAmt;
+        if (countedAmount !== undefined && countedAmount !== null && countedAmount !== '') {
+            countedAmt = Number(countedAmount);
+            if (!Number.isFinite(countedAmt) || countedAmt < 0) {
+                throw makeFleetError('Invalid countedAmount', 400);
+            }
+        }
+        const variance = Number((countedAmt - expectedCashAmt).toFixed(3));
+        const cashCodShipments = (run.shipments || []).filter(
+            (s) => s.status === 'delivered' && Number(s.codAmount || 0) > 0 && s.codStatus !== 'REMITTED' && s.codStatus !== 'SETTLED'
+        );
+
+        let batch = null;
+        let verification = null;
+        if (run.driverId && (expectedCashAmt > 0 || countedAmt > 0 || cashCodShipments.length > 0)) {
+            batch = await driverVaultService.requestHandoverBatch({
+                driverId: run.driverId,
+                declaredCashAmount: countedAmt,
+                shipmentIds: cashCodShipments.map((s) => s.id),
+                deliveryRunId: run.id,
+                notes: notes || `Delivery run settlement (${run.runNumber})`,
+                requestedById: cashierUser?.id || run.driverId
+            });
+
+            const resolvedType = resolutionType || (variance < 0 ? 'DRIVER_RECEIVABLE_1160' : 'EXACT');
+            verification = await driverVaultService.verifyHandoverBatch({
+                batchId: batch.id,
+                driverId: run.driverId,
+                verifiedCashAmount: countedAmt,
+                resolutionType: resolvedType,
+                notes: notes || `Delivery run settlement (${run.runNumber})`,
+                verifiedById: cashierUser?.id || null
+            });
+        }
+
+        return await runInTransaction(async (tx) => {
+            for (const s of cashCodShipments) {
+                const sCod = Number(s.codAmount || 0);
+                if (s.organizationId && s.organizationId !== run.driver?.organizationId && sCod > 0) {
+                    await financeLedgerService.createLedgerEntry(
+                        s.organizationId,
+                        {
+                            sourceRepo: 'Shipment',
+                            sourceId: s.id,
+                            amount: sCod,
+                            currency: s.codCurrency || s.currency || 'KWD',
+                            entryType: 'CREDIT',
+                            category: 'COD_COLLECTED_ESCROW',
+                            description: `COD collected & remitted at hub for shipment ${s.trackingNumber} (Run ${run.runNumber})`,
+                            reference: s.trackingNumber,
+                            createdBy: cashierUser?.id,
+                            metadata: {
+                                runId: run.id,
+                                runNumber: run.runNumber,
+                                driverId: run.driverId,
+                                trackingNumber: s.trackingNumber,
+                                handoverBatchId: batch?.id || null
+                            }
+                        },
+                        tx
+                    );
+                }
+            }
+
+            const existingMetadata = run.metadata && typeof run.metadata === 'object' ? run.metadata : {};
+            const updatedRun = await tx.deliveryRun.update({
+                where: { id: runId },
+                data: {
+                    codSettled: true,
+                    codSettledAt: new Date(),
+                    metadata: {
+                        ...existingMetadata,
+                        codSettlement: {
+                            expectedAmount: expectedCashAmt,
+                            countedAmount: countedAmt,
+                            variance,
+                            remittedShipmentCount: cashCodShipments.length,
+                            handoverBatchId: batch?.id || null,
+                            journalEntryId: verification?.journalEntry?.id || null,
+                            settledById: cashierUser?.id || null,
+                            settledAt: new Date().toISOString(),
+                            notes: notes || null
+                        }
+                    }
+                }
+            });
+
+            return updatedRun;
+        });
+    }
 
     return await runInTransaction(async (tx) => {
         const run = await tx.deliveryRun.findUnique({
