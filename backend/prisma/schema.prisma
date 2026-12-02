@@ -131,8 +131,14 @@ model User {
   auditLogs             SystemAuditLog[]
   accessScopes          UserAccessScope[]    @relation("UserGrantedAccessScopes")
   clientAccessScopes    UserAccessScope[]    @relation("ClientUserAccessScopes")
-  journalEntriesCreated JournalEntry[]       @relation("JournalCreatedBy")
-  deliveryRuns          DeliveryRun[]        @relation("DriverRuns")
+  journalEntriesCreated    JournalEntry[]       @relation("JournalCreatedBy")
+  driverJournalLines       JournalEntryLine[]   @relation("JournalEntryLineDriver")
+  driverVaultEntries       DriverVaultEntry[]   @relation("DriverVaultEntries")
+  createdDriverVaultEntries DriverVaultEntry[]  @relation("DriverVaultCreatedBy")
+  codHandoverBatches       CodHandoverBatch[]   @relation("CodHandoverDriver")
+  requestedHandoverBatches CodHandoverBatch[]   @relation("CodHandoverRequestedBy")
+  verifiedHandoverBatches  CodHandoverBatch[]   @relation("CodHandoverVerifiedBy")
+  deliveryRuns             DeliveryRun[]        @relation("DriverRuns")
   assignedVehicles      Vehicle[]            @relation("DriverVehicles")
   rateCardAssignment    RateCardAssignment?
 
@@ -254,6 +260,7 @@ model Shipment {
   phenixImportItems PhenixImportItem[]
   trackingEvents    ShipmentTrackingEvent[]
   auditLogs         ShipmentAuditLog[]
+  driverVaultEntries DriverVaultEntry[]
 
   @@index([deliveryRunId, stopSequence], map: "Shipment_deliveryRun_idx")
   @@index([userId, status, createdAt], map: "Shipment_user_status_created_idx")
@@ -380,11 +387,15 @@ model Invoice {
   subtotal                Decimal       @db.Decimal(18, 4)
   vat                     Decimal       @default(0.0) @db.Decimal(18, 4)
   total                   Decimal       @db.Decimal(18, 4)
+  amountPaid              Decimal       @default(0) @db.Decimal(12, 3)
+  remainingBalance        Decimal       @default(0) @db.Decimal(12, 3)
   currency                String        @default("KWD")
   status                  String        @default("draft")
   dueDate                 DateTime?
   sentAt                  DateTime?
   paidAt                  DateTime?
+  voidedAt                DateTime?
+  voidReason              String?
   notes                   String?       @db.Text
   pdfUrl                  String?
   pdfGeneratedAt          DateTime?
@@ -395,8 +406,9 @@ model Invoice {
   createdAt               DateTime      @default(now())
   updatedAt               DateTime      @updatedAt
 
-  lines      InvoiceLine[]
-  deliveries InvoiceDeliveryLog[]
+  lines              InvoiceLine[]
+  deliveries         InvoiceDeliveryLog[]
+  paymentAllocations PaymentAllocation[]
 
   @@index([organizationId, status, createdAt], map: "Invoice_org_status_created_idx")
   @@index([periodStart, periodEnd], map: "Invoice_period_idx")
@@ -409,7 +421,7 @@ model InvoiceLine {
   invoice          Invoice   @relation(fields: [invoiceId], references: [id])
   shipmentId       String
   shipment         Shipment  @relation(fields: [shipmentId], references: [id])
-  ledgerEntryId    String    @unique
+  ledgerEntryId    String
   trackingNumber   String
   shipmentDate     DateTime?
   amount           Decimal   @db.Decimal(18, 4)
@@ -417,10 +429,12 @@ model InvoiceLine {
   paid             Boolean   @default(false)
   totalPaid        Decimal   @default(0.0) @db.Decimal(18, 4)
   remainingBalance Decimal   @default(0.0) @db.Decimal(18, 4)
+  isActive         Boolean   @default(true)
   createdAt        DateTime  @default(now())
 
   @@index([invoiceId], map: "InvoiceLine_invoice_idx")
   @@index([shipmentId], map: "InvoiceLine_shipment_idx")
+  @@index([ledgerEntryId], map: "InvoiceLine_ledgerEntry_idx")
 }
 
 model InvoiceDeliveryLog {
@@ -551,6 +565,9 @@ model PaymentAllocation {
   shipmentId String
   shipment   Shipment @relation(fields: [shipmentId], references: [id])
 
+  invoiceId String?
+  invoice   Invoice? @relation(fields: [invoiceId], references: [id])
+
   amount   Decimal @db.Decimal(18, 4)
   currency String  @default("KWD")
   status   String  @default("ACTIVE")
@@ -570,6 +587,7 @@ model PaymentAllocation {
   @@index([organizationId, status, createdAt], map: "Allocation_org_status_created_idx")
   @@index([organizationId, currency, status], map: "Allocation_org_currency_status_idx")
   @@index([createdBy, createdAt], map: "Allocation_createdBy_created_idx")
+  @@index([invoiceId], map: "Allocation_invoice_idx")
 }
 
 model WebhookSubscription {
@@ -751,7 +769,9 @@ model JournalEntry {
   createdAt     DateTime          @default(now())
   updatedAt     DateTime          @updatedAt
 
-  lines JournalEntryLine[]
+  lines              JournalEntryLine[]
+  driverVaultEntries DriverVaultEntry[]
+  codHandoverBatches CodHandoverBatch[]
 
   @@index([date, status], map: "JournalEntry_date_status_idx")
   @@index([sourceType, sourceId], map: "JournalEntry_source_idx")
@@ -768,6 +788,8 @@ model JournalEntryLine {
   organization   Organization? @relation(fields: [organizationId], references: [id])
   shipmentId     String?
   shipment       Shipment?     @relation(fields: [shipmentId], references: [id])
+  driverId       String?
+  driver         User?         @relation("JournalEntryLineDriver", fields: [driverId], references: [id])
   debit          Decimal       @default(0.0) @db.Decimal(18, 4)
   credit         Decimal       @default(0.0) @db.Decimal(18, 4)
   currency       String        @default("KWD")
@@ -781,6 +803,7 @@ model JournalEntryLine {
   @@index([accountId], map: "JELine_account_idx")
   @@index([organizationId], map: "JELine_org_idx")
   @@index([shipmentId], map: "JELine_shipment_idx")
+  @@index([driverId], map: "JELine_driver_idx")
 }
 
 model Vendor {
@@ -947,7 +970,9 @@ model DeliveryRun {
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
 
-  shipments Shipment[]
+  shipments          Shipment[]
+  driverVaultEntries DriverVaultEntry[]
+  codHandoverBatches CodHandoverBatch[]
 
   @@index([driverId, status, createdAt], map: "DeliveryRun_driver_status_idx")
   @@index([status, createdAt], map: "DeliveryRun_status_idx")
@@ -1084,4 +1109,68 @@ model RateCardRevision {
 
   @@unique([rateCardId, version])
   @@index([rateCardId, createdAt], map: "RateCardRevision_card_created_idx")
+}
+
+// ========================================
+// PER-DRIVER COD & CASH CUSTODY VAULT
+// ========================================
+
+model DriverVaultEntry {
+  id              String            @id @default(uuid())
+  driverId        String
+  driver          User              @relation("DriverVaultEntries", fields: [driverId], references: [id])
+  shipmentId      String?
+  shipment        Shipment?         @relation(fields: [shipmentId], references: [id])
+  deliveryRunId   String?
+  deliveryRun     DeliveryRun?      @relation(fields: [deliveryRunId], references: [id])
+  handoverBatchId String?
+  handoverBatch   CodHandoverBatch? @relation(fields: [handoverBatchId], references: [id])
+  journalEntryId  String?
+  journalEntry    JournalEntry?     @relation(fields: [journalEntryId], references: [id])
+  entryType       String            // "DEBIT" | "CREDIT"
+  sourceType      String            // "DELIVERY_COD_CASH", "PICKUP_FREIGHT_CASH", "HANDOVER_VERIFIED", "SHORTAGE_TRANSFERRED", "OVERAGE_ADJUSTMENT", "VOID_REVERSAL"
+  amount          Decimal           @db.Decimal(12, 3)
+  runningBalance  Decimal           @db.Decimal(12, 3)
+  currency        String            @default("KWD")
+  notes           String?           @db.Text
+  createdById     String?
+  createdBy       User?             @relation("DriverVaultCreatedBy", fields: [createdById], references: [id])
+  createdAt       DateTime          @default(now())
+
+  @@index([driverId], map: "DriverVaultEntry_driver_idx")
+  @@index([createdAt], map: "DriverVaultEntry_createdAt_idx")
+  @@index([handoverBatchId], map: "DriverVaultEntry_handoverBatch_idx")
+  @@index([shipmentId], map: "DriverVaultEntry_shipment_idx")
+}
+
+model CodHandoverBatch {
+  id                 String             @id @default(uuid())
+  batchNumber        String             @unique
+  driverId           String
+  driver             User               @relation("CodHandoverDriver", fields: [driverId], references: [id])
+  deliveryRunId      String?
+  deliveryRun        DeliveryRun?       @relation(fields: [deliveryRunId], references: [id])
+  status             String             @default("PENDING_CASHIER") // "PENDING_CASHIER" | "VERIFIED" | "VERIFIED_WITH_VARIANCE" | "CANCELLED"
+  expectedCashAmount Decimal            @db.Decimal(12, 3)
+  declaredCashAmount Decimal            @db.Decimal(12, 3)
+  verifiedCashAmount Decimal?           @db.Decimal(12, 3)
+  varianceAmount     Decimal?           @db.Decimal(12, 3)
+  knetSlipTotal      Decimal            @default(0) @db.Decimal(12, 3)
+  knetSlipCount      Int                @default(0)
+  resolutionType     String?            // "EXACT" | "PARTIAL_FLOAT_RETAINED" | "DRIVER_RECEIVABLE_1160" | "EXPENSE_WRITEOFF_6050"
+  shipmentIds        Json?
+  notes              String?            @db.Text
+  requestedById      String?
+  requestedBy        User?              @relation("CodHandoverRequestedBy", fields: [requestedById], references: [id])
+  requestedAt        DateTime           @default(now())
+  verifiedById       String?
+  verifiedBy         User?              @relation("CodHandoverVerifiedBy", fields: [verifiedById], references: [id])
+  verifiedAt         DateTime?
+  journalEntryId     String?
+  journalEntry       JournalEntry?      @relation(fields: [journalEntryId], references: [id])
+  vaultEntries       DriverVaultEntry[]
+
+  @@index([driverId, status], map: "CodHandoverBatch_driver_status_idx")
+  @@index([status, requestedAt], map: "CodHandoverBatch_status_requested_idx")
+  @@index([deliveryRunId], map: "CodHandoverBatch_deliveryRun_idx")
 }

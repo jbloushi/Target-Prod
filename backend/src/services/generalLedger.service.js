@@ -132,6 +132,21 @@ const postJournalEntry = async (entryData, txClient = prisma) => {
       });
     }
 
+    if (!account && line.accountCode === '1160' && typeof txClient.account.create === 'function') {
+      account = await txClient.account.create({
+        data: {
+          code: '1160',
+          name: 'Driver Cash Shortages & Advances',
+          type: 'ASSET',
+          subType: 'AR',
+          currency: BASE_CURRENCY,
+          isSystem: true,
+          isActive: true,
+          description: 'Unresolved driver COD cash shortages and advances owed back to the company'
+        }
+      });
+    }
+
     if (!account) {
       const error = new Error(`Account "${line.accountCode || line.accountId}" does not exist in Chart of Accounts.`);
       error.statusCode = 404;
@@ -174,6 +189,7 @@ const postJournalEntry = async (entryData, txClient = prisma) => {
       accountType: account.type,
       organizationId: lineOrgId,
       shipmentId: line.shipmentId || null,
+      driverId: line.driverId || null,
       debit,
       credit,
       currency: cur,
@@ -218,6 +234,7 @@ const postJournalEntry = async (entryData, txClient = prisma) => {
           accountId: l.accountId,
           organizationId: l.organizationId,
           shipmentId: l.shipmentId,
+          driverId: l.driverId,
           debit: l.debit,
           credit: l.credit,
           currency: l.currency,
@@ -289,6 +306,7 @@ const reverseJournalEntry = async (journalEntryId, { reason, reversedBy }, txCli
     accountCode: line.account.code,
     organizationId: line.organizationId,
     shipmentId: line.shipmentId,
+    driverId: line.driverId || null,
     debit: line.credit, // Invert
     credit: line.debit, // Invert
     currency: line.currency,
@@ -963,6 +981,7 @@ const postDriverCodCollectionEntry = async ({
     lines: [
       {
         accountCode: debitAccountCode,
+        driverId: isCash ? (driverId || null) : null,
         debit: decAmount,
         credit: 0,
         currency,
@@ -1104,6 +1123,371 @@ const postMerchantSettlementEntry = async ({
   }, txClient);
 };
 
+/**
+ * Operational Auto-Posting: Driver Vault Handover Batch Verification
+ * Clears 1020 Cash in Transit - Driver COD [driverId] into 1030 Hub Vault Safe,
+ * with optional 1160 Driver Shortage Receivable [driverId] or 6050 Cash Variance Expense.
+ */
+const postDriverVaultHandoverEntry = async ({
+  driverId,
+  driverName,
+  batchId,
+  batchNumber,
+  expectedCashAmount,
+  verifiedCashAmount,
+  resolutionType = 'EXACT',
+  bagReference,
+  shipmentIds = [],
+  verifiedById,
+  currency = BASE_CURRENCY
+}, txClient = prisma) => {
+  const verified = roundDec(verifiedCashAmount || 0);
+  const expected = expectedCashAmount !== undefined && expectedCashAmount !== null
+    ? roundDec(expectedCashAmount)
+    : verified;
+
+  if (verified.lt(0) || expected.lt(0)) {
+    const error = new Error('Handover amounts cannot be negative.');
+    error.statusCode = 400;
+    throw error;
+  }
+
+  const normalizedResolution = String(resolutionType || 'EXACT').trim().toUpperCase();
+  const label = driverName || driverId;
+  const ref = batchNumber || bagReference || `BAG-${driverId}`;
+  const sourceId = batchId
+    ? `handover:${batchId}`
+    : (batchNumber ? `handover:${batchNumber}` : `${driverId}:${Date.now()}`);
+
+  const lines = [];
+
+  if (normalizedResolution === 'PARTIAL_FLOAT_RETAINED' || (verified.eq(expected) && normalizedResolution === 'EXACT')) {
+    if (verified.lte(0)) return null;
+    lines.push(
+      {
+        accountCode: '1030',
+        debit: verified,
+        credit: 0,
+        currency,
+        memo: `Vault safe deposit from driver ${label} (${ref})`
+      },
+      {
+        accountCode: '1020',
+        driverId: driverId || null,
+        debit: 0,
+        credit: verified,
+        currency,
+        memo: `Clear driver cash-in-transit for ${label} (${ref})`
+      }
+    );
+  } else if (verified.lt(expected)) {
+    const shortage = expected.minus(verified);
+    const shortageAccount = normalizedResolution === 'EXPENSE_WRITEOFF_6050' ? '6050' : '1160';
+    if (verified.gt(0)) {
+      lines.push({
+        accountCode: '1030',
+        debit: verified,
+        credit: 0,
+        currency,
+        memo: `Vault safe deposit (partial count) from driver ${label} (${ref})`
+      });
+    }
+    lines.push({
+      accountCode: shortageAccount,
+      driverId: shortageAccount === '1160' ? (driverId || null) : null,
+      debit: shortage,
+      credit: 0,
+      currency,
+      memo: shortageAccount === '1160'
+        ? `Driver shortage receivable (${shortage.toFixed(3)} ${currency}) on ${ref}`
+        : `Approved cash shortage write-off (${shortage.toFixed(3)} ${currency}) on ${ref}`
+    });
+    lines.push({
+      accountCode: '1020',
+      driverId: driverId || null,
+      debit: 0,
+      credit: expected,
+      currency,
+      memo: `Clear full expected driver cash-in-transit for ${label} (${ref})`
+    });
+  } else {
+    // Overage (verified > expected)
+    const overage = verified.minus(expected);
+    lines.push({
+      accountCode: '1030',
+      debit: verified,
+      credit: 0,
+      currency,
+      memo: `Vault safe deposit (with overage) from driver ${label} (${ref})`
+    });
+    if (expected.gt(0)) {
+      lines.push({
+        accountCode: '1020',
+        driverId: driverId || null,
+        debit: 0,
+        credit: expected,
+        currency,
+        memo: `Clear expected driver cash-in-transit for ${label} (${ref})`
+      });
+    }
+    if (overage.gt(0)) {
+      lines.push({
+        accountCode: '6050',
+        debit: 0,
+        credit: overage,
+        currency,
+        memo: `Cash overage variance (${overage.toFixed(3)} ${currency}) on ${ref}`
+      });
+    }
+  }
+
+  return await postJournalEntry({
+    entryNumber: `JE-VLT-${Date.now().toString().slice(-6)}`,
+    date: new Date(),
+    reference: ref,
+    sourceType: 'COD_VAULT_HANDOVER',
+    sourceId,
+    notes: `Driver vault handover verified (${normalizedResolution}) for ${label} (${shipmentIds.length} shipments)`,
+    createdById: verifiedById,
+    approvedById: verifiedById,
+    lines
+  }, txClient);
+};
+
+/**
+ * Operational Auto-Posting: First-Mile Pickup Cash Custody
+ * Dr 1020 Cash in Transit - Driver COD [driverId]
+ * Cr 1100 Accounts Receivable
+ */
+const postPickupCashCustodyEntry = async ({
+  shipmentId,
+  trackingNumber,
+  organizationId,
+  amount,
+  currency = BASE_CURRENCY,
+  driverId,
+  createdById
+}, txClient = prisma) => {
+  const decAmount = roundDec(amount);
+  if (decAmount.lte(0)) return null;
+
+  return await postJournalEntry({
+    entryNumber: `JE-PKP-${Date.now().toString().slice(-6)}`,
+    date: new Date(),
+    reference: `PICKUP-CASH-${trackingNumber || shipmentId}`,
+    sourceType: 'PICKUP_CASH_CUSTODY',
+    sourceId: shipmentId ? `pickup:${shipmentId}` : (trackingNumber ? `pickup:${trackingNumber}` : `PICKUP-${Date.now()}`),
+    notes: `First-mile pickup cash collected for AWB ${trackingNumber || shipmentId || 'N/A'}${driverId ? ` by driver ${driverId}` : ''}`,
+    createdById,
+    approvedById: createdById,
+    lines: [
+      {
+        accountCode: '1020',
+        driverId: driverId || null,
+        shipmentId: shipmentId || null,
+        debit: decAmount,
+        credit: 0,
+        currency,
+        memo: `Driver pickup cash custody for ${trackingNumber || shipmentId}`
+      },
+      {
+        accountCode: '1100',
+        organizationId: organizationId || null,
+        shipmentId: shipmentId || null,
+        debit: 0,
+        credit: decAmount,
+        currency,
+        memo: `AR reduction from walk-in pickup cash for ${trackingNumber || shipmentId}`
+      }
+    ]
+  }, txClient);
+};
+
+/**
+ * Operational Auto-Posting: Driver Shortage Repayment
+ * Dr 1030 Hub Vault Safe (CASH) or 1010 Operating Bank (BANK/TRANSFER/PAYROLL)
+ * Cr 1160 Driver Cash Shortages & Advances [driverId]
+ */
+const postDriverShortageRepaymentEntry = async ({
+  driverId,
+  driverName,
+  amount,
+  method = 'CASH',
+  reference,
+  notes,
+  receivedById,
+  currency = BASE_CURRENCY
+}, txClient = prisma) => {
+  const decAmount = roundDec(amount);
+  if (decAmount.lte(0)) return null;
+
+  const normMethod = String(method || 'CASH').trim().toUpperCase();
+  const debitAccountCode = ['BANK', 'TRANSFER', 'KNET', 'WAMD', 'PAYROLL'].includes(normMethod) ? '1010' : '1030';
+  const label = driverName || driverId;
+  const ref = reference || `SHORT-REPAY-${driverId}-${Date.now()}`;
+
+  return await postJournalEntry({
+    entryNumber: `JE-SHRT-${Date.now().toString().slice(-6)}`,
+    date: new Date(),
+    reference: ref,
+    sourceType: 'DRIVER_SHORTAGE_REPAYMENT',
+    sourceId: reference ? `${driverId}:${reference}` : `${driverId}:${Date.now()}`,
+    notes: notes || `Driver shortage repayment (${normMethod}) from ${label}`,
+    createdById: receivedById,
+    approvedById: receivedById,
+    lines: [
+      {
+        accountCode: debitAccountCode,
+        debit: decAmount,
+        credit: 0,
+        currency,
+        memo: `Shortage repayment received via ${normMethod} from ${label}`
+      },
+      {
+        accountCode: '1160',
+        driverId: driverId || null,
+        debit: 0,
+        credit: decAmount,
+        currency,
+        memo: `Clear driver shortage receivable for ${label}`
+      }
+    ]
+  }, txClient);
+};
+
+/**
+ * 4-Way Control Account Reconciliation:
+ * 1. AR (1100) vs SUM(Organization.balance) - SUM(Organization.unappliedBalance)
+ * 2. Driver Custody (1020) vs SUM(DriverVaultEntry net balances)
+ * 3. Merchant COD Payable (2100) vs SUM(Delivered Unsettled COD Liability)
+ * 4. Accrued Carrier AP (2015) vs SUM(Unbilled Shipment Estimated Costs)
+ */
+const getControlAccountReconciliation = async ({ asOfDate = new Date() } = {}) => {
+  const dateFilter = new Date(asOfDate);
+  const controlCodes = ['1100', '1020', '2100', '2015'];
+
+  const accounts = await prisma.account.findMany({
+    where: { code: { in: controlCodes } },
+    include: {
+      journalLines: {
+        where: {
+          journalEntry: {
+            date: { lte: dateFilter },
+            status: 'POSTED'
+          }
+        },
+        select: {
+          baseDebit: true,
+          baseCredit: true
+        }
+      }
+    }
+  });
+
+  const glByCode = {};
+  for (const acc of accounts) {
+    let debits = new Decimal(0);
+    let credits = new Decimal(0);
+    for (const line of acc.journalLines || []) {
+      debits = debits.plus(roundDec(line.baseDebit));
+      credits = credits.plus(roundDec(line.baseCredit));
+    }
+    const net = ['ASSET', 'COGS', 'EXPENSE'].includes(acc.type)
+      ? debits.minus(credits)
+      : credits.minus(debits);
+    glByCode[acc.code] = {
+      name: acc.name,
+      balance: net
+    };
+  }
+
+  // 1. AR (1100): Organization.balance - Organization.unappliedBalance
+  let arSubLedger = new Decimal(0);
+  if (typeof prisma.organization?.findMany === 'function') {
+    const orgs = await prisma.organization.findMany({
+      where: { active: true },
+      select: { balance: true, unappliedBalance: true }
+    });
+    for (const org of orgs) {
+      arSubLedger = arSubLedger.plus(roundDec(org.balance)).minus(roundDec(org.unappliedBalance));
+    }
+  }
+
+  // 2. Driver Vaults (1020): SUM(DEBIT) - SUM(CREDIT) across DriverVaultEntry
+  let driverVaultSubLedger = new Decimal(0);
+  if (typeof prisma.driverVaultEntry?.findMany === 'function') {
+    const vaultEntries = await prisma.driverVaultEntry.findMany({
+      select: { entryType: true, amount: true }
+    });
+    for (const entry of vaultEntries) {
+      const amt = roundDec(entry.amount);
+      if (String(entry.entryType).toUpperCase() === 'DEBIT') {
+        driverVaultSubLedger = driverVaultSubLedger.plus(amt);
+      } else {
+        driverVaultSubLedger = driverVaultSubLedger.minus(amt);
+      }
+    }
+  }
+
+  // 3. Merchant COD Payable (2100): Delivered unsettled COD shipments
+  let merchantCodSubLedger = new Decimal(0);
+  if (typeof prisma.shipment?.findMany === 'function') {
+    const codShipments = await prisma.shipment.findMany({
+      where: {
+        codAmount: { gt: 0 },
+        status: 'delivered',
+        codStatus: { in: ['COLLECTED', 'PENDING_REMITTANCE', 'REMITTED'] }
+      },
+      select: { codAmount: true }
+    });
+    for (const s of codShipments) {
+      merchantCodSubLedger = merchantCodSubLedger.plus(roundDec(s.codAmount));
+    }
+  }
+
+  // 4. Accrued Carrier AP (2015): Unbilled shipment estimated costs
+  let accruedApSubLedger = new Decimal(0);
+  if (typeof prisma.shipment?.findMany === 'function') {
+    const accruedShipments = await prisma.shipment.findMany({
+      where: {
+        costStatus: { in: ['ESTIMATED_TARIFF', 'QUOTED', 'ACCRUED_ERP'] }
+      },
+      select: { rateCardCost: true, carrierQuotedCost: true, costPrice: true }
+    });
+    for (const s of accruedShipments) {
+      const estCost = s.rateCardCost ?? s.carrierQuotedCost ?? s.costPrice ?? 0;
+      accruedApSubLedger = accruedApSubLedger.plus(roundDec(estCost));
+    }
+  }
+
+  const buildCheck = (code, defaultName, subLedgerDec) => {
+    const glDec = glByCode[code]?.balance || new Decimal(0);
+    const varianceDec = glDec.minus(subLedgerDec);
+    return {
+      code,
+      name: glByCode[code]?.name || defaultName,
+      glBalance: toApiAmount(glDec),
+      subLedgerBalance: toApiAmount(subLedgerDec),
+      variance: toApiAmount(varianceDec),
+      isBalanced: varianceDec.abs().lte(0.005)
+    };
+  };
+
+  const checks = [
+    buildCheck('1100', 'Accounts Receivable (Trade Debtors)', arSubLedger),
+    buildCheck('1020', 'Cash in Transit - Driver COD', driverVaultSubLedger),
+    buildCheck('2100', 'Merchant COD Escrow Payable', merchantCodSubLedger),
+    buildCheck('2015', 'Accrued Carrier AP (Unbilled)', accruedApSubLedger)
+  ];
+
+  return {
+    asOfDate: dateFilter.toISOString(),
+    currency: BASE_CURRENCY,
+    allBalanced: checks.every(c => c.isBalanced),
+    checks
+  };
+};
+
 module.exports = {
   postJournalEntry,
   reverseJournalEntry,
@@ -1121,7 +1505,11 @@ module.exports = {
   postPaymentReceiptEntry,
   postDriverCodCollectionEntry,
   postDriverCodRemittanceEntry,
+  postDriverVaultHandoverEntry,
+  postPickupCashCustodyEntry,
+  postDriverShortageRepaymentEntry,
   postMerchantSettlementEntry,
+  getControlAccountReconciliation,
   getOrCreateOpenPeriod,
   resolveRevenueAccountCode,
   resolveCarrierCogsAccountCode,
