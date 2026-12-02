@@ -41,13 +41,15 @@ exports.getDispatchDeck = async (req, res) => {
  */
 exports.createRun = async (req, res) => {
     try {
-        const { driverId, vehicleId, zone, shipmentIds, notes } = req.body;
+        const { driverId, vehicleId, zone, shipmentIds, notes, overrideReason } = req.body;
         const run = await fleetService.createDeliveryRun({
             driverId,
             vehicleId,
             zone,
             shipmentIds,
             notes,
+            overrideReason,
+            callerRole: req.user.role,
             createdById: req.user.id
         });
 
@@ -134,6 +136,11 @@ exports.completeStop = async (req, res) => {
             location,
             collectedCodAmount,
             paymentMethod,
+            paymentReference,
+            receiptRef,
+            receiptPhotoUrl,
+            slipPhotoUrl,
+            overrideReason,
             notes
         } = req.body;
 
@@ -141,12 +148,16 @@ exports.completeStop = async (req, res) => {
             shipmentId,
             trackingNumber,
             driverId: req.user.id,
+            callerRole: req.user.role,
             recipientName,
             signatureUrl,
             photoUrl,
             location,
             collectedCodAmount,
             paymentMethod,
+            paymentReference: paymentReference || receiptRef || null,
+            receiptPhotoUrl: receiptPhotoUrl || slipPhotoUrl || null,
+            overrideReason,
             notes
         });
 
@@ -194,12 +205,36 @@ exports.recordException = async (req, res) => {
 };
 
 /**
+ * GET /api/fleet/van-custody
+ * GET /api/fleet/driver/van-custody
+ * Summary of shipments in driver van custody (picked_up / exception) awaiting warehouse check-in
+ */
+exports.getVanCustodySummary = async (req, res) => {
+    try {
+        const driverId = req.user.role === 'driver' ? req.user.id : (req.query.driverId || null);
+        const summary = await fleetService.getDriverVanCustodySummary({ driverId });
+        res.status(200).json({
+            success: true,
+            data: summary
+        });
+    } catch (err) {
+        return handleControllerError(res, err, 'Get van custody summary');
+    }
+};
+
+/**
  * POST /api/fleet/runs/:id/settle-cod
  * Cashier reconciles Driver COD into the Main Cash Vault
  */
 exports.settleRunCod = async (req, res) => {
     try {
-        const run = await fleetService.settleDeliveryRunCod(req.params.id, req.user);
+        const { countedAmount, notes } = req.body || {};
+        const run = await fleetService.settleDeliveryRunCod({
+            runId: req.params.id,
+            cashierUser: req.user,
+            countedAmount,
+            notes
+        });
         res.status(200).json({
             success: true,
             data: run,

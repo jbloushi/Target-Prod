@@ -117,6 +117,21 @@ const postJournalEntry = async (entryData, txClient = prisma) => {
       account = await txClient.account.findUnique({ where: { code: line.accountCode } });
     }
 
+    if (!account && line.accountCode === '6050' && typeof txClient.account.create === 'function') {
+      account = await txClient.account.create({
+        data: {
+          code: '6050',
+          name: 'Cash Over & Short Variance',
+          type: 'EXPENSE',
+          subType: 'EXPENSE',
+          currency: BASE_CURRENCY,
+          isSystem: true,
+          isActive: true,
+          description: 'Driver COD cash count overage/shortage variance at hub vault settlement'
+        }
+      });
+    }
+
     if (!account) {
       const error = new Error(`Account "${line.accountCode || line.accountId}" does not exist in Chart of Accounts.`);
       error.statusCode = 404;
@@ -913,8 +928,8 @@ const postPaymentReceiptEntry = async ({
 
 /**
  * Operational Auto-Posting: Driver COD Collection on Delivery (ePOD)
- * Dr 1020 Cash in Transit - Drivers COD
- * Cr 2100 Merchant COD Escrow Payable
+ * CASH: Dr 1020 Cash in Transit - Drivers COD / Cr 2100 Merchant COD Escrow Payable
+ * KNET/WAMD/LINK (POS/Online): Dr 1010 Operating/POS-Online Clearing / Cr 2100 Merchant COD Escrow Payable
  */
 const postDriverCodCollectionEntry = async ({
   shipmentId,
@@ -923,10 +938,18 @@ const postDriverCodCollectionEntry = async ({
   codAmount,
   currency = BASE_CURRENCY,
   driverId,
-  createdById
+  createdById,
+  paymentMethod = 'CASH'
 }, txClient = prisma) => {
   const decAmount = roundDec(codAmount);
   if (decAmount.lte(0)) return null;
+
+  const normalizedMethod = String(paymentMethod || 'CASH').trim().toUpperCase();
+  const isCash = normalizedMethod === 'CASH';
+  const debitAccountCode = isCash ? '1020' : '1010';
+  const debitMemo = isCash
+    ? `Driver cash collection for ${trackingNumber || shipmentId}`
+    : `POS/Online (${normalizedMethod}) COD clearing for ${trackingNumber || shipmentId}`;
 
   return await postJournalEntry({
     entryNumber: `JE-COD-COL-${Date.now().toString().slice(-6)}`,
@@ -934,16 +957,16 @@ const postDriverCodCollectionEntry = async ({
     reference: `EPOD-COD-${trackingNumber || shipmentId}`,
     sourceType: 'COD_COLLECTION',
     sourceId: shipmentId || (trackingNumber ? `ship-${trackingNumber}` : `COD-${Date.now()}`),
-    notes: `Driver COD cash collection on delivery for AWB ${trackingNumber || shipmentId || 'N/A'}${driverId ? ` by driver ${driverId}` : ''}`,
+    notes: `Driver COD (${normalizedMethod}) collection on delivery for AWB ${trackingNumber || shipmentId || 'N/A'}${driverId ? ` by driver ${driverId}` : ''}`,
     createdById,
     approvedById: createdById,
     lines: [
       {
-        accountCode: '1020', // Cash in Transit - Drivers COD
+        accountCode: debitAccountCode,
         debit: decAmount,
         credit: 0,
         currency,
-        memo: `Driver cash collection for ${trackingNumber || shipmentId}`
+        memo: debitMemo
       },
       {
         accountCode: '2100', // Merchant COD Escrow Payable

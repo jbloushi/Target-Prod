@@ -16,10 +16,12 @@ router.get('/runs', authorize('VIEW_FLEET'), fleetController.getRuns);
 router.get('/runs/:id', authorize('VIEW_FLEET'), fleetController.getRunDetails);
 
 // 2. COD Settlement (Cashier/Admin)
-router.post('/runs/:id/settle-cod', authorizeAny('MANAGE_FLEET', 'MANAGE_PAYMENTS', 'VIEW_FINANCE'), fleetController.settleRunCod);
+router.post('/runs/:id/settle-cod', authorizeAny('MANAGE_PAYMENTS'), fleetController.settleRunCod);
 
 // 3. Driver Cockpit Actions
 router.get('/driver/active-run', authorizeAny('DRIVER_OPS', 'VIEW_FLEET'), fleetController.getDriverActiveRun);
+router.get('/driver/van-custody', authorizeAny('DRIVER_OPS', 'VIEW_FLEET', 'MANAGE_FLEET'), fleetController.getVanCustodySummary);
+router.get('/van-custody', authorizeAny('DRIVER_OPS', 'VIEW_FLEET', 'MANAGE_FLEET'), fleetController.getVanCustodySummary);
 router.post('/driver/complete-stop', authorizeAny('DRIVER_OPS', 'MANAGE_FLEET'), fleetController.completeStop);
 router.post('/driver/record-exception', authorizeAny('DRIVER_OPS', 'MANAGE_FLEET'), fleetController.recordException);
 
