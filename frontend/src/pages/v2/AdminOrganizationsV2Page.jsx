@@ -3,7 +3,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import { useSnackbar } from 'notistack';
 import { useAuth } from '../../context/AuthContext';
 import { useLanguage } from '../../context/LanguageContext';
-import { organizationService, rateCardService, userService } from '../../services/api';
+import { organizationService, rateCardService, shipmentService, userService } from '../../services/api';
 import { CAPABILITIES, hasCapability } from '../../utils/capabilities';
 import ErrorBannerV2 from './components/ErrorBannerV2';
 import EmptyStateV2 from './components/EmptyStateV2';
@@ -35,6 +35,7 @@ export const AdminOrganizationsV2Page = () => {
     const [orgs, setOrgs] = useState([]);
     const [users, setUsers] = useState([]);
     const [availableRateCards, setAvailableRateCards] = useState([]);
+    const [availableCarriers, setAvailableCarriers] = useState(CARRIERS_CONFIG);
     const [loading, setLoading] = useState(false);
     const [fetchError, setFetchError] = useState(null);
 
@@ -74,14 +75,19 @@ export const AdminOrganizationsV2Page = () => {
         setLoading(true);
         setFetchError(null);
         try {
-            const [orgRes, userRes, cardsRes] = await Promise.all([
+            const [orgRes, userRes, cardsRes, carriersRes] = await Promise.all([
                 organizationService.getOrganizations(),
                 userService.getUsers(),
-                canManageRateCards ? rateCardService.list().catch(() => ({ data: [] })) : Promise.resolve({ data: [] })
+                canManageRateCards ? rateCardService.list().catch(() => ({ data: [] })) : Promise.resolve({ data: [] }),
+                shipmentService.getAvailableCarriers(undefined, { scope: 'assignment' }).catch(() => ({ data: [] }))
             ]);
             setOrgs(orgRes?.data || []);
             setUsers(userRes?.data || []);
             setAvailableRateCards(cardsRes?.data || []);
+            const carrierList = (carriersRes?.data || []).filter((c) => c.code && c.active !== false);
+            if (carrierList.length > 0) {
+                setAvailableCarriers(carrierList.map((c) => ({ code: c.code, name: c.name || c.code })));
+            }
         } catch (err) {
             setFetchError(err?.response?.data?.error || err?.message || (lang === 'ar' ? 'فشل تحميل قائمة المؤسسات' : 'Failed to load organizations'));
         } finally {
@@ -715,7 +721,7 @@ export const AdminOrganizationsV2Page = () => {
                                     {lang === 'ar' ? 'شركات الشحن المسموح بها' : 'Allowed Carriers Policy'}
                                 </label>
                                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
-                                    {CARRIERS_CONFIG.map((c) => {
+                                    {availableCarriers.map((c) => {
                                         const currentAllowed = formData.allowedCarriers?.allowed || ['DGR', 'FEDEX', 'ARAMEX', 'INTERNAL', 'SMSA'];
                                         const isChecked = currentAllowed.includes(c.code);
                                         return (
@@ -751,7 +757,7 @@ export const AdminOrganizationsV2Page = () => {
                                         })}
                                         className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-bold text-slate-900 dark:text-slate-100"
                                     >
-                                        {CARRIERS_CONFIG.map((c) => (
+                                        {availableCarriers.map((c) => (
                                             <option key={c.code} value={c.code}>{c.name}</option>
                                         ))}
                                     </select>

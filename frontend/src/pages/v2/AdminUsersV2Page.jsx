@@ -871,17 +871,25 @@ export const AdminUsersV2Page = () => {
                                             }}
                                             className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-bold text-slate-900 dark:text-slate-100"
                                         >
-                                            <option value="DGR">DGR</option>
-                                            <option value="DGR2">DHL</option>
-                                            <option value="FEDEX">FedEx Express</option>
-                                            <option value="ARAMEX">Aramex</option>
-                                            <option value="SMSA">SMSA Express</option>
-                                            <option value="OTE">OTE UAE (LogesTechs UAE)</option>
-                                            <option value="OTE_KW">OTE KW (LogesTechs Kuwait)</option>
-                                            <option value="MANUAL">Manual Shipment</option>
-                                            {availableCarriers.filter((c) => !['DGR', 'DGR2', 'FEDEX', 'ARAMEX', 'SMSA', 'OTE', 'OTE_KW', 'MANUAL'].includes(c.code)).map((c) => (
-                                                <option key={c.code} value={c.code}>{c.name || c.code}</option>
-                                            ))}
+                                            {availableCarriers.length > 0 ? (
+                                                <>
+                                                    {availableCarriers.filter((c) => c.code !== 'MANUAL').map((c) => (
+                                                        <option key={c.code} value={c.code}>{getCarrierLabel(c.code, availableCarriers)}</option>
+                                                    ))}
+                                                    <option value="MANUAL">Manual Shipment</option>
+                                                </>
+                                            ) : (
+                                                <>
+                                                    <option value="DGR">DHL DGR</option>
+                                                    <option value="DGR2">DHL</option>
+                                                    <option value="FEDEX">FedEx Express</option>
+                                                    <option value="ARAMEX">Aramex</option>
+                                                    <option value="SMSA">SMSA Express</option>
+                                                    <option value="OTE">OTE UAE</option>
+                                                    <option value="OTE_KW">OTE KW</option>
+                                                    <option value="MANUAL">Manual Shipment</option>
+                                                </>
+                                            )}
                                         </select>
                                     </div>
 

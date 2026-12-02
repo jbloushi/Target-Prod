@@ -150,6 +150,7 @@ export const ShipmentWizardV2Cockpit = () => {
 
     // Address Book & Templates
     const [userAddresses, setUserAddresses] = useState([]);
+    const [dynamicCarriers, setDynamicCarriers] = useState([]);
     const [saveSenderToBook, setSaveSenderToBook] = useState(true);
     const [saveReceiverToBook, setSaveReceiverToBook] = useState(true);
     const [cloningLastShipment, setCloningLastShipment] = useState(false);
@@ -482,6 +483,14 @@ export const ShipmentWizardV2Cockpit = () => {
                         }
                     });
             }
+
+            shipmentService
+                .getAvailableCarriers()
+                .then((res) => {
+                    const list = Array.isArray(res?.data) ? res.data : [];
+                    if (isMounted && list.length > 0) setDynamicCarriers(list);
+                })
+                .catch(() => {});
         };
         loadContextData();
         return () => {
@@ -585,12 +594,54 @@ export const ShipmentWizardV2Cockpit = () => {
         sandboxSafeMode
     ]);
 
+    const effectiveCarrierCatalog = useMemo(() => {
+        if (!dynamicCarriers.length) return V2_CARRIER_CATALOG;
+        const catalogByCode = new Map(V2_CARRIER_CATALOG.map((c) => [c.code, c]));
+        const merged = dynamicCarriers
+            .filter((dc) => dc.active !== false && dc.capabilities?.supportsBooking !== false)
+            .map((dc) => {
+                const code = String(dc.code || '').toUpperCase();
+                const existing = catalogByCode.get(code);
+                if (existing) {
+                    return {
+                        ...existing,
+                        nameEn: dc.name || existing.nameEn,
+                        descEn: dc.description || existing.descEn,
+                        badgeEn: dc.badge || existing.badgeEn,
+                    };
+                }
+                return {
+                    id: code,
+                    code,
+                    serviceCode: dc.defaultServiceCode || 'STD',
+                    emblem: dc.badge || code,
+                    nameEn: dc.name || code,
+                    nameAr: dc.name || code,
+                    badgeEn: dc.badge || 'Carrier Path',
+                    badgeAr: dc.badge || 'مسار شحن',
+                    descEn: dc.description || `${dc.name || code} shipping path.`,
+                    descAr: dc.description || `${dc.name || code}`,
+                    transitEn: '2–5 Business Days',
+                    transitAr: '٢–٥ أيام عمل',
+                    slaPct: 94,
+                    supportsDgr: true,
+                    supportsInternational: true,
+                    baseRatePerKg: 1.5,
+                    minBaseRate: 8.5,
+                    wholesaleRatio: 0.6,
+                    accentClass: 'bg-slate-700 text-white border-slate-800',
+                    dotClass: 'bg-slate-700',
+                };
+            });
+        return merged.length > 0 ? merged : V2_CARRIER_CATALOG;
+    }, [dynamicCarriers]);
+
     const selectedCarrier = useMemo(() => {
         return (
-            V2_CARRIER_CATALOG.find((c) => c.code === service.carrierCode) ||
-            V2_CARRIER_CATALOG[0]
+            effectiveCarrierCatalog.find((c) => c.code === service.carrierCode) ||
+            effectiveCarrierCatalog[0]
         );
-    }, [service.carrierCode]);
+    }, [effectiveCarrierCatalog, service.carrierCode]);
 
     const carrierRateMatrix = useMemo(() => {
         const chgWt = Math.max(0.5, weightMetrics.chargeableWeight || 1);
@@ -600,7 +651,7 @@ export const ShipmentWizardV2Cockpit = () => {
         );
         const dgrFee = pkg.dangerousGoods ? 8.5 : 0;
 
-        return V2_CARRIER_CATALOG.map((c) => {
+        return effectiveCarrierCatalog.map((c) => {
             const matchedLive = quoteRates.find(
                 (q) => String(q.carrierCode || '').toUpperCase() === c.code
             );
