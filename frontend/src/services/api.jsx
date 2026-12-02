@@ -863,6 +863,36 @@ export const financeService = {
     }
   },
 
+  getBillableShipments: async (orgId, params = {}) => {
+    try {
+      const response = await api.get(`finance/organizations/${orgId}/billable-shipments`, { params });
+      return response.data;
+    } catch (error) {
+      console.error('Error fetching billable shipments:', error);
+      throw error;
+    }
+  },
+
+  payInvoice: async (invoiceId, payload) => {
+    try {
+      const response = await api.post(`finance/invoices/${invoiceId}/payments`, payload);
+      return response.data;
+    } catch (error) {
+      console.error('Error paying invoice:', error);
+      throw error;
+    }
+  },
+
+  voidInvoice: async (invoiceId, reason) => {
+    try {
+      const response = await api.post(`finance/invoices/${invoiceId}/void`, { reason });
+      return response.data;
+    } catch (error) {
+      console.error('Error voiding invoice:', error);
+      throw error;
+    }
+  },
+
   postPayment: async (orgId, payload) => {
     try {
       const response = await api.post(`finance/organizations/${orgId}/payments`, payload);
@@ -979,6 +1009,66 @@ export const financeService = {
       return response.data;
     } catch (error) {
       console.error('Error settling merchant COD:', error);
+      throw error;
+    }
+  },
+
+  getCodVaults: async (params = {}) => {
+    try {
+      const response = await api.get('finance/cod/vaults', { params });
+      return response.data;
+    } catch (error) {
+      console.error('Error fetching COD vaults:', error);
+      throw error;
+    }
+  },
+
+  getDriverVaultLedger: async (driverId, params = {}) => {
+    try {
+      const response = await api.get(`finance/cod/vaults/${driverId}/ledger`, { params });
+      return response.data;
+    } catch (error) {
+      console.error('Error fetching driver vault ledger:', error);
+      throw error;
+    }
+  },
+
+  createCodHandoverBatch: async (payload) => {
+    try {
+      const response = await api.post('finance/cod/handover-batches', payload);
+      return response.data;
+    } catch (error) {
+      console.error('Error creating COD handover batch:', error);
+      throw error;
+    }
+  },
+
+  verifyCodHandoverBatch: async (batchId, payload) => {
+    try {
+      const response = await api.post(`finance/cod/handover-batches/${batchId}/verify`, payload);
+      return response.data;
+    } catch (error) {
+      console.error('Error verifying COD handover batch:', error);
+      throw error;
+    }
+  },
+
+  repayDriverShortage: async (driverId, payload) => {
+    try {
+      const response = await api.post(`finance/cod/vaults/${driverId}/repay-shortage`, payload);
+      return response.data;
+    } catch (error) {
+      console.error('Error recording driver shortage repayment:', error);
+      throw error;
+    }
+  },
+
+  getGlControlReconciliation: async () => {
+    try {
+      const response = await api.get('finance/gl/control-reconciliation');
+      return response.data;
+    } catch (error) {
+      console.error('Error fetching GL control reconciliation:', error);
       throw error;
     }
   },

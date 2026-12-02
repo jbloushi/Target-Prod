@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { Link } from 'react-router-dom';
 import { useSnackbar } from 'notistack';
-import { fleetService, shipmentService } from '../../services/api';
+import { fleetService, shipmentService, financeService } from '../../services/api';
 import { useLanguage } from '../../context/LanguageContext';
 import { useAuth } from '../../context/AuthContext';
 import { CAPABILITIES, hasCapability } from '../../utils/capabilities';
@@ -51,6 +51,7 @@ export const DriverRunV2Page = () => {
     const [loading, setLoading] = useState(true);
     const [loadError, setLoadError] = useState('');
     const [activeRun, setActiveRun] = useState(null);
+    const [driverVault, setDriverVault] = useState(null);
 
     // Delivery POD modal state
     const [selectedShipment, setSelectedShipment] = useState(null);
@@ -90,13 +91,21 @@ export const DriverRunV2Page = () => {
             } else {
                 setLoadError(res?.error || (isRTL ? 'تعذر تحميل مسار التوصيل النشط.' : 'Failed to load active delivery run.'));
             }
+            try {
+                const vRes = await financeService.getCodVaults({ driverId: user?.id });
+                const list = vRes?.data?.drivers || [];
+                const mine = list.find((d) => d.id === user?.id || d.driverId === user?.id) || list[0] || null;
+                setDriverVault(mine);
+            } catch {
+                // Non-blocking vault summary
+            }
         } catch (err) {
             const msg = err?.response?.data?.error || err?.message || (isRTL ? 'تعذر الاتصال بخادم الأسطول.' : 'Failed loading active delivery run.');
             setLoadError(msg);
         } finally {
             setLoading(false);
         }
-    }, [isRTL]);
+    }, [isRTL, user?.id]);
 
     useEffect(() => {
         fetchActiveRun();
@@ -401,6 +410,51 @@ export const DriverRunV2Page = () => {
                         isRetrying={loading}
                     />
                 )}
+
+                {/* Unified Live Driver Vault Banner */}
+                {driverVault && (() => {
+                    const cashInHand = Number(driverVault.physicalCashBalance ?? driverVault.cashInCustody ?? 0);
+                    const pendingBags = Number(driverVault.pendingBatchCount ?? 0);
+                    const pendingBagAmt = Number(driverVault.pendingBatchTotal ?? 0);
+                    const shortage = Number(driverVault.shortageBalance ?? 0);
+                    const pct = Math.min(100, Math.max(0, (cashInHand / 500) * 100));
+                    const isOver = cashInHand >= 500;
+                    return (
+                        <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-3.5 space-y-2 shadow-2xs">
+                            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                                <div className="flex items-center gap-2 font-extrabold text-slate-900 dark:text-white">
+                                    <span className="material-symbols-outlined text-base text-emerald-600" aria-hidden="true">account_balance_wallet</span>
+                                    <span>{isRTL ? 'النقد الفعلي في العهدة' : 'Live Cash in Hand'}</span>
+                                </div>
+                                <span className={`font-mono font-extrabold ${isOver ? 'text-rose-600 dark:text-rose-400' : 'text-emerald-600 dark:text-emerald-400'}`}>
+                                    {cashInHand.toFixed(3)} / 500.000 {isRTL ? 'د.ك' : 'KWD'}
+                                </span>
+                            </div>
+                            <div className="w-full h-2 rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
+                                <div
+                                    className={`h-full rounded-full ${isOver ? 'bg-rose-600' : pct >= 80 ? 'bg-amber-500' : 'bg-emerald-500'}`}
+                                    style={{ width: `${pct}%` }}
+                                />
+                            </div>
+                            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                                {pendingBags > 0 ? (
+                                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-700 dark:text-amber-300 font-bold">
+                                        {isRTL
+                                            ? `حقيبة تسليم (${pendingBags}) بانتظار جرد أمين الصندوق: ${pendingBagAmt.toFixed(3)} د.ك`
+                                            : `Awaiting Cashier Verification (${pendingBags} bag): ${pendingBagAmt.toFixed(3)} KWD`}
+                                    </span>
+                                ) : (
+                                    <span className="text-slate-500">{isRTL ? 'لا توجد حقائب معلقة للجرد' : 'No pending sealed bags'}</span>
+                                )}
+                                {shortage > 0 && (
+                                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-rose-500/15 text-rose-700 dark:text-rose-300 font-extrabold">
+                                        {isRTL ? `عجز مفتوح: ${shortage.toFixed(3)} د.ك` : `Open Shortage: ${shortage.toFixed(3)} KWD`}
+                                    </span>
+                                )}
+                            </div>
+                        </div>
+                    );
+                })()}
 
                 {/* Run Metrics */}
                 {activeRun && (
