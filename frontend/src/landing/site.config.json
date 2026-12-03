@@ -1,0 +1,25 @@
+{
+  "_readme": "URLs are same-site paths on target-kw.com (the Target-Prod platform). Edit contact details here; the whole site reads from this file. Numbers: digits only with country code, no + or spaces (e.g. 96569095959). Rebuild after editing (npm run build).",
+
+  "whatsapp": {
+    "main": "96569095959",
+    "incoming": "96597402228",
+    "floatingButton": true,
+    "message": {
+      "ar": "مرحبًا، أود الاستفسار عن خدمات الشحن",
+      "en": "Hello, I'd like to ask about your shipping services"
+    }
+  },
+
+  "phones": {
+    "main": "96569095959",
+    "incoming": "96597402228",
+    "purchasing": "96594407667"
+  },
+
+  "email": "info@target-kw.com",
+  "instagram": "u_target",
+  "trackingUrl": "/track/{id}",
+  "loginUrl": "/login",
+  "dashboardUrl": "/dashboard"
+}
