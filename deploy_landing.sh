@@ -10,9 +10,9 @@
 #   bash deploy_landing.sh origin/main     # deploy the landing from another ref
 #   bash deploy_landing.sh --rollback      # put the previous frontend build back
 #
-# Safety: refuses to run unless the server's current commit is part of the landing
-# branch, i.e. the landing was built on top of exactly the code that is live. If the
-# server moved on (new release), rebase the landing branch onto it first.
+# Safety: refuses to run unless the server's app code (everything except the landing
+# files) is identical to the landing branch, so the rebuild can never pull in older or
+# different app code. If production moves on, rebase the landing branch onto it first.
 # Note: `deploy_vps.sh` resets to origin/main; production does NOT run main.
 # ==============================================================================
 set -euo pipefail
@@ -50,12 +50,15 @@ echo "⬇️  Fetching $REF ..."
 git fetch origin --quiet
 git rev-parse --verify --quiet "$REF" >/dev/null || { echo "❌ Unknown ref: $REF"; exit 1; }
 LIVE="$(git rev-parse --short HEAD)"
-if ! git merge-base --is-ancestor HEAD "$REF"; then
-  echo "❌ The server is on $LIVE ($(git rev-parse --abbrev-ref HEAD)), which is NOT part of $REF."
-  echo "   The landing branch was built on different code. Rebase it onto $LIVE, push, then retry."
+# Strict: every frontend file the landing does NOT own must be identical on the server
+# and in $REF. (An ancestor check is not enough: an OLDER commit passes it too.)
+if ! git diff --quiet HEAD "$REF" -- frontend      ':(exclude)frontend/index.html' ':(exclude)frontend/src/index.jsx'      ':(exclude)frontend/src/appEntry.jsx' ':(exclude)frontend/src/landing'      ':(exclude)frontend/public/landing' ':(exclude)frontend/package.json'      ':(exclude)frontend/package-lock.json'; then
+  echo "❌ The server ($LIVE, $(git rev-parse --abbrev-ref HEAD)) runs different app code than $REF."
+  git diff --stat HEAD "$REF" -- frontend ':(exclude)frontend/public/landing' ':(exclude)frontend/src/landing' | tail -3
+  echo "   Rebase the landing branch onto $LIVE (the live commit), push, then retry. Nothing was changed."
   exit 1
 fi
-echo "✔︎ $REF is built on top of the live commit $LIVE"
+echo "✔︎ $REF matches the live app code at $LIVE (only landing files differ)"
 echo "📄 Taking landing files from $(git rev-parse --short "$REF") ..."
 git checkout "$REF" -- "${PATHS[@]}"
 
