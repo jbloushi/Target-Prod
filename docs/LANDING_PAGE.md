@@ -30,5 +30,16 @@ npm run lint && npm test && npm run build
 
 The sync rebuilds `landing.css`, copies `public/landing/` and `src/landing/`, and rewrites the shell markup plus the `LANDING-HEAD` block. It is idempotent.
 
-## Deploying
+## Deploying the landing page only (no merge, no backend)
+On the web server, from the repo root:
+
+```bash
+git fetch origin && git checkout origin/feature/landing-page -- deploy_landing.sh   # first time only
+bash deploy_landing.sh              # landing files from origin/feature/landing-page -> rebuild -> swap
+bash deploy_landing.sh --rollback   # previous frontend build back, instantly
+```
+
+It takes only the landing paths (`frontend/index.html`, `src/index.jsx`, `src/appEntry.jsx`, `src/landing/`, `public/landing/`). It builds into `frontend/build.next` while the live site keeps serving, then swaps it in and keeps `frontend/build.prev` for rollback. Backend, database and PM2 are not touched. A full `deploy_vps.sh` resets to `origin/main`, so until this branch is merged, re-run `deploy_landing.sh` after any full deploy.
+
+## Deploying everything
 `deploy_vps.sh` deploys **origin/main** (`git reset --hard origin/main`, then `npm run build` in `frontend`). A branch goes live only after it is merged into `main` and the deploy runs. No nginx or server change is needed: `/` is still served by `index.html`.
