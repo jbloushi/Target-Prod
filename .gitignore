@@ -15,3 +15,7 @@ backend/data/salla_tokens.json
 backend/private-shipment-receipts/
 backend/src/constants/rateCards/dgr_test.json
 .scratch/
+
+# landing-only deploy (deploy_landing.sh) build swap folders
+frontend/build.prev/
+frontend/build.next/

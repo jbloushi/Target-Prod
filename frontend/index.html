@@ -18,300 +18,357 @@
   <link rel="icon" type="image/png" sizes="16x16" href="/favicons/favicon-16x16.png">
   <link rel="apple-touch-icon" sizes="180x180" href="/favicons/apple-touch-icon.png">
 
+  <!-- LANDING-HEAD:START -->
+  <script src="/landing/boot.js?v=cf6f49aee7" data-css="/landing/landing.css?v=cf6f49aee7"></script>
+  <style>html.is-app #landing-page-shell{display:none!important}html.is-landing #root{display:none}</style>
+  <!-- LANDING-HEAD:END -->
 </head>
 
 <body class="bg-surface text-on-surface overflow-x-hidden selection:bg-primary-container selection:text-on-primary-container" data-mode="connect">
 
   <!-- Static Landing Page Container -->
   <div id="landing-page-shell">
+  <!-- Synced from the Target landing project (tools/sync-to-target-prod.mjs). Edit there, not here. -->
 
-    <!-- TopAppBar -->
-    <nav class="fixed top-0 w-full z-50 bg-white/90 backdrop-blur-xl shadow-sm">
-      <div class="flex justify-between items-center px-6 py-3.5 max-w-7xl mx-auto">
-        <a href="/" class="flex items-center">
-          <img src="/images/target-logo.png" alt="Target Logistics" class="h-8 sm:h-9 w-auto object-contain" />
-        </a>
-        <a href="/login" class="kinetic-gradient text-white px-6 py-2.5 rounded-xl text-sm font-bold tracking-tight hover:opacity-90 transition-all duration-300 shadow-md shadow-primary/20">LOGIN</a>
-      </div>
+<a href="#main" class="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:start-3 focus:z-[100] focus:rounded-control focus:bg-white focus:px-4 focus:py-2"><span class="ar">تخطَّ إلى المحتوى</span><span class="en">Skip to content</span></a>
+<div id="prog" class="fixed inset-x-0 top-0 z-[60] h-[3px] origin-[0_50%] scale-x-0 bg-royal rtl:origin-[100%_50%]" aria-hidden="true"></div>
+
+<!-- ============ header ============ -->
+<header class="sticky top-0 z-50 border-b border-line bg-white/90 backdrop-blur">
+  <div class="mx-auto flex h-[68px] max-w-6xl items-center justify-between gap-4 px-4 sm:px-6">
+    <a href="#top" class="shrink-0" aria-label="Target Logistics"><img src="/landing/logo-dark.svg" alt="Target Logistics – الهدف المتحد التجارية" width="150" height="48" class="h-10 w-auto"></a>
+    <nav id="nav" aria-label="main" class="absolute inset-x-0 top-[68px] hidden border-b border-line bg-white px-4 py-3 lg:static lg:block lg:border-0 lg:bg-transparent lg:p-0">
+      <ul class="flex flex-col gap-1 text-[0.92rem] font-semibold text-slate lg:flex-row">
+        <li><a class="block rounded-control px-3 py-2 hover:bg-tint hover:text-royal" href="#about"><span class="ar">من نحن</span><span class="en">About</span></a></li>
+        <li><a class="block rounded-control px-3 py-2 hover:bg-tint hover:text-royal" href="#services"><span class="ar">خدماتنا</span><span class="en">Services</span></a></li>
+        <li><a class="block rounded-control px-3 py-2 hover:bg-tint hover:text-royal" href="#incoming"><span class="ar">الشحنات الواردة</span><span class="en">Incoming</span></a></li>
+        <li><a class="block rounded-control px-3 py-2 hover:bg-tint hover:text-royal" href="#journey"><span class="ar">كيف نعمل</span><span class="en">How it works</span></a></li>
+        <li><a class="block rounded-control px-3 py-2 hover:bg-tint hover:text-royal" href="#partners"><span class="ar">شركاؤنا</span><span class="en">Partners</span></a></li>
+        <li><a class="block rounded-control px-3 py-2 hover:bg-tint hover:text-royal" href="#contact"><span class="ar">تواصل معنا</span><span class="en">Contact</span></a></li>
+        <li class="mt-1 border-t border-line pt-2 sm:hidden"><a class="auth-link flex items-center gap-2 rounded-control px-3 py-2 font-bold text-royal hover:bg-tint" href="/login"><svg viewBox="0 0 24 24" class="size-4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg><span data-when="guest"><span class="ar">تسجيل الدخول</span><span class="en">Login</span></span><span data-when="auth" hidden><span class="ar">لوحة التحكم</span><span class="en">Dashboard</span></span></a></li>
+      </ul>
     </nav>
+    <div class="flex items-center gap-2">
+      <a href="#track" class="hidden rounded-control bg-royal px-4 py-2 text-sm font-bold text-white transition hover:bg-royal-deep lg:inline-flex"><span class="ar">تتبّع شحنة</span><span class="en">Track</span></a>
+      <a href="/login" class="auth-link hidden items-center gap-1.5 rounded-control border border-line bg-white px-3 py-2 text-sm font-bold text-royal transition hover:bg-tint sm:inline-flex"><svg viewBox="0 0 24 24" class="size-4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg><span data-when="guest"><span class="ar">تسجيل الدخول</span><span class="en">Login</span></span><span data-when="auth" hidden><span class="ar">لوحة التحكم</span><span class="en">Dashboard</span></span></a>
+      <button id="lang" type="button" class="rounded-control border border-line bg-white px-3 py-2 text-sm font-bold text-royal hover:bg-tint" ><span class="ar">EN</span><span class="en" lang="ar">عربي</span><span class="sr-only"> – switch language / تغيير اللغة</span></button>
+      <button id="burger" type="button" class="grid size-10 place-items-center rounded-control border border-line bg-white lg:hidden" aria-label="Menu" aria-expanded="false" aria-controls="nav">
+        <svg viewBox="0 0 24 24" class="size-5 stroke-ink" fill="none" stroke-width="2" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
+      </button>
+    </div>
+  </div>
+</header>
 
-    <!-- Hero Section -->
-    <header class="relative min-h-[795px] flex flex-col justify-center items-center pt-24 pb-12 overflow-hidden bg-surface-container-low bg-target-pattern">
-      <!-- Background Image -->
-      <div class="absolute inset-0 z-0 opacity-20 pointer-events-none">
-        <img class="absolute top-0 right-0 w-full h-full object-cover" alt="Modern logistics hub with cargo trucks and planes" src="/images/logistics-hero.png">
-      </div>
-      <!-- Hero Content -->
-      <div class="relative z-10 text-center px-6 max-w-2xl">
-        <div class="inline-block px-4 py-1.5 mb-6 rounded-full bg-primary/10 text-primary text-xs font-bold tracking-[0.1em] uppercase">
-          From Kuwait to the World
-        </div>
-        <h1 class="text-5xl md:text-7xl font-extrabold text-on-surface mb-6 leading-tight tracking-tight">
-          Don't Worry About the Distance
-        </h1>
-        <p class="text-xl text-on-surface-variant mb-10 leading-relaxed max-w-lg mx-auto">
-          Fast and reliable shipping from Kuwait to every corner of the globe. Years of experience in comprehensive logistics solutions.
-        </p>
-        <div class="flex flex-col gap-4">
-          <a class="kinetic-gradient text-white flex items-center justify-center gap-3 py-5 rounded-2xl text-xl font-bold shadow-xl shadow-blue-500/20 hover:scale-[1.02] active:scale-[0.98] transition-transform" href="https://wa.me/96569095959">
-            <span class="material-symbols-outlined">chat</span>
-            Get in Touch
-          </a>
-          <p class="text-on-surface-variant text-sm font-medium">+965 69095959</p>
-        </div>
-      </div>
-      <!-- Floating Route Widget -->
-      <div class="relative z-10 mt-12 w-full max-w-sm px-4">
-        <div class="bg-white/80 glass border border-white/40 p-6 rounded-[2rem] shadow-2xl">
-          <div class="flex justify-between items-center mb-4">
-            <div class="flex flex-col">
-              <span class="text-[10px] text-on-surface-variant font-bold uppercase tracking-widest mb-1">Origin</span>
-              <span class="font-bold text-primary">KUWAIT</span>
-            </div>
-            <span class="material-symbols-outlined text-primary-container animate-pulse">east</span>
-            <div class="flex flex-col text-right">
-              <span class="text-[10px] text-on-surface-variant font-bold uppercase tracking-widest mb-1">Coverage</span>
-              <span class="font-bold text-on-surface">200+ COUNTRIES</span>
-            </div>
-          </div>
-          <div class="h-1 bg-surface-container-high rounded-full overflow-hidden">
-            <div class="h-full bg-primary w-2/3 rounded-full"></div>
-          </div>
-        </div>
-      </div>
-    </header>
+<main id="main">
+<!-- ============ hero ============ -->
+<section id="top" class="triangle-cluster overflow-hidden text-white [--cluster-size:150px]">
+  <div class="absolute inset-0 -z-[1] bg-[radial-gradient(70%_80%_at_25%_40%,var(--color-royal)_35%,transparent_100%)] rtl:bg-[radial-gradient(70%_80%_at_75%_40%,var(--color-royal)_35%,transparent_100%)]" aria-hidden="true"></div>
+  <div class="mx-auto grid max-w-6xl items-center gap-10 px-4 pt-14 pb-28 sm:px-6 md:grid-cols-[1.1fr_.9fr] md:pt-20 md:pb-36">
+    <div>
+      <p class="eyebrow !text-white/75"><span class="ar tracking-normal">شركة كويتية منذ 2012</span><span class="en">A Kuwaiti company since 2012</span></p>
+      <h1 class="mt-4 text-display font-black"><span class="ar">شحنتك في أيدٍ أمينة</span><span class="en">Your shipment in safe hands</span></h1>
+      <p class="mt-3 text-h2 font-bold text-white/90"><span class="ar">نحطها على يمناك</span><span class="en">Moving possibilities for a brighter tomorrow.</span></p>
+      <p class="mt-5 max-w-xl text-white/80"><span class="ar">نقدّم خدمات الشحن الجوي والتخليص الجمركي والتوصيل السريع جوًا وبحرًا وبرًا، بشراكات مع أكبر شركات الشحن العالمية.</span><span class="en">Air freight, customs clearance and express delivery by air, sea and land, backed by partnerships with the world’s leading carriers.</span></p>
 
-    <!-- Services Bento Grid -->
-    <section class="py-24 px-6 bg-surface">
-      <div class="max-w-7xl mx-auto">
-        <div class="mb-16">
-          <h2 class="text-3xl font-extrabold text-on-surface mb-4">Our Logistics Services</h2>
-          <div class="w-20 h-1.5 kinetic-gradient rounded-full"></div>
+      <form id="track" class="mt-8 max-w-md" novalidate autocomplete="off">
+        <label for="trkin" class="mb-2 block text-sm font-bold text-white/90"><span class="ar">تتبّع شحنتك</span><span class="en">Track your shipment</span></label>
+        <div id="trkrow" class="flex rounded-control bg-white p-1.5 shadow-lg ring-2 ring-transparent transition focus-within:ring-white/60">
+          <input id="trkin" type="text" inputmode="text" maxlength="40" spellcheck="false" autocapitalize="characters" dir="ltr" class="min-w-0 flex-1 bg-transparent px-3 text-base font-semibold text-ink outline-none placeholder:font-normal placeholder:text-mute rtl:text-right" data-ar="اكتب رقم التتبع هنا" data-en="Enter your tracking number" aria-describedby="trkmsg">
+          <button type="submit" class="inline-flex items-center gap-2 rounded-[0.5rem] bg-royal px-5 py-2.5 font-bold text-white transition hover:bg-royal-deep">
+            <svg viewBox="0 0 24 24" class="size-4" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/></svg>
+            <span class="ar">تتبّع</span><span class="en">Track</span>
+          </button>
         </div>
-        <div class="grid grid-cols-1 md:grid-cols-3 gap-6">
-          <!-- Service Card 1 -->
-          <div class="md:col-span-2 bg-white p-8 rounded-3xl group hover:shadow-2xl transition-all duration-500 relative overflow-hidden shadow-sm">
-            <div class="relative z-10 h-full flex flex-col justify-between">
-              <span class="material-symbols-outlined text-5xl text-primary mb-6">local_shipping</span>
-              <div>
-                <h3 class="text-2xl font-bold mb-4">Ground Freight to GCC States</h3>
-                <p class="text-on-surface-variant leading-relaxed">Comprehensive and secure cross-border transport solutions for all GCC countries at competitive rates.</p>
-              </div>
-            </div>
-          </div>
-          <!-- Service Card 2 -->
-          <div class="bg-white p-8 rounded-3xl group hover:shadow-2xl transition-all duration-500 shadow-sm">
-            <span class="material-symbols-outlined text-5xl text-primary mb-6">flight</span>
-            <h3 class="text-xl font-bold mb-4">Air Freight (DHL)</h3>
-            <p class="text-on-surface-variant text-sm leading-relaxed">Global partnerships ensure your time-sensitive shipments reach any destination worldwide at maximum speed.</p>
-          </div>
-          <!-- Service Card 3 -->
-          <div class="bg-white p-8 rounded-3xl group hover:shadow-2xl transition-all duration-500 shadow-sm">
-            <span class="material-symbols-outlined text-5xl text-primary mb-6">public</span>
-            <h3 class="text-xl font-bold mb-4">International Shipping</h3>
-            <p class="text-on-surface-variant text-sm leading-relaxed">We reach over 200 countries, providing a global coverage network that meets your ambitions.</p>
-          </div>
-          <!-- Service Card 4 -->
-          <div class="bg-white p-8 rounded-3xl group hover:shadow-2xl transition-all duration-500 shadow-sm">
-            <span class="material-symbols-outlined text-5xl text-primary mb-6">fragrance</span>
-            <h3 class="text-xl font-bold mb-4">Perfume & Fragrance Shipping</h3>
-            <p class="text-on-surface-variant text-sm leading-relaxed">Specialized service for shipping fragrances with guaranteed quality preservation and safe packaging.</p>
-          </div>
-          <!-- Service Card 5 -->
-          <div class="bg-white p-8 rounded-3xl group hover:shadow-2xl transition-all duration-500 shadow-sm">
-            <span class="material-symbols-outlined text-5xl text-primary mb-6">inventory_2</span>
-            <h3 class="text-xl font-bold mb-4">Warehousing & Cargo Management</h3>
-            <p class="text-on-surface-variant text-sm leading-relaxed">State-of-the-art warehouses equipped with the latest technology for inventory management and seamless distribution.</p>
-          </div>
-        </div>
-      </div>
-    </section>
+        <p id="trkmsg" class="mt-2 min-h-[1.4em] text-sm font-bold text-white" role="alert"></p>
+      </form>
 
-    <!-- Why Us Section -->
-    <section class="py-24 bg-surface-container-low overflow-hidden">
-      <div class="max-w-7xl mx-auto px-6 grid md:grid-cols-2 gap-16 items-center">
-        <div>
-          <h2 class="text-4xl font-extrabold mb-8 leading-tight">Why Thousands in Kuwait Choose Us?</h2>
-          <p class="text-on-surface-variant mb-8 text-lg">We don't just transport goods - we build bridges of trust. With years of experience, we guarantee peace of mind from the moment we collect your shipment until delivery.</p>
-          <div class="flex items-center gap-4">
-            <div class="flex -space-x-3">
-              <div class="w-10 h-10 rounded-full border-2 border-white bg-surface-container-high"></div>
-              <div class="w-10 h-10 rounded-full border-2 border-white bg-surface-container"></div>
-              <div class="w-10 h-10 rounded-full border-2 border-white bg-outline-variant"></div>
-            </div>
-            <span class="text-sm font-bold text-primary">+50,000 Happy Customers</span>
-          </div>
-        </div>
-        <div>
-          <div class="grid grid-cols-2 gap-4">
-            <div class="bg-white p-8 rounded-[2rem] shadow-sm">
-              <span class="text-primary font-black text-3xl mb-2 block">0%</span>
-              <p class="font-bold text-sm">No Hidden Fees</p>
-            </div>
-            <div class="kinetic-gradient text-white p-8 rounded-[2rem] shadow-xl shadow-blue-500/20">
-              <span class="material-symbols-outlined text-3xl mb-2 block">schedule</span>
-              <p class="font-bold text-sm">On-Time Delivery</p>
-            </div>
-            <div class="bg-white p-8 rounded-[2rem] shadow-sm col-span-2 flex items-center gap-6">
-              <div class="w-12 h-12 bg-surface-container rounded-full flex items-center justify-center">
-                <span class="material-symbols-outlined text-primary">verified_user</span>
-              </div>
-              <div>
-                <p class="font-bold">Say Goodbye to Customs Delays</p>
-                <p class="text-xs text-on-surface-variant">Legal expertise in all customs procedures</p>
-              </div>
-            </div>
-          </div>
-        </div>
+      <div class="mt-2 flex flex-wrap gap-3">
+        <a href="#services" class="rounded-control bg-white px-5 py-3 font-bold text-royal shadow-md transition hover:bg-tint"><span class="ar">اكتشف خدماتنا</span><span class="en">Explore our services</span></a>
+        <a data-wa="main" href="#" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-2 rounded-control border border-white/40 px-5 py-3 font-bold text-white transition hover:bg-white/10">
+          <svg class="size-5" aria-hidden="true"><use href="#i-wa"/></svg><span class="ar">تواصل عبر واتساب</span><span class="en">Chat on WhatsApp</span>
+        </a>
       </div>
-    </section>
+    </div>
 
-    <!-- Process Steps -->
-    <section class="py-24 px-6 bg-white">
-      <div class="max-w-7xl mx-auto">
-        <h2 class="text-3xl font-extrabold text-center mb-20">Your Shipment Journey at a Glance</h2>
-        <div class="grid grid-cols-1 md:grid-cols-4 gap-12 relative">
-          <div class="hidden md:block absolute top-10 left-0 w-full h-[2px] bg-surface-container-high z-0"></div>
-          <div class="relative z-10 flex flex-col items-center text-center">
-            <div class="w-20 h-20 kinetic-gradient text-white rounded-full flex items-center justify-center mb-6 shadow-xl shadow-blue-500/20">
-              <span class="material-symbols-outlined text-3xl">ads_click</span>
-            </div>
-            <h4 class="font-bold text-lg mb-2">1. Request Service</h4>
-            <p class="text-xs text-on-surface-variant">Contact us and specify your destination</p>
-          </div>
-          <div class="relative z-10 flex flex-col items-center text-center">
-            <div class="w-20 h-20 bg-white text-primary border-4 border-surface-container rounded-full flex items-center justify-center mb-6">
-              <span class="material-symbols-outlined text-3xl">package_2</span>
-            </div>
-            <h4 class="font-bold text-lg mb-2">2. We Collect</h4>
-            <p class="text-xs text-on-surface-variant">Our agent arrives at your doorstep</p>
-          </div>
-          <div class="relative z-10 flex flex-col items-center text-center">
-            <div class="w-20 h-20 bg-white text-primary border-4 border-surface-container rounded-full flex items-center justify-center mb-6">
-              <span class="material-symbols-outlined text-3xl">track_changes</span>
-            </div>
-            <h4 class="font-bold text-lg mb-2">3. Ship & Track</h4>
-            <p class="text-xs text-on-surface-variant">Monitor your shipment in real-time</p>
-          </div>
-          <div class="relative z-10 flex flex-col items-center text-center">
-            <div class="w-20 h-20 bg-tertiary-container text-white rounded-full flex items-center justify-center mb-6 shadow-lg shadow-tertiary-container/20">
-              <span class="material-symbols-outlined text-3xl">task_alt</span>
-            </div>
-            <h4 class="font-bold text-lg mb-2">4. Delivery</h4>
-            <p class="text-xs text-on-surface-variant">Your shipment arrives safe and sound</p>
-          </div>
-        </div>
-      </div>
-    </section>
+    <!-- hero visual: static brand composition (phase 3 swaps in the three.js scene; this stays as its fallback) -->
+    <div id="hero-stage" class="relative mx-auto aspect-square w-full max-w-[460px]" aria-hidden="true">
+      <svg viewBox="0 0 460 460" class="hero-art size-full overflow-visible">
+        <defs>
+          <path id="arc-cn" d="M440 70 Q 330 60 194 179"/>
+          <path id="arc-tr" d="M30 60 Q 120 150 194 179"/>
+          <path id="arc-ae" d="M430 420 Q 330 400 194 179"/>
+        </defs>
+        <!-- routes: wave = movement -->
+        <g fill="none" stroke="#fff" stroke-width="1.6" stroke-dasharray="3 7" stroke-linecap="round" opacity=".55">
+          <use href="#arc-cn"/><use href="#arc-tr"/><use href="#arc-ae"/>
+        </g>
+        <g class="route-packets" fill="#fff">
+          <path d="M-6 -6 8 0 -6 6z"><animateMotion dur="5s" repeatCount="indefinite" rotate="auto"><mpath href="#arc-cn"/></animateMotion></path>
+          <path d="M-6 -6 8 0 -6 6z"><animateMotion dur="6s" begin="-2s" repeatCount="indefinite" rotate="auto"><mpath href="#arc-tr"/></animateMotion></path>
+          <path d="M-6 -6 8 0 -6 6z"><animateMotion dur="5.5s" begin="-4s" repeatCount="indefinite" rotate="auto"><mpath href="#arc-ae"/></animateMotion></path>
+        </g>
+        <!-- origins: country outlines (China, Türkiye, UAE) from tools/make-country-outlines.mjs -->
+        <g fill="#fff" fill-opacity=".14" stroke="#fff" stroke-width="1.6" stroke-linejoin="round"><polygon points="444.2,91.2 442.8,90.6 442.9,89.5 441.2,88.7 439.7,89.8 437.2,89.9 437.3,91.7 436.6,90.9 435.5,91.2 434.4,90.3 434.8,89.2 434.1,88.9 434.1,87.6 432.7,87.9 432.9,86.0 433.8,85.2 433.8,82.9 432.8,81.6 431.2,81.7 431.5,81.2 431.0,80.3 430.2,80.8 429.4,80.5 426.4,82.6 424.1,81.9 423.0,83.2 422.7,82.1 419.8,82.4 415.4,79.1 414.3,79.5 411.7,77.7 411.3,76.1 412.3,76.1 411.9,73.6 410.9,72.0 408.9,71.5 408.5,70.4 406.9,69.7 407.7,69.4 407.4,67.9 406.2,67.7 406.0,66.5 407.4,65.1 409.0,65.2 409.7,64.3 411.0,64.3 413.4,62.9 414.0,61.4 413.6,59.3 413.0,59.0 415.0,58.4 415.9,58.7 416.5,55.9 419.2,56.0 419.4,54.3 421.0,53.2 421.8,53.1 422.0,54.0 424.6,55.2 425.4,56.7 425.2,58.6 430.2,59.8 431.3,62.0 437.0,62.2 440.9,63.5 442.9,62.6 445.8,62.4 448.6,60.6 448.0,59.7 448.6,58.8 450.5,59.2 454.8,56.7 457.4,56.5 455.9,54.7 453.0,55.1 452.6,54.5 453.9,52.2 455.2,52.6 456.8,51.9 458.4,49.1 457.7,48.1 461.3,47.0 463.9,47.8 466.0,52.2 469.3,53.5 469.8,55.1 473.5,54.2 474.0,55.1 472.2,58.7 470.8,58.4 469.8,59.1 470.1,61.1 469.3,62.2 468.6,61.6 468.4,62.4 466.6,63.0 466.7,63.8 465.1,63.4 462.3,65.9 458.9,67.5 460.1,65.0 459.6,64.4 456.5,66.9 455.1,66.9 455.0,67.9 456.4,68.4 456.6,69.6 458.4,68.7 460.6,69.3 460.2,70.1 457.8,71.0 456.7,72.9 457.9,73.6 458.5,75.8 459.6,76.9 457.6,76.9 458.4,76.8 459.6,78.1 457.8,79.2 459.9,79.7 459.3,80.2 459.8,80.2 459.2,80.7 459.4,81.9 458.4,82.3 457.6,84.1 457.1,83.9 457.5,84.6 456.6,84.9 457.2,85.9 455.2,87.1 453.7,89.2 450.9,89.9 450.4,89.0 450.4,90.2 446.9,91.5 446.9,92.9 446.4,92.8 446.0,91.0 445.5,91.4 444.8,90.7"/><polygon points="48.1,50.2 51.0,50.5 51.9,50.0 54.4,52.4 54.6,55.5 56.7,56.0 58.0,57.3 57.3,56.9 56.7,58.2 55.6,58.3 56.5,62.2 56.9,62.4 56.2,64.0 57.2,64.6 57.3,65.8 57.9,66.4 56.4,67.5 55.9,66.3 54.6,66.6 51.9,66.0 50.9,67.0 50.2,66.3 48.1,67.1 45.7,67.1 41.7,68.7 39.9,68.6 38.2,67.8 35.9,68.8 33.6,68.2 33.5,70.4 32.7,70.6 32.0,71.9 31.3,71.6 31.1,70.1 32.2,68.8 31.8,67.8 29.8,69.1 27.7,68.2 24.7,70.6 22.0,71.1 17.7,68.2 15.6,68.0 15.0,70.2 12.8,70.7 11.4,70.1 10.6,68.5 8.6,68.2 7.8,68.8 8.0,68.4 6.1,68.6 7.7,68.1 8.4,67.3 5.5,67.6 5.6,67.0 6.3,66.8 4.9,64.9 5.4,64.7 5.4,63.7 2.6,62.6 3.0,61.2 3.7,62.4 5.1,61.9 4.4,61.8 4.0,60.9 4.7,60.2 4.2,59.9 3.8,58.7 4.4,57.7 2.1,58.0 2.3,56.0 3.9,54.4 5.6,54.2 6.9,54.7 7.3,54.0 7.6,54.6 10.7,54.5 10.1,53.9 10.6,53.6 13.2,53.1 11.0,52.4 11.1,51.3 17.4,51.7 20.6,49.4 23.5,48.3 27.9,48.5 28.7,48.1 29.5,49.4 31.8,49.5 32.8,51.1 33.9,50.8 34.8,51.4 38.7,52.4 41.9,51.7 44.4,52.3"/><polygon points="449.3,408.1 449.8,408.9 450.0,414.2 447.3,416.4 446.5,415.3 446.9,414.9 446.8,414.5 445.7,414.5 445.1,415.2 444.9,418.7 445.2,420.0 444.8,420.9 446.2,421.2 446.7,422.6 443.0,423.2 442.4,423.7 442.9,424.8 440.1,431.9 440.0,434.9 439.5,435.6 418.2,432.8 410.0,422.0 410.3,420.1 410.8,420.9 411.6,420.8 411.9,422.4 412.8,423.3 415.6,423.2 419.0,421.7 429.3,422.4 433.5,420.6 435.6,416.6 439.3,413.7 442.8,409.5 446.3,406.8 447.4,404.4 448.1,404.5 448.0,407.8 448.8,408.3"/></g>
+        <!-- the official icon (triangle + t), routes land on the triangle's tip -->
+        <g transform="translate(118 112) scale(3.1)">
+          <path d="M4.17,41.40C3.48,41.10 2.42,40.12 2.03,39.42C1.77,38.96 1.75,37.44 1.70,22.12C1.67,10.38 1.71,5.12 1.84,4.64C2.06,3.81 3.19,2.55 4.08,2.15C4.98,1.74 6.18,1.75 7.01,2.17C7.62,2.48 10.27,5.11 14.42,9.51C15.34,10.48 17.73,13.02 19.75,15.15C24.08,19.74 24.38,20.15 24.47,21.60C24.570,23.16 24.25,23.65 20.88,27.18C19.25,28.88 17.47,30.75 16.92,31.34C12.99,35.60 7.51,41.09 6.92,41.36C6.11,41.72 4.96,41.74 4.17,41.40Z" fill="#fff"/>
+          <path d="M43.33,68.94C43.29,68.90 42.30,68.71 41.13,68.51C37.74,67.95 35.53,67.01 32.96,65.05C29.29,62.24 26.95,58.02 26.22,52.92C25.88,50.57 25.69,32.63 25.99,31.52C26.23,30.66 27.29,29.35 30.10,26.50C32.52,24.03 33.16,23.02 33.17,21.68C33.17,20.47 32.60,19.60 30.18,17.08C27.16,13.94 26.21,12.78 25.99,11.97C25.88,11.55 25.830,9.99 25.86,7.83C25.92,4.39 25.92,4.36 26.33,3.92L26.75,3.48L30.92,3.53C35.71,3.59 36.02,3.67 37.31,5.07C38.79,6.69 38.91,7.17 38.96,11.83C38.99,14.08 39.04,16.08 39.09,16.29C39.25,17.00 39.69,17.08 43.83,17.17L47.75,17.25L48.63,17.74C49.77,18.37 50.91,19.60 51.47,20.80C51.87,21.66 51.91,21.94 51.91,23.70C51.92,26.64 52.46,26.40 45.50,26.47L39.85,26.52L39.42,27.02L39.00,27.53L39.00,38.45C39.00,48.86 39.02,49.45 39.35,51.14C39.55,52.15 39.89,53.27 40.14,53.75C40.72,54.83 42.19,56.29 43.34,56.92C44.23,57.41 44.30,57.42 46.67,57.42C48.99,57.42 49.12,57.40 50.06,56.94C50.61,56.67 51.51,56.00 52.08,55.44C53.14,54.40 53.33,53.98 54.26,50.83C54.33,50.60 54.43,47.03 54.48,42.89L54.58,35.36L55.00,34.92L55.42,34.47L59.25,34.53C62.61,34.58 63.15,34.62 63.67,34.90C64.79,35.50 65.64,36.33 66.11,37.29L66.58,38.25L66.63,43.24C66.74,53.61 66.13,56.68 63.08,61.27C61.63,63.44 60.53,64.50 58.20,65.95C54.65,68.16 52.03,68.85 46.75,68.96C44.91,68.99 43.38,68.99 43.33,68.94Z" fill="#fff" opacity=".92"/>
+        </g>
+        <!-- kuwait beacon -->
+        <circle cx="194" cy="179" r="7" fill="#fff" stroke="#0019a7" stroke-width="3"/>
+        <circle cx="194" cy="179" r="10" fill="none" stroke="#fff" stroke-width="2" class="beacon"/>
+        <!-- core shapes floating (people, places, possibilities, connection) -->
+        <g fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" opacity=".8">
+          <circle class="float" cx="88" cy="300" r="16"/>
+          <rect class="float [animation-delay:-2s]" x="360" y="250" width="28" height="28" rx="2"/>
+          <path class="float [animation-delay:-4s]" d="M352 172v26M339 185h26"/>
+          <path class="float [animation-delay:-1s]" d="M150 392l18 18M168 392l-18 18"/>
+          <path class="float [animation-delay:-3s]" d="M60 200q6-10 12 0t12 0 12 0"/>
+        </g>
+      </svg>
+    </div>
+  </div>
+</section>
 
-    <!-- SME Focused Section -->
-    <section class="py-24 px-6 kinetic-gradient overflow-hidden relative">
-      <div class="absolute inset-0 opacity-10">
-        <img class="w-full h-full object-cover" alt="Modern high-tech warehouse interior" src="https://lh3.googleusercontent.com/aida-public/AB6AXuC1Iq8D1OQc5SKiyGbISvgoqmqb3Utd7W-K5CBxzsG-AVv2BBMsBEG5IlBd_Ea8jI7TUKVFeyBa-D9umnkxMfg81SWt6kaGefHpjoeZ6w5YPSru3iHVHQfqaQ2NwU_0GyggWynwze1rsbCWgM2h_vxiDWZMZcmoi9WwcPvMXLRYDygbnn7oFMIEbaFr3p7QhQswS29kUDgO_B9qu7mGE_EC5UTUPH4Ee3fcDblrmXFNEnQg1HrMJDPz1jw_VnCCM6ijUZv9TSGpBg">
-      </div>
-      <div class="max-w-7xl mx-auto flex flex-col md:flex-row items-center gap-16 relative z-10">
-        <div class="flex-1 text-white">
-          <span class="inline-block px-4 py-1 bg-white/20 rounded-full text-xs font-bold mb-6">Business Solutions</span>
-          <h2 class="text-5xl font-black mb-8 leading-tight">For Business Owners & E-Commerce</h2>
-          <p class="text-white/90 text-xl mb-10 leading-relaxed">We offer special rates and regular shipping contracts tailored to your business volume. We help you grow through professional logistics that handle storage and delivery for you.</p>
-          <button class="bg-white text-primary px-10 py-5 rounded-2xl font-black text-lg hover:bg-gray-50 transition-all shadow-xl">Get a Custom Quote</button>
-        </div>
-        <div class="flex-1 relative">
-          <img class="rounded-[3rem] shadow-3xl border-8 border-white/10" alt="Logistics professional holding a box" src="https://lh3.googleusercontent.com/aida-public/AB6AXuBKaHzJHo8z9PdSK3mNTQ6hf0v_B1K0YngkgziSUMbCZ-AuXqoMvvXBVWFbND0VuAnyV9s6N_7ASBtmJdZrHqwaZt_XbRDfOzsjSy71Ox-1SYzdIgM0f-WzW_88UZliqB6aWHmvUdIFTV7E6LM-OkGRDf7CfOsQkC3RAuw0auXDYwnhkXBVoGUGYAoXJw2wtDvXz0oh5yR-917_oJnUruImVD-0mdfWxgrlGbWlK1dCNnOrFHBoRtS-8ulUkUp2IlvGfljUuSClQA">
-        </div>
-      </div>
-    </section>
+<!-- ============ proof strip ============ -->
+<div class="relative z-10 mx-auto -mt-16 max-w-6xl px-4 sm:px-6">
+  <dl class="grid grid-cols-2 overflow-hidden rounded-card border border-line bg-white shadow-md md:grid-cols-4">
+    <div class="border-line p-5 text-center md:border-e" data-reveal><dt class="text-sm text-slate"><span class="ar">منذ</span><span class="en">Since</span></dt><dd class="ltr text-h1 font-black text-royal" data-n="2012" data-from="1990">2012</dd></div>
+    <div class="border-line p-5 text-center md:border-e" data-reveal style="--d:.08s"><dt class="text-sm text-slate"><span class="ar">ناقل</span><span class="en">Carriers</span></dt><dd class="ltr text-h1 font-black text-royal" data-n="10" data-pre="+">+10</dd></div>
+    <div class="border-t border-line p-5 text-center md:border-t-0 md:border-e" data-reveal style="--d:.16s"><dt class="text-sm text-slate"><span class="ar">شحنة</span><span class="en">Shipments</span></dt><dd class="ltr text-h1 font-black text-royal" data-n="860000" data-pre="+">+860,000</dd></div>
+    <div class="border-t border-line p-5 text-center md:border-t-0" data-reveal style="--d:.24s"><dt class="text-sm text-slate"><span class="ar">خدمة عملاء</span><span class="en">Customer service</span></dt><dd class="ltr text-h1 font-black text-royal">24/7</dd></div>
+  </dl>
+</div>
 
-    <!-- Global Map Section -->
-    <section class="py-24 px-6 text-center">
-      <h2 class="text-4xl font-extrabold mb-4">Our Global Reach</h2>
-      <p class="text-on-surface-variant mb-16">We cover the entire world, from Kuwait to the farthest continents</p>
-      <div class="max-w-5xl mx-auto bg-surface-container p-4 rounded-[3rem] shadow-inner">
-        <img class="w-full h-[400px] object-cover rounded-[2.5rem] grayscale hover:grayscale-0 transition-all duration-700" alt="World map with global shipping network" src="https://lh3.googleusercontent.com/aida-public/AB6AXuDbGhra_cvn3RyIBSut-8DQLZvU22V33vtnAWa-xzUEUm9Me2ONJCXh31vWjRsH-2LJZOSrV36KSU5gsnRU_i9ZYBvY97KyFocF1Kh-0-S8ZcaVJBaBf2j2V6JZJBkISR58HHfPwb3VOWycezH8wP59g_tO2xdq_QHAxUtS4CBDekvsuWdBfIx3K8V70YE-2hUbEJymiebI_dfHAAqq9hLWIqgUfs5R2Ngzo8G3neWxiO0rrIS41zdrTPQ2myGr8UB-t0RpmRX7Bg">
-      </div>
-    </section>
-
-    <!-- Seasonal Campaign -->
-    <section class="py-12 px-6">
-      <div class="max-w-7xl mx-auto bg-tertiary-container/10 border-2 border-tertiary-container/30 p-10 rounded-[3rem] relative overflow-hidden">
-        <div class="relative z-10 flex flex-col md:flex-row justify-between items-center gap-8">
-          <div>
-            <h3 class="text-3xl font-black text-on-surface mb-2">Special Seasonal Offers</h3>
-            <p class="text-on-surface-variant">Exclusive discounts up to 20% on perfume and food product shipping</p>
-          </div>
-          <button class="kinetic-gradient text-white px-8 py-4 rounded-2xl font-bold shadow-lg shadow-blue-500/20">Claim Your Offer</button>
+<!-- ============ about + KPC ============ -->
+<section id="about" class="doodle">
+  <div class="mx-auto grid max-w-6xl items-center gap-10 px-4 py-20 sm:px-6 md:grid-cols-2">
+    <div data-reveal>
+      <p class="eyebrow"><span class="ar tracking-normal">من نحن</span><span class="en">About us</span></p>
+      <h2 class="mt-2 text-h1 font-extrabold text-ink"><span class="ar">شركة كويتية رائدة في مجال الشحن</span><span class="en">A leading Kuwaiti company in shipping</span></h2>
+      <p class="mt-4 leading-relaxed text-slate"><span class="ar">شركة الهدف المتحد التجارية شركة كويتية رائدة في مجال الشحن السريع والجوي والبري والبحري والتخليص الجمركي منذ عام 2012، تضم فريقًا خبيرًا في اختيار أنسب خيار شحن لكل شحنة حسب الوزن والحجم والوجهة، وتوفر خدمة عملاء على مدار الساعة.</span><span class="en">Target Logistics Trading Co. is a leading Kuwaiti company in express, air, land and sea shipping and customs clearance since 2012. Its experienced team selects the best shipping option for every shipment by weight, size and destination, with customer service around the clock.</span></p>
+      <p class="mt-6 font-extrabold text-royal"><span class="ar">خبرة لا تضاهى</span><span class="en">Expertise that delivers.</span></p>
+    </div>
+    <figure class="relative rounded-panel bg-white p-6 shadow-lg ring-2 ring-royal sm:p-8" data-reveal style="--d:.1s">
+      <span class="inline-flex items-center gap-2 rounded-chip bg-royal px-3 py-1 text-xs font-extrabold text-white">
+        <svg viewBox="0 0 24 24" class="size-4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l8 3v6c0 4.5-3.2 8-8 9.5C7.2 20 4 16.5 4 12V6z"/><path d="m8.5 12 2.5 2.5 4.5-5"/></svg>
+        <span class="ar">شريك موثوق</span><span class="en">Trusted partner</span>
+      </span>
+      <div class="mt-6 grid items-center gap-6 sm:grid-cols-[minmax(0,230px)_1fr]">
+        <div class="grid place-items-center rounded-card bg-white p-3 ring-1 ring-line">
+          <img src="/landing/logos/kpc-480.webp" srcset="/landing/logos/kpc-240.webp 240w, /landing/logos/kpc-480.webp 480w" sizes="(min-width: 640px) 230px, 260px" alt="مؤسسة البترول الكويتية – Kuwait Petroleum Corporation" width="230" height="200" decoding="async" class="h-auto w-full max-w-[260px]">
         </div>
+        <figcaption>
+          <b class="block text-h2 text-ink"><span class="ar">الناقل الرسمي لخدمات الشحن والبريد السريع لمؤسسة البترول الكويتية</span><span class="en">Official carrier for shipping and express mail to Kuwait Petroleum Corporation</span></b>
+          <span class="mt-2 block text-sm text-slate"><span class="ar">نخدم المؤسسة وشركاتها التابعة بموجب عقد رسمي.</span><span class="en">We serve the corporation and its subsidiaries under a formal contract.</span></span>
+        </figcaption>
       </div>
-    </section>
+    </figure>
+  </div>
+</section>
 
-    <!-- Final CTA & Form -->
-    <section class="py-24 px-6 bg-surface-container-high">
-      <div class="max-w-4xl mx-auto text-center">
-        <h2 class="text-4xl font-extrabold mb-12">Ready to Start Shipping?</h2>
-        <div class="bg-white p-8 md:p-12 rounded-[3rem] shadow-2xl">
-          <form class="grid grid-cols-1 md:grid-cols-2 gap-6 text-left">
-            <div class="flex flex-col gap-2">
-              <label class="text-sm font-bold">Full Name</label>
-              <input class="bg-surface-container-low border-0 rounded-2xl p-4 focus:ring-2 focus:ring-primary" type="text" placeholder="John Doe">
-            </div>
-            <div class="flex flex-col gap-2">
-              <label class="text-sm font-bold">Phone Number</label>
-              <input class="bg-surface-container-low border-0 rounded-2xl p-4 focus:ring-2 focus:ring-primary" type="tel" placeholder="+965 XXXX XXXX">
-            </div>
-            <div class="md:col-span-2 flex flex-col gap-2">
-              <label class="text-sm font-bold">Shipment Details (Optional)</label>
-              <textarea class="bg-surface-container-low border-0 rounded-2xl p-4 focus:ring-2 focus:ring-primary h-32" placeholder="Tell us about your shipment..."></textarea>
-            </div>
-            <button class="md:col-span-2 kinetic-gradient text-white py-5 rounded-2xl font-black text-xl shadow-xl shadow-blue-500/20 hover:scale-[1.01] active:scale-[0.99] transition-transform">Submit Request - We'll Call You</button>
-          </form>
-        </div>
-      </div>
-    </section>
-
-    <!-- Footer -->
-    <footer class="w-full bg-white">
-      <div class="max-w-7xl mx-auto px-8 py-12 grid grid-cols-1 md:grid-cols-4 gap-8">
-        <div class="md:col-span-1">
-          <div class="mb-4">
-            <img src="/images/target-logo.png" alt="Target Logistics" class="h-7 w-auto object-contain" />
-          </div>
-          <p class="font-manrope text-sm text-on-surface-variant">Copyright 2026 Target Logistics. GCC Global Reach.</p>
-        </div>
-        <div>
-          <h4 class="font-bold mb-4">Services</h4>
-          <ul class="space-y-2 text-sm text-on-surface-variant">
-            <li><a class="hover:text-primary transition-colors" href="#">Domestic Shipping</a></li>
-            <li><a class="hover:text-primary transition-colors" href="#">International Freight</a></li>
+<!-- ============ services (bento, one core shape each) ============ -->
+<section id="services" class="bg-white">
+  <div class="mx-auto max-w-6xl px-4 py-20 sm:px-6">
+    <div class="max-w-2xl" data-reveal>
+      <p class="eyebrow"><span class="ar tracking-normal">خدماتنا</span><span class="en">Services</span></p>
+      <h2 class="mt-2 text-h1 font-extrabold text-ink"><span class="ar">كل ما تحتاجه شحنتك في مكان واحد</span><span class="en">Everything your shipment needs, in one place</span></h2>
+    </div>
+    <div class="mt-10 grid gap-4 md:grid-cols-3 md:grid-rows-[auto_auto]">
+      <!-- big tile: direction -->
+      <article class="triangle-cluster group relative overflow-hidden rounded-panel p-8 text-white md:row-span-2 [--cluster-size:110px]" data-reveal>
+        <div class="absolute inset-0 -z-[1] bg-gradient-to-t from-royal via-royal/80 to-transparent"></div>
+        <svg viewBox="0 0 24 24" class="size-12 fill-none stroke-white" stroke-width="1.8" stroke-linejoin="round"><path d="M12 4.5 20 18.5H4z"/></svg>
+        <h3 class="mt-24 text-h1 font-extrabold md:mt-40"><span class="ar">الشحن الجوي والسريع</span><span class="en">Air &amp; express freight</span></h3>
+        <p class="mt-3 text-white/85"><span class="ar">شحن سريع دولي ومحلي جوًا وبحرًا وبرًا بحلول تناسب كل وزن وميعاد.</span><span class="en">International and local express by air, sea and land for every weight and deadline.</span></p>
+      </article>
+      <article class="rounded-card border border-line bg-surface p-6 transition hover:-translate-y-1 hover:shadow-md" data-reveal style="--d:.06s">
+        <svg viewBox="0 0 24 24" class="size-9 fill-none stroke-royal" stroke-width="1.8" stroke-linecap="round"><path d="m6 6 12 12M18 6 6 18"/></svg>
+        <h3 class="mt-4 text-h2 font-bold text-ink"><span class="ar">التخليص الجمركي</span><span class="en">Customs clearance</span></h3>
+        <p class="mt-1 text-sm text-slate"><span class="ar">إنهاء الإجراءات الجمركية بدقة وسرعة وفق الأنظمة المعمول بها في الكويت.</span><span class="en">Accurate, fast clearance in line with Kuwait’s regulations.</span></p>
+      </article>
+      <article class="rounded-card border border-line bg-surface p-6 transition hover:-translate-y-1 hover:shadow-md" data-reveal style="--d:.12s">
+        <svg viewBox="0 0 24 24" class="size-9 fill-none stroke-royal" stroke-width="1.8" stroke-linecap="round"><path d="M12 4v16M4 12h16"/></svg>
+        <h3 class="mt-4 text-h2 font-bold text-ink"><span class="ar">الربط الإلكتروني (API)</span><span class="en">Electronic integration (API)</span></h3>
+        <p class="mt-1 text-sm text-slate"><span class="ar">ربط إلكتروني مع المتاجر والتطبيقات لإنشاء الشحنات وتتبعها تلقائيًا من نظامك.</span><span class="en">Connect your online store or app to create and track shipments automatically.</span></p>
+      </article>
+      <article class="rounded-card border border-line bg-surface p-6 transition hover:-translate-y-1 hover:shadow-md" data-reveal style="--d:.06s">
+        <svg viewBox="0 0 24 24" class="size-9 fill-none stroke-royal" stroke-width="1.8"><circle cx="12" cy="12" r="7.5"/></svg>
+        <h3 class="mt-4 text-h2 font-bold text-ink"><span class="ar">شحن العطور</span><span class="en">Perfume shipping</span></h3>
+        <p class="mt-1 text-sm text-slate"><span class="ar">تخصص في شحن العطور بترخيص معتمد من الهيئة العامة للطيران المدني – الكويت و IATA، وتغليف احترافي عالي المستوى.</span><span class="en">A specialty backed by approval from Kuwait’s Directorate General of Civil Aviation and IATA, with professional-grade packaging.</span></p>
+      </article>
+      <article class="rounded-card border border-line bg-surface p-6 transition hover:-translate-y-1 hover:shadow-md" data-reveal style="--d:.12s">
+        <svg viewBox="0 0 24 24" class="size-9 fill-none stroke-royal" stroke-width="1.8"><rect x="5" y="5" width="14" height="14"/></svg>
+        <h3 class="mt-4 text-h2 font-bold text-ink"><span class="ar">التخزين والتحصيل وإدارة المخزون</span><span class="en">Storage, COD &amp; fulfilment</span></h3>
+        <p class="mt-1 text-sm text-slate"><span class="ar">خدمات تخزين وتحصيل (COD) وإدارة المخزون وتوريد للمتاجر وأصحاب الأعمال.</span><span class="en">Storage, cash-on-delivery collection, fulfilment and sourcing for online sellers and businesses.</span></p>
+      </article>
+      <article class="rounded-card border border-line bg-surface p-6 transition hover:-translate-y-1 hover:shadow-md md:col-span-3" data-reveal>
+        <div class="grid gap-4 md:grid-cols-[auto_1fr_1fr] md:items-center md:gap-8">
+          <svg viewBox="0 0 24 24" class="size-9 fill-none stroke-royal" stroke-width="1.8" stroke-linecap="round"><path d="M2.5 12q2.4-4 4.75 0t4.75 0 4.75 0 4.75 0"/></svg>
+          <h3 class="text-h2 font-bold text-ink"><span class="ar">مشتريات وشحن الطلبة</span><span class="en">Purchasing &amp; student shipping</span></h3>
+          <ul class="space-y-1 text-sm text-slate">
+            <li><span class="ar">شحن أغراض الطلبة من وإلى الخارج</span><span class="en">Shipping students’ belongings to and from abroad</span></li>
+            <li><span class="ar">قسم المشتريات لمواطني دول الخليج من الكويت</span><span class="en">Purchasing desk for Gulf citizens buying from Kuwait</span></li>
           </ul>
         </div>
-        <div>
-          <h4 class="font-bold mb-4">Support</h4>
-          <ul class="space-y-2 text-sm text-on-surface-variant">
-            <li><a class="hover:text-primary transition-colors" href="#">Tracking</a></li>
-            <li><a class="hover:text-primary transition-colors" href="#">Sustainability</a></li>
-          </ul>
-        </div>
-        <div>
-          <h4 class="font-bold mb-4">Connect</h4>
-          <div class="flex gap-4">
-            <span class="material-symbols-outlined text-on-surface-variant hover:text-primary transition-colors cursor-pointer">share</span>
-            <span class="material-symbols-outlined text-on-surface-variant hover:text-primary transition-colors cursor-pointer">mail</span>
-          </div>
+      </article>
+    </div>
+  </div>
+</section>
+
+<!-- ============ incoming ============ -->
+<section id="incoming" class="doodle">
+  <div class="mx-auto grid max-w-6xl gap-10 px-4 py-20 sm:px-6 md:grid-cols-[1fr_1.1fr] md:items-center">
+    <div data-reveal>
+      <p class="eyebrow"><span class="ar tracking-normal">قسم الشحنات الواردة</span><span class="en">Incoming shipments</span></p>
+      <h2 class="mt-2 text-h1 font-extrabold text-ink"><span class="ar">من بلد المنشأ حتى باب البيت</span><span class="en">From the country of origin to your door</span></h2>
+      <p class="mt-4 text-slate"><span class="ar">شحنة واحدة أو عدة شحنات أو حاويات كاملة، نستلم بضاعتك من الصين وتركيا والإمارات ومن كل دول العالم.</span><span class="en">A single shipment, several shipments or full containers, we receive your goods from China, Türkiye and the UAE and from every country in the world.</span></p>
+      <p class="mt-3 text-slate"><span class="ar">لدينا مكاتب وفريق يستلم ويجهّز ويتابع بدقة واحترافية، ويختار لك المسار المناسب حسب المنشأ والوزن والحجم ومحتويات الشحنة، حتى باب البيت أو الاستلام من مخازن الشركة.</span><span class="en">Our offices and team receive, prepare and follow up with precision, and choose the right route by origin, weight, size and contents, to your door or for pick-up from our warehouses.</span></p>
+    </div>
+    <div class="rounded-panel border border-line bg-white p-6 shadow-md sm:p-8" data-reveal style="--d:.1s">
+      <ul id="origins" class="grid grid-cols-2 gap-3 sm:grid-cols-4">
+        <li><button type="button" data-origin="cn" class="w-full rounded-card border border-line bg-surface px-3 py-4 font-bold text-ink transition hover:border-royal hover:bg-tint aria-pressed:border-royal aria-pressed:bg-royal aria-pressed:text-white"><span class="ar">الصين</span><span class="en">China</span></button></li>
+        <li><button type="button" data-origin="tr" class="w-full rounded-card border border-line bg-surface px-3 py-4 font-bold text-ink transition hover:border-royal hover:bg-tint aria-pressed:border-royal aria-pressed:bg-royal aria-pressed:text-white"><span class="ar">تركيا</span><span class="en">Türkiye</span></button></li>
+        <li><button type="button" data-origin="ae" class="w-full rounded-card border border-line bg-surface px-3 py-4 font-bold text-ink transition hover:border-royal hover:bg-tint aria-pressed:border-royal aria-pressed:bg-royal aria-pressed:text-white"><span class="ar">الإمارات</span><span class="en">UAE</span></button></li>
+        <li><button type="button" data-origin="all" class="w-full rounded-card border border-line bg-surface px-3 py-4 font-bold text-ink transition hover:border-royal hover:bg-tint aria-pressed:border-royal aria-pressed:bg-royal aria-pressed:text-white"><span class="ar">كل العالم</span><span class="en">Worldwide</span></button></li>
+      </ul>
+      <p class="mt-5 flex items-center gap-2 rounded-control bg-tint px-4 py-3 text-sm font-bold text-royal">
+        <svg viewBox="0 0 24 24" class="size-5 shrink-0" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="5" y="5" width="14" height="14"/></svg>
+        <span class="ar">استلام العينات متاح</span><span class="en">Samples receiving available</span>
+      </p>
+      <div class="mt-6 border-t border-line pt-6">
+        <p class="font-bold text-ink"><span class="ar">للتواصل مع قسم الوارد:</span><span class="en">Incoming desk:</span> <a data-tel="incoming" class="ltr text-royal" href="#"></a></p>
+        <div class="mt-4 flex flex-wrap gap-3">
+          <a data-wa="incoming" href="#" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-2 rounded-control bg-[#25D366] px-5 py-3 font-bold text-white transition hover:brightness-95"><svg class="size-5" aria-hidden="true"><use href="#i-wa"/></svg><span class="ar">واتساب</span><span class="en">WhatsApp</span></a>
+          <a data-tel="incoming" data-keep-text href="#" class="inline-flex items-center gap-2 rounded-control border border-line px-5 py-3 font-bold text-royal transition hover:bg-tint"><svg class="size-5" aria-hidden="true"><use href="#i-phone"/></svg><span class="ar">اتصال</span><span class="en">Call</span></a>
         </div>
       </div>
-    </footer>
+    </div>
+  </div>
+</section>
 
-    <!-- BottomNavBar -->
-    <div class="fixed bottom-0 left-0 w-full flex justify-around items-center px-4 pb-6 pt-3 bg-white/90 backdrop-blur-2xl z-50 rounded-t-3xl shadow-[0_-12px_32px_-4px_rgba(42,47,50,0.08)]">
-      <a class="flex flex-col items-center justify-center kinetic-gradient text-white rounded-xl py-3 px-8 w-full mx-2 animate-pulse-subtle shadow-lg shadow-blue-500/20" href="https://wa.me/96569095959">
-        <span class="material-symbols-outlined">chat</span>
-        <span class="font-manrope text-[10px] font-bold uppercase tracking-widest mt-1">WhatsApp</span>
-      </a>
-      <a class="flex flex-col items-center justify-center text-on-surface-variant py-3 w-full hover:text-primary transition-colors" href="tel:+96569095959">
-        <span class="material-symbols-outlined">phone_in_talk</span>
-        <span class="font-manrope text-[10px] font-bold uppercase tracking-widest mt-1">Call Now</span>
+<!-- ============ how it works ============ -->
+<section id="journey" class="bg-white">
+  <div class="mx-auto max-w-6xl px-4 py-20 sm:px-6">
+    <div class="max-w-2xl" data-reveal>
+      <p class="eyebrow"><span class="ar tracking-normal">كيف نعمل</span><span class="en">How it works</span></p>
+      <h2 class="mt-2 text-h1 font-extrabold text-ink"><span class="ar">رحلة شحنتك معنا خطوة بخطوة</span><span class="en">Your shipment’s journey, step by step</span></h2>
+    </div>
+    <div id="steps" class="relative mt-14">
+      <!-- the track (desktop): line + forward triangle head driven by scroll -->
+      <div class="absolute inset-x-[8%] top-6 hidden h-[3px] rounded-full bg-tint lg:block" aria-hidden="true">
+        <div class="track-fill h-full origin-[0_50%] scale-x-[var(--p,0)] rounded-full bg-royal rtl:origin-[100%_50%]"></div>
+        <svg viewBox="0 0 20 20" class="track-head absolute -top-[9px] -ms-[10px] size-5 fill-royal flip-rtl"><path d="M3 2 18 10 3 18z"/></svg>
+      </div>
+      <ol class="relative grid gap-7 before:absolute before:inset-y-3 before:start-6 before:w-[2px] before:bg-tint lg:grid-cols-6 lg:gap-4 lg:before:hidden">
+        <li class="relative grid grid-cols-[3rem_1fr] gap-x-4 lg:block lg:text-center" data-reveal><b class="relative row-span-2 grid size-12 place-items-center rounded-full border-2 border-royal bg-white text-royal lg:mx-auto">1</b><h3 class="self-end font-bold text-ink lg:mt-4"><span class="ar">الطلب</span><span class="en">Order</span></h3><p class="mt-1 text-sm text-slate"><span class="ar">نستلم طلبك عبر الاتصال أو واتساب أو البريد الإلكتروني أو الربط الإلكتروني أو مكاتب الشركة.</span><span class="en">By phone, WhatsApp, email, electronic integration or at our office.</span></p></li>
+        <li class="relative grid grid-cols-[3rem_1fr] gap-x-4 lg:block lg:text-center" data-reveal style="--d:.06s"><b class="relative row-span-2 grid size-12 place-items-center rounded-full border-2 border-royal bg-white text-royal lg:mx-auto">2</b><h3 class="self-end font-bold text-ink lg:mt-4"><span class="ar">نستلم شحنتك</span><span class="en">Collection</span></h3><p class="mt-1 text-sm text-slate"><span class="ar">نستلمها منك في الموعد والمكان المناسبين.</span><span class="en">Collected at a time and place that suit you.</span></p></li>
+        <li class="relative grid grid-cols-[3rem_1fr] gap-x-4 lg:block lg:text-center" data-reveal style="--d:.12s"><b class="relative row-span-2 grid size-12 place-items-center rounded-full border-2 border-royal bg-white text-royal lg:mx-auto">3</b><h3 class="self-end font-bold text-ink lg:mt-4"><span class="ar">تجهيز وفرز وتغليف</span><span class="en">Prepare &amp; pack</span></h3><p class="mt-1 text-sm text-slate"><span class="ar">نجهّز الطلب ونفرزه ونغلّفه بأمان حسب نوع الأغراض.</span><span class="en">Sorted and packed safely for the type of goods.</span></p></li>
+        <li class="relative grid grid-cols-[3rem_1fr] gap-x-4 lg:block lg:text-center" data-reveal style="--d:.18s"><b class="relative row-span-2 grid size-12 place-items-center rounded-full border-2 border-royal bg-white text-royal lg:mx-auto">4</b><h3 class="self-end font-bold text-ink lg:mt-4"><span class="ar">الشحن</span><span class="en">Shipping</span></h3><p class="mt-1 text-sm text-slate"><span class="ar">نشحنها مع الناقل الأسرع والأنسب لشحنتك.</span><span class="en">With the fastest, best-fit carrier.</span></p></li>
+        <li class="relative grid grid-cols-[3rem_1fr] gap-x-4 lg:block lg:text-center" data-reveal style="--d:.24s"><b class="relative row-span-2 grid size-12 place-items-center rounded-full border-2 border-royal bg-white text-royal lg:mx-auto">5</b><h3 class="self-end font-bold text-ink lg:mt-4"><span class="ar">التخليص الجمركي</span><span class="en">Customs</span></h3><p class="mt-1 text-sm text-slate"><span class="ar">ننهي الإجراءات الجمركية بدقة وسرعة.</span><span class="en">Formalities handled accurately and quickly.</span></p></li>
+        <li class="relative grid grid-cols-[3rem_1fr] gap-x-4 lg:block lg:text-center" data-reveal style="--d:.3s"><b class="relative row-span-2 grid size-12 place-items-center rounded-full bg-royal text-white lg:mx-auto">6</b><h3 class="self-end font-bold text-ink lg:mt-4"><span class="ar">الوصول والتتبع</span><span class="en">Arrival &amp; tracking</span></h3><p class="mt-1 text-sm text-slate"><span class="ar">تحديث لحظي لحين وصول شحنتك لوجهتها.</span><span class="en">Live updates until it arrives.</span></p></li>
+      </ol>
+    </div>
+  </div>
+</section>
+
+<!-- ============ partners ============ -->
+<section id="partners" class="doodle doodle-on-dark bg-royal text-white">
+  <div class="mx-auto max-w-6xl px-4 py-20 sm:px-6">
+    <div class="flex flex-wrap items-end justify-between gap-4" data-reveal>
+      <div class="max-w-2xl">
+        <p class="eyebrow !text-white/70"><span class="ar tracking-normal">شركاؤنا</span><span class="en">Partners</span></p>
+        <h2 class="mt-2 text-h1 font-extrabold"><span class="ar">شبكة ناقلين نثق بها</span><span class="en">A network of carriers we trust</span></h2>
+      </div>
+      <p class="max-w-sm text-white/80"><span class="ar">نختار لك أنسب ناقل لكل شحنة من بين شركائنا.</span><span class="en">We choose the best-fit carrier for each shipment.</span></p>
+    </div>
+    <ul id="partner-rail" class="mt-10 grid grid-cols-2 gap-3 sm:grid-cols-4">
+      <!-- filled from src/assets/partners by main.js; names kept here for no-JS and SEO -->
+      <li data-logo="dhl">DHL</li><li data-logo="aramex">Aramex</li><li data-logo="fedex">FedEx</li><li data-logo="smsa">SMSA Express</li>
+      <li data-logo="ote">OnTrac Express Kuwait</li><li data-logo="oteuae">OTE UAE</li><li data-logo="posta">Posta Plus</li><li data-logo="iw">IW Express</li>
+    </ul>
+  </div>
+</section>
+
+<!-- ============ video ============ -->
+<section id="video" class="bg-white">
+  <div class="mx-auto max-w-6xl px-4 py-20 sm:px-6">
+    <div class="max-w-2xl" data-reveal>
+      <p class="eyebrow"><span class="ar tracking-normal">فيديو الشركة</span><span class="en">Company video</span></p>
+      <h2 class="mt-2 text-h1 font-extrabold text-ink"><span class="ar">تعرّف على الهدف المتحد</span><span class="en">Get to know Target Logistics</span></h2>
+    </div>
+    <div class="mt-8 aspect-video overflow-hidden rounded-panel bg-ink shadow-lg" data-reveal>
+      <video id="vid" src="/landing/media/target-brand-film.mp4" poster="/landing/media/target-brand-film-poster.webp" muted loop playsinline controls controlslist="nodownload" preload="none" width="1280" height="720" class="size-full object-cover"></video>
+    </div>
+    <div class="mt-6 flex justify-center">
+      <a href="/landing/media/target-brand-film.mp4" download="Target-Logistics-Brand-Film.mp4" class="inline-flex items-center gap-2 rounded-control border border-line px-5 py-3 font-bold text-royal transition hover:bg-tint">
+        <svg viewBox="0 0 24 24" class="size-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11m0 0-4-4m4 4 4-4M5 20h14"/></svg>
+        <span class="ar">تحميل الفيديو</span><span class="en">Download video</span>
       </a>
     </div>
+  </div>
+</section>
+
+<!-- ============ contact ============ -->
+<section id="contact" class="doodle">
+  <div class="mx-auto max-w-6xl px-4 py-20 sm:px-6">
+    <div class="max-w-2xl" data-reveal>
+      <p class="eyebrow"><span class="ar tracking-normal">تواصل معنا</span><span class="en">Contact</span></p>
+      <h2 class="mt-2 text-h1 font-extrabold text-ink"><span class="ar">يسعدنا خدمتك</span><span class="en">We’d be glad to help</span></h2>
+    </div>
+    <div class="mt-10 grid gap-4 md:grid-cols-[1.3fr_1fr]">
+      <div class="rounded-panel border border-line bg-white p-6 sm:p-8" data-reveal>
+        <dl class="divide-y divide-line">
+          <div class="flex flex-wrap items-center justify-between gap-2 py-4 first:pt-0"><dt class="text-slate"><span class="ar">هاتف الشركة</span><span class="en">Company phone</span></dt><dd><a data-tel="main" class="ltr text-h2 font-bold text-ink hover:text-royal" href="#"></a></dd></div>
+          <div class="flex flex-wrap items-center justify-between gap-2 py-4"><dt class="text-slate"><span class="ar">الشحنات الواردة</span><span class="en">Incoming shipments</span></dt><dd><a data-tel="incoming" class="ltr text-h2 font-bold text-ink hover:text-royal" href="#"></a></dd></div>
+          <div class="flex flex-wrap items-center justify-between gap-2 py-4"><dt class="text-slate"><span class="ar">قسم المشتريات</span><span class="en">Purchasing</span></dt><dd><a data-tel="purchasing" class="ltr text-h2 font-bold text-ink hover:text-royal" href="#"></a></dd></div>
+          <div class="flex flex-wrap items-center justify-between gap-2 py-4"><dt class="text-slate"><span class="ar">البريد الإلكتروني</span><span class="en">Email</span></dt><dd><a id="mail" class="ltr font-bold text-ink hover:text-royal" href="#"></a></dd></div>
+          <div class="flex flex-wrap items-center justify-between gap-2 py-4 last:pb-0"><dt class="text-slate">Instagram</dt><dd><a id="insta" class="ltr font-bold text-ink hover:text-royal" href="#" target="_blank" rel="noopener noreferrer"></a></dd></div>
+        </dl>
+      </div>
+      <div class="triangle-cluster flex flex-col justify-between overflow-hidden rounded-panel p-6 text-white sm:p-8 [--cluster-size:96px]" data-reveal style="--d:.1s">
+        <div class="absolute inset-0 -z-[1] bg-gradient-to-b from-royal/95 to-royal/60"></div>
+        <div>
+          <p class="text-sm text-white/75"><span class="ar">المقر الرئيسي</span><span class="en">Head office</span></p>
+          <p class="mt-1 text-h2 font-bold"><span class="ar">الكويت – القبلة – سوق الصفاة – الدور الثاني</span><span class="en">Kuwait – Qibla – Souq Al-Safat – 2nd floor</span></p>
+        </div>
+        <div class="mt-10">
+          <p class="font-bold"><span class="ar">طلب شحنة أو عرض سعر</span><span class="en">Request a shipment or a quote</span></p>
+          <a data-wa="main" href="#" target="_blank" rel="noopener noreferrer" class="mt-4 inline-flex w-full items-center justify-center gap-2 rounded-control bg-white px-5 py-3.5 font-bold text-royal transition hover:bg-tint">
+            <svg class="size-5 text-[#25D366]" aria-hidden="true"><use href="#i-wa"/></svg><span class="ar">تواصل عبر واتساب</span><span class="en">Chat on WhatsApp</span>
+          </a>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+</main>
+
+<!-- ============ footer (brand board dark mode) ============ -->
+<footer class="triangle-cluster text-white [--cluster-size:120px]">
+  <div class="absolute inset-0 -z-[1] bg-royal/80"></div>
+  <div class="mx-auto flex max-w-6xl flex-col items-center gap-4 px-4 py-14 text-center sm:px-6">
+    <img src="/landing/logo-white.svg" alt="Target Logistics" width="200" height="63" class="h-14 w-auto" loading="lazy">
+    <p class="text-h2 font-extrabold" lang="ar" dir="rtl">#حطنا_على_يمناك</p>
+    <a data-tel="main" class="ltr font-bold text-white/90 hover:text-white" href="#"></a>
+    <p class="text-sm text-white/70">© <span id="yr" class="ltr">2012–2026</span> <span class="ar">الهدف المتحد التجارية – جميع الحقوق محفوظة</span><span class="en">Target Logistics Trading Co. – All rights reserved</span></p>
+  </div>
+</footer>
+
+<!-- floating WhatsApp (number + message in site.config.json) -->
+<a id="wa-float" data-wa="main" href="#" target="_blank" rel="noopener noreferrer" hidden
+   class="group fixed end-4 bottom-4 z-50 flex items-center gap-2 rounded-full bg-[#25D366] p-3.5 text-white shadow-lg transition hover:brightness-95 sm:end-6 sm:bottom-6"
+   style="margin-bottom: env(safe-area-inset-bottom)" aria-label="WhatsApp">
+  <span class="absolute inset-0 -z-[1] animate-ping rounded-full bg-[#25D366]/50 [animation-iteration-count:3]"></span>
+  <svg class="size-7" aria-hidden="true"><use href="#i-wa"/></svg>
+  <span class="max-w-0 overflow-hidden whitespace-nowrap font-bold transition-all duration-300 group-hover:max-w-48 group-hover:pe-2 group-focus-visible:max-w-48 group-focus-visible:pe-2"><span class="ar">تواصل معنا</span><span class="en">Chat with us</span></span>
+</a>
+
+<!-- icon sprite -->
+<svg width="0" height="0" class="absolute" aria-hidden="true">
+  <symbol id="i-wa" viewBox="0 0 24 24"><path fill="currentColor" d="M17.47 14.38c-.3-.15-1.76-.87-2.03-.97-.27-.1-.47-.15-.67.15-.2.3-.77.97-.94 1.16-.17.2-.35.22-.64.08-.3-.15-1.26-.46-2.39-1.48-.88-.79-1.48-1.76-1.65-2.06-.17-.3-.02-.46.13-.6.13-.14.3-.35.45-.52.15-.17.2-.3.3-.5.1-.2.05-.37-.03-.52-.07-.15-.67-1.61-.92-2.2-.24-.58-.49-.5-.67-.51h-.57c-.2 0-.52.07-.8.37-.27.3-1.04 1.02-1.04 2.48 0 1.46 1.07 2.88 1.21 3.07.15.2 2.1 3.2 5.08 4.49.71.3 1.26.49 1.7.63.71.22 1.36.19 1.87.12.57-.09 1.76-.72 2-1.41.25-.7.25-1.29.18-1.41-.08-.13-.27-.2-.57-.35m-5.42 7.4h-.01a9.87 9.87 0 0 1-5.03-1.38l-.36-.21-3.74.98 1-3.65-.24-.37a9.86 9.86 0 0 1-1.51-5.26c0-5.45 4.44-9.88 9.89-9.88 2.64 0 5.12 1.03 6.99 2.9a9.83 9.83 0 0 1 2.89 6.99c0 5.45-4.44 9.89-9.88 9.89m8.41-18.3A11.82 11.82 0 0 0 12.05 0C5.5 0 .16 5.34.16 11.89c0 2.1.55 4.14 1.59 5.95L.06 24l6.3-1.65a11.88 11.88 0 0 0 5.68 1.45h.01c6.55 0 11.89-5.34 11.89-11.89a11.82 11.82 0 0 0-3.48-8.41Z"/></symbol>
+  <symbol id="i-phone" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2z"/></symbol>
+</svg>
 
   </div><!-- /landing-page-shell -->
 
