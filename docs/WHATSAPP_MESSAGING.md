@@ -61,6 +61,8 @@ The Chatwoot event orchestrator also has provider-specific branches and fallback
 
 ### Separate, non-lifecycle message types
 
+The shipment dispatcher checks the saved event and recipient rule before selecting a provider. A disabled rule also closes a matching pending shipment notification log when the dispatcher is invoked to retry it.
+
 The shared WhatsApp integration service also handles login OTPs, account statements, invoices, payment links, receiver location requests, return-portal links, and customer-engagement messages. Their callers include `auth.controller.js`, `finance.controller.js`, `shipment-ops.controller.js`, `supportChat.controller.js`, and `ShipmentDetailsPage.jsx` actions. These direct/one-off paths do not all pass through the lifecycle event target list, event rule checks, or the same shipment-log flow. Do not assume the shipper-only automatic policy covers an explicitly initiated receiver message.
 
 | Message class | Example entry points | Typical target |

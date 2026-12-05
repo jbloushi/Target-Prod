@@ -1697,11 +1697,34 @@ class ChatwootNotificationService {
         const dbConfig = await whatsAppConfigService.getConfig({ internal: true }).catch(() => null);
         const systemSettings = dbConfig || getSystemSettings()?.whatsapp || {};
         const activeProvider = systemSettings.provider || 'CHATWOOT';
-        const allTargets = getNotificationTargets(eventType, shipment, options.recipientRole || null);
-        const context = buildShipmentNotificationContext(shipment);
+        const candidates = getNotificationTargets(eventType, shipment, options.recipientRole || null);
         const targets = [];
 
-        targets.push(...allTargets);
+        for (const target of candidates) {
+            if (await whatsAppConfigService.isEventEnabled(eventType, target.role)) {
+                targets.push(target);
+                continue;
+            }
+
+            logger.info(`[WhatsApp Event Rule] Skipping ${eventType} for ${target.role} on ${shipment.trackingNumber}`);
+            if (options.existingLogId) {
+                await prisma.shipmentNotificationLog.updateMany({
+                    where: {
+                        id: options.existingLogId,
+                        shipmentId: shipment.id,
+                        eventType,
+                        recipientRole: target.role === 'sender' ? { in: ['sender', 'shipper', 'merchant'] } : target.role,
+                        status: { in: ['QUEUED', 'queued', 'PENDING', 'pending'] }
+                    },
+                    data: { status: 'SKIPPED', errorMessage: 'EVENT_RULE_DISABLED' }
+                });
+            }
+        }
+
+        if (candidates.length > 0 && targets.length === 0) {
+            return { skipped: true, reason: 'event_rule_disabled', results: [] };
+        }
+        const context = buildShipmentNotificationContext(shipment);
 
         // When provider is SHIPMENT_WHATSAPP, META, or MOCK, route directly to WhatsApp integration
         if (activeProvider === 'SHIPMENT_WHATSAPP' || activeProvider === 'TARGET_MSG' || activeProvider === 'META' || activeProvider === 'MOCK') {
