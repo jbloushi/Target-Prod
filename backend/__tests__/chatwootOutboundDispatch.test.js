@@ -229,6 +229,23 @@ describe('Milestone 4: Chatwoot Outbound WhatsApp Dispatch, 24h Window & Fallbac
             expect(prisma.shipmentNotificationLog.create).not.toHaveBeenCalled();
         });
 
+        test('blocks forced direct shipment sends for a disabled recipient rule', async () => {
+            whatsAppConfigService.isEventEnabled.mockResolvedValueOnce(false);
+            const result = await whatsappService.sendNotification({
+                shipment: makeShipment(),
+                eventType: 'delivered',
+                recipientRole: 'sender',
+                provider: 'SHIPMENT_WHATSAPP',
+                force: true
+            });
+
+            expect(result).toMatchObject({ status: 'SKIPPED', reason: 'EVENT_RULE_DISABLED' });
+            expect(whatsAppConfigService.isEventEnabled).toHaveBeenCalledWith('delivered', 'sender');
+            expect(mockClientRequest).not.toHaveBeenCalled();
+            expect(axios.post).not.toHaveBeenCalled();
+            expect(prisma.shipmentNotificationLog.create).not.toHaveBeenCalled();
+        });
+
         test('updates the exact queued log instead of a newer submitted log', async () => {
             const shipment = makeShipment();
             prisma.shipmentNotificationLog.findFirst.mockResolvedValueOnce({

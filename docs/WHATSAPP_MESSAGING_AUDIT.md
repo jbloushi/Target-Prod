@@ -93,7 +93,7 @@ Evidence: `sendViaShipmentWhatsappMicroservice` logs the raw payload and full de
 
 Evidence: `chatwootNotificationService.js::EVENT_TARGETS`/`getNotificationTargets`; `whatsAppConfig.service.js::DEFAULT_RULES`/`isEventEnabled`; `frontend/src/pages/SettingsPage.jsx::DEFAULT_WHATSAPP_RULES`; `whatsappQueueDrainer.service.js` sender-only filters.
 
-**Current remediation:** The shipment dispatcher checks the event and recipient rule before provider selection, including retries routed through the dispatcher.
+**Current remediation:** The shipment dispatcher checks the event and recipient rule before provider selection, including retries routed through the dispatcher. Direct shipment sends also enforce the rule when forced. A lookup failure prevents dispatch.
 
 **Recommendation:** Choose one authoritative automatic-recipient policy and derive event targets, rule defaults, UI display, queue filters, and tests from it. Make manual receiver sends explicit exceptions. Add a read-only effective-policy view showing provider, role, event rule, and source of each setting.
 
