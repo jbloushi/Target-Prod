@@ -236,6 +236,17 @@ describe('Milestone 4: Chatwoot Outbound WhatsApp Dispatch, 24h Window & Fallbac
             documents: {}
         });
 
+        test.each(['out_for_delivery', 'delivered'])('skips disabled %s before any provider call', async eventType => {
+            whatsAppConfigService.isEventEnabled.mockResolvedValueOnce(false);
+            const result = await chatwootService.sendShipmentNotification(eventType, makeShipment(), { force: true });
+
+            expect(whatsAppConfigService.isEventEnabled).toHaveBeenCalledWith(eventType, 'sender');
+            expect(result).toMatchObject({ skipped: true, reason: 'event_rule_disabled' });
+            expect(mockClientRequest).not.toHaveBeenCalled();
+            expect(axios.post).not.toHaveBeenCalled();
+            expect(prisma.shipmentNotificationLog.create).not.toHaveBeenCalled();
+        });
+
         test('updates the exact queued log instead of a newer submitted log', async () => {
             const shipment = makeShipment();
             prisma.shipmentNotificationLog.findFirst.mockResolvedValueOnce({
