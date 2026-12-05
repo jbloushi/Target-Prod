@@ -31,8 +31,10 @@ async function getNotificationLogs(req, res) {
                 where.status = { in: ['READ', 'read'] };
             } else if (s === 'FAILED') {
                 where.status = { in: ['FAILED', 'failed'] };
+            } else if (s === 'SKIPPED') {
+                where.status = { in: ['SKIPPED', 'skipped'] };
             } else if (s === 'QUEUED' || s === 'PENDING') {
-                where.status = { in: ['PENDING', 'pending', 'queued', 'QUEUED', 'SKIPPED', 'skipped'] };
+                where.status = { in: ['PENDING', 'pending', 'queued', 'QUEUED'] };
             } else {
                 where.status = status;
             }

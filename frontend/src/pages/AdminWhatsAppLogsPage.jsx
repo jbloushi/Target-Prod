@@ -254,6 +254,8 @@ export const AdminWhatsAppLogsPage = () => {
                 return { badgeClass: 'badge-warning text-warning-content', label: lang === 'ar' ? 'تم الإرسال' : 'Sent', icon: 'done' };
             case 'FAILED':
                 return { badgeClass: 'badge-error text-white', label: lang === 'ar' ? 'فشل' : 'Failed', icon: 'error' };
+            case 'SKIPPED':
+                return { badgeClass: 'badge-neutral text-white', label: lang === 'ar' ? 'تم التخطي' : 'Skipped', icon: 'block' };
             default:
                 return { badgeClass: 'badge-ghost text-base-content/70', label: status || (lang === 'ar' ? 'في الانتظار' : 'Queued'), icon: 'schedule' };
         }
@@ -261,6 +263,9 @@ export const AdminWhatsAppLogsPage = () => {
 
     const getProviderBadge = (provider) => {
         const p = (provider || '').toUpperCase();
+        if (p === 'POLICY') {
+            return { label: 'Policy', sub: 'No message sent', badgeClass: 'bg-base-200 text-base-content border-base-300' };
+        }
         if (p === 'SHIPMENT_WHATSAPP' || p === 'TARGET_MSG') {
             return {
                 label: 'msg.target-kw.com',
@@ -479,6 +484,7 @@ export const AdminWhatsAppLogsPage = () => {
                             { key: 'SENT', label: lang === 'ar' ? 'تم الإرسال' : 'Sent' },
                             { key: 'DELIVERED', label: lang === 'ar' ? 'تم التوصيل' : 'Delivered' },
                             { key: 'READ', label: lang === 'ar' ? 'تمت القراءة' : 'Read' },
+                            { key: 'SKIPPED', label: lang === 'ar' ? 'تم التخطي' : 'Skipped' },
                             { key: 'FAILED', label: lang === 'ar' ? 'فشل' : 'Failed' }
                         ].map((st) => (
                             <button
@@ -699,9 +705,9 @@ export const AdminWhatsAppLogsPage = () => {
                                                     <span className="material-symbols-outlined text-[13px]">{badge.icon}</span>
                                                     {badge.label}
                                                 </span>
-                                                {log.status === 'FAILED' && log.errorMessage && (
+                                                {['FAILED', 'SKIPPED'].includes(log.status) && log.errorMessage && (
                                                     <div className="text-[10px] text-error font-medium mt-1 max-w-[160px] truncate mx-auto" title={log.errorMessage}>
-                                                        ⚠️ {log.errorMessage}
+                                                        {log.errorMessage === 'EVENT_RULE_DISABLED' ? 'Disabled for this event and role' : log.errorMessage}
                                                     </div>
                                                 )}
                                             </td>

@@ -226,7 +226,9 @@ describe('Milestone 4: Chatwoot Outbound WhatsApp Dispatch, 24h Window & Fallbac
             expect(result).toMatchObject({ skipped: true, reason: 'event_rule_disabled' });
             expect(mockClientRequest).not.toHaveBeenCalled();
             expect(axios.post).not.toHaveBeenCalled();
-            expect(prisma.shipmentNotificationLog.create).not.toHaveBeenCalled();
+            expect(prisma.shipmentNotificationLog.create).toHaveBeenCalledWith(expect.objectContaining({
+                data: expect.objectContaining({ status: 'SKIPPED', errorMessage: 'EVENT_RULE_DISABLED' })
+            }));
         });
 
         test('blocks forced direct shipment sends for a disabled recipient rule', async () => {
@@ -243,7 +245,9 @@ describe('Milestone 4: Chatwoot Outbound WhatsApp Dispatch, 24h Window & Fallbac
             expect(whatsAppConfigService.isEventEnabled).toHaveBeenCalledWith('delivered', 'sender');
             expect(mockClientRequest).not.toHaveBeenCalled();
             expect(axios.post).not.toHaveBeenCalled();
-            expect(prisma.shipmentNotificationLog.create).not.toHaveBeenCalled();
+            expect(prisma.shipmentNotificationLog.create).toHaveBeenCalledWith(expect.objectContaining({
+                data: expect.objectContaining({ status: 'SKIPPED', errorMessage: 'EVENT_RULE_DISABLED' })
+            }));
         });
 
         test('updates the exact queued log instead of a newer submitted log', async () => {

@@ -1693,6 +1693,7 @@ class ChatwootNotificationService {
 
     async sendShipmentNotification(eventType, shipment, options = {}) {
         const whatsAppConfigService = require('./whatsAppConfig.service');
+        const { recordDisabledEvent } = require('./whatsappDecisionLog.service');
         const { getSystemSettings } = require('./systemSettings.service');
         const dbConfig = await whatsAppConfigService.getConfig({ internal: true }).catch(() => null);
         const systemSettings = dbConfig || getSystemSettings()?.whatsapp || {};
@@ -1707,18 +1708,13 @@ class ChatwootNotificationService {
             }
 
             logger.info(`[WhatsApp Event Rule] Skipping ${eventType} for ${target.role} on ${shipment.trackingNumber}`);
-            if (options.existingLogId) {
-                await prisma.shipmentNotificationLog.updateMany({
-                    where: {
-                        id: options.existingLogId,
-                        shipmentId: shipment.id,
-                        eventType,
-                        recipientRole: target.role === 'sender' ? { in: ['sender', 'shipper', 'merchant'] } : target.role,
-                        status: { in: ['QUEUED', 'queued', 'PENDING', 'pending'] }
-                    },
-                    data: { status: 'SKIPPED', errorMessage: 'EVENT_RULE_DISABLED' }
-                });
-            }
+            await recordDisabledEvent({
+                shipment,
+                eventType,
+                recipientRole: target.role,
+                recipientPhone: target.phone,
+                existingLogId: options.existingLogId
+            });
         }
 
         if (candidates.length > 0 && targets.length === 0) {
