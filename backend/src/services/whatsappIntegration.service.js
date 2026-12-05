@@ -736,6 +736,29 @@ class WhatsAppIntegrationService {
                 return { status: 'SKIPPED', reason: 'Organization WhatsApp notifications disabled' };
             }
         }
+        const role = recipientRole || 'customer';
+        const ruleEvent = eventType || 'manual_trigger';
+
+        if (!await whatsAppConfigService.isEventEnabled(ruleEvent, role)) {
+            if (existingLogId) {
+                await prisma.shipmentNotificationLog.updateMany({
+                    where: {
+                        id: existingLogId,
+                        shipmentId: shipment.id,
+                        eventType: ruleEvent,
+                        status: { in: ['QUEUED', 'queued', 'PENDING', 'pending'] }
+                    },
+                    data: { status: 'SKIPPED', errorMessage: 'EVENT_RULE_DISABLED' }
+                });
+            }
+            logger.info(`[WhatsApp Event Rule] Event ${ruleEvent} is disabled for role ${role}. Skipping dispatch.`);
+            return {
+                status: 'SKIPPED',
+                reason: 'EVENT_RULE_DISABLED',
+                message: `Event ${ruleEvent} is disabled for role ${role} in WhatsApp settings`
+            };
+        }
+
         const dbConfig = await whatsAppConfigService.getConfig({ internal: true }).catch(() => null);
         const sysSettings = getSystemSettings()?.whatsapp || {};
         const settings = {
@@ -750,7 +773,6 @@ class WhatsAppIntegrationService {
         }
 
         const billId = shipment?.documents?.phenixBillId || null;
-        const role = recipientRole || 'customer';
         const roleGroup = (role === 'sender') ? ['sender'] : ['receiver', 'customer'];
         const microRole = (role === 'sender') ? 'sender' : 'receiver';
         const rawProvider = optionsProvider || settings.provider || 'chatwoot';
@@ -856,19 +878,6 @@ class WhatsAppIntegrationService {
                     reason: 'QUIET_HOURS_SUPPRESSED',
                     logId: quietLog.id,
                     message: 'Outbound WhatsApp notification suppressed by quiet-hours window'
-                };
-            }
-        }
-
-        // Check event enabled rule
-        if (!force && eventType) {
-            const isEnabled = await whatsAppConfigService.isEventEnabled(eventType, role);
-            if (!isEnabled) {
-                logger.info(`[WhatsApp Event Rule] Event ${eventType} is disabled for role ${role}. Skipping dispatch.`);
-                return {
-                    status: 'SKIPPED',
-                    reason: 'EVENT_RULE_DISABLED',
-                    message: `Event ${eventType} is disabled for role ${role} in WhatsApp settings`
                 };
             }
         }
