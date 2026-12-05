@@ -66,7 +66,7 @@ The Chatwoot event orchestrator also has provider-specific branches and fallback
 
 The shipment dispatcher checks the saved event and recipient rule before selecting a provider. A disabled rule also closes a matching pending shipment notification log when the dispatcher is invoked to retry it.
 
-Direct shipment sends apply the same rule before any provider request, even when a caller uses force. A rule lookup failure prevents dispatch. Explicit rules for a legacy recipient role take precedence over the corresponding canonical role.
+Direct shipment sends apply the same rule before any provider request, even when a caller uses force. A rule lookup failure prevents dispatch. Explicit rules for a legacy recipient role take precedence over the corresponding canonical role. Disabled shipment decisions create a masked `SKIPPED` log entry with `EVENT_RULE_DISABLED`, or close the matching pending log on a retry. The admin log has a dedicated Skipped filter.
 
 The shared WhatsApp integration service also handles login OTPs, account statements, invoices, payment links, receiver location requests, return-portal links, and customer-engagement messages. Their callers include `auth.controller.js`, `finance.controller.js`, `shipment-ops.controller.js`, `supportChat.controller.js`, and `ShipmentDetailsPage.jsx` actions. These direct/one-off paths do not all pass through the lifecycle event target list, event rule checks, or the same shipment-log flow. Do not assume the shipper-only automatic policy covers an explicitly initiated receiver message.
 

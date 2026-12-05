@@ -722,6 +722,7 @@ class WhatsAppIntegrationService {
      * Send automatic or manual shipment event notification via WhatsApp
      */
     async sendNotification({ shipment, recipientRole, recipientPhone, recipientCountryCode, recipientName, eventType, templateName, customMessage, force = false, existingLogId = null, bypassAgeGuard = false, provider: optionsProvider = null, isFallbackAttempt = false, fallbackReason: incomingFallbackReason = null }) {
+        const { recordDisabledEvent } = require('./whatsappDecisionLog.service');
         if (!force && shipment) {
             const { isOrganizationWhatsappEnabled } = require('../middleware/rbac.policy');
             let org = shipment.organization;
@@ -740,20 +741,11 @@ class WhatsAppIntegrationService {
         const ruleEvent = eventType || 'manual_trigger';
 
         if (!await whatsAppConfigService.isEventEnabled(ruleEvent, role)) {
-            if (existingLogId) {
-                await prisma.shipmentNotificationLog.updateMany({
-                    where: {
-                        id: existingLogId,
-                        shipmentId: shipment.id,
-                        eventType: ruleEvent,
-                        status: { in: ['QUEUED', 'queued', 'PENDING', 'pending'] }
-                    },
-                    data: { status: 'SKIPPED', errorMessage: 'EVENT_RULE_DISABLED' }
-                });
-            }
+            const logId = await recordDisabledEvent({ shipment, eventType: ruleEvent, recipientRole: role, recipientPhone, existingLogId });
             logger.info(`[WhatsApp Event Rule] Event ${ruleEvent} is disabled for role ${role}. Skipping dispatch.`);
             return {
                 status: 'SKIPPED',
+                logId,
                 reason: 'EVENT_RULE_DISABLED',
                 message: `Event ${ruleEvent} is disabled for role ${role} in WhatsApp settings`
             };
