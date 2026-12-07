@@ -259,7 +259,7 @@ class WhatsAppConfigService {
 
     /**
      * Checks whether an event rule is enabled for a given role.
-     * Defaults to true if no rule is found.
+     * A missing event and recipient rule disables dispatch.
      *
      * @param {string} eventType
      * @param {string} recipientRole
@@ -279,7 +279,7 @@ class WhatsAppConfigService {
             if (canonicalRule) return Boolean(canonicalRule.enabled);
         }
 
-        return canonicalRole !== 'receiver';
+        return false;
     }
 
     /**
