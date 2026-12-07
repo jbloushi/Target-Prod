@@ -236,6 +236,38 @@ describe('Milestone 4: Chatwoot Outbound WhatsApp Dispatch, 24h Window & Fallbac
             documents: {}
         });
 
+        test.each(['out_for_delivery', 'delivered'])('skips disabled %s before any provider call', async eventType => {
+            whatsAppConfigService.isEventEnabled.mockResolvedValueOnce(false);
+            const result = await chatwootService.sendShipmentNotification(eventType, makeShipment(), { force: true });
+
+            expect(whatsAppConfigService.isEventEnabled).toHaveBeenCalledWith(eventType, 'sender');
+            expect(result).toMatchObject({ skipped: true, reason: 'event_rule_disabled' });
+            expect(mockClientRequest).not.toHaveBeenCalled();
+            expect(axios.post).not.toHaveBeenCalled();
+            expect(prisma.shipmentNotificationLog.create).toHaveBeenCalledWith(expect.objectContaining({
+                data: expect.objectContaining({ status: 'SKIPPED', errorMessage: 'EVENT_RULE_DISABLED' })
+            }));
+        });
+
+        test('blocks forced direct shipment sends for a disabled recipient rule', async () => {
+            whatsAppConfigService.isEventEnabled.mockResolvedValueOnce(false);
+            const result = await whatsappService.sendNotification({
+                shipment: makeShipment(),
+                eventType: 'delivered',
+                recipientRole: 'sender',
+                provider: 'SHIPMENT_WHATSAPP',
+                force: true
+            });
+
+            expect(result).toMatchObject({ status: 'SKIPPED', reason: 'EVENT_RULE_DISABLED' });
+            expect(whatsAppConfigService.isEventEnabled).toHaveBeenCalledWith('delivered', 'sender');
+            expect(mockClientRequest).not.toHaveBeenCalled();
+            expect(axios.post).not.toHaveBeenCalled();
+            expect(prisma.shipmentNotificationLog.create).toHaveBeenCalledWith(expect.objectContaining({
+                data: expect.objectContaining({ status: 'SKIPPED', errorMessage: 'EVENT_RULE_DISABLED' })
+            }));
+        });
+
         test('updates the exact queued log instead of a newer submitted log', async () => {
             const shipment = makeShipment();
             prisma.shipmentNotificationLog.findFirst.mockResolvedValueOnce({

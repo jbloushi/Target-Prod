@@ -268,6 +268,8 @@ export const AdminWhatsAppLogsPage = () => {
                 return { badgeClass: 'badge-ghost text-base-content/70', label: lang === 'ar' ? 'تم التخطي' : 'Skipped', icon: 'block' };
             case 'FAILED':
                 return { badgeClass: 'badge-error text-white', label: lang === 'ar' ? 'فشل' : 'Failed', icon: 'error' };
+            case 'SKIPPED':
+                return { badgeClass: 'badge-neutral text-white', label: lang === 'ar' ? 'تم التخطي' : 'Skipped', icon: 'block' };
             default:
                 return { badgeClass: 'badge-ghost text-base-content/70', label: status || (lang === 'ar' ? 'في الانتظار' : 'Queued'), icon: 'schedule' };
         }
@@ -275,6 +277,9 @@ export const AdminWhatsAppLogsPage = () => {
 
     const getProviderBadge = (provider) => {
         const p = (provider || '').toUpperCase();
+        if (p === 'POLICY') {
+            return { label: 'Policy', sub: 'No message sent', badgeClass: 'bg-base-200 text-base-content border-base-300' };
+        }
         if (p === 'SHIPMENT_WHATSAPP' || p === 'TARGET_MSG') {
             return {
                 label: 'msg.target-kw.com',
@@ -744,9 +749,9 @@ export const AdminWhatsAppLogsPage = () => {
                                                     <span className="material-symbols-outlined text-[13px]">{badge.icon}</span>
                                                     {badge.label}
                                                 </span>
-                                                {statusUpper === 'FAILED' && failureReason && (
-                                                    <div className="text-[10px] text-error font-medium mt-1 max-w-[160px] truncate mx-auto" title={failureReason}>
-                                                        ⚠️ {failureReason}
+                                                {((statusUpper === 'FAILED' && failureReason) || (statusUpper === 'SKIPPED' && log.errorMessage)) && (
+                                                    <div className="text-[10px] text-error font-medium mt-1 max-w-[160px] truncate mx-auto" title={failureReason || log.errorMessage}>
+                                                        {statusUpper === 'SKIPPED' && log.errorMessage === 'EVENT_RULE_DISABLED' ? 'Disabled for this event and role' : failureReason || log.errorMessage}
                                                     </div>
                                                 )}
                                             </td>

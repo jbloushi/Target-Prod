@@ -259,32 +259,27 @@ class WhatsAppConfigService {
 
     /**
      * Checks whether an event rule is enabled for a given role.
-     * Defaults to true if no rule is found.
+     * A missing event and recipient rule disables dispatch.
      *
      * @param {string} eventType
      * @param {string} recipientRole
      * @returns {Promise<boolean>}
      */
     async isEventEnabled(eventType, recipientRole) {
-        try {
-            const rule = await prisma.whatsAppEventRule.findFirst({
-                where: {
-                    eventType,
-                    recipientRole
-                }
-            });
-            if (rule) {
-                return Boolean(rule.enabled);
-            }
-            // Auto notifications are limited to shipper/sender; consignee/receiver is disabled by default
-            if (recipientRole === 'receiver' || recipientRole === 'consignee' || recipientRole === 'customer') {
-                return false;
-            }
-            return true;
-        } catch (err) {
-            logger.warn(`[WhatsAppConfig] isEventEnabled lookup error: ${err.message}`);
-            return true;
+        const role = String(recipientRole || '').trim().toLowerCase();
+        const canonicalRole = ['shipper', 'merchant'].includes(role) ? 'sender'
+            : ['consignee', 'customer'].includes(role) ? 'receiver'
+            : role;
+
+        const rule = await this.getRule(eventType, role);
+        if (rule) return Boolean(rule.enabled);
+
+        if (canonicalRole !== role) {
+            const canonicalRule = await this.getRule(eventType, canonicalRole);
+            if (canonicalRule) return Boolean(canonicalRule.enabled);
         }
+
+        return false;
     }
 
     /**

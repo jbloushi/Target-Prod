@@ -722,6 +722,7 @@ class WhatsAppIntegrationService {
      * Send automatic or manual shipment event notification via WhatsApp
      */
     async sendNotification({ shipment, recipientRole, recipientPhone, recipientCountryCode, recipientName, eventType, templateName, customMessage, force = false, existingLogId = null, bypassAgeGuard = false, provider: optionsProvider = null, isFallbackAttempt = false, fallbackReason: incomingFallbackReason = null }) {
+        const { recordDisabledEvent } = require('./whatsappDecisionLog.service');
         if (!force && shipment) {
             const { isOrganizationWhatsappEnabled } = require('../middleware/rbac.policy');
             let org = shipment.organization;
@@ -736,6 +737,20 @@ class WhatsAppIntegrationService {
                 return { status: 'SKIPPED', reason: 'Organization WhatsApp notifications disabled' };
             }
         }
+        const role = recipientRole || 'customer';
+        const ruleEvent = eventType || 'manual_trigger';
+
+        if (!await whatsAppConfigService.isEventEnabled(ruleEvent, role)) {
+            const logId = await recordDisabledEvent({ shipment, eventType: ruleEvent, recipientRole: role, recipientPhone, existingLogId });
+            logger.info(`[WhatsApp Event Rule] Event ${ruleEvent} is disabled for role ${role}. Skipping dispatch.`);
+            return {
+                status: 'SKIPPED',
+                logId,
+                reason: 'EVENT_RULE_DISABLED',
+                message: `Event ${ruleEvent} is disabled for role ${role} in WhatsApp settings`
+            };
+        }
+
         const dbConfig = await whatsAppConfigService.getConfig({ internal: true }).catch(() => null);
         const sysSettings = getSystemSettings()?.whatsapp || {};
         const settings = {
@@ -750,7 +765,6 @@ class WhatsAppIntegrationService {
         }
 
         const billId = shipment?.documents?.phenixBillId || null;
-        const role = recipientRole || 'customer';
         const roleGroup = (role === 'sender') ? ['sender'] : ['receiver', 'customer'];
         const microRole = (role === 'sender') ? 'sender' : 'receiver';
         const rawProvider = optionsProvider || settings.provider || 'chatwoot';
@@ -856,19 +870,6 @@ class WhatsAppIntegrationService {
                     reason: 'QUIET_HOURS_SUPPRESSED',
                     logId: quietLog.id,
                     message: 'Outbound WhatsApp notification suppressed by quiet-hours window'
-                };
-            }
-        }
-
-        // Check event enabled rule
-        if (!force && eventType) {
-            const isEnabled = await whatsAppConfigService.isEventEnabled(eventType, role);
-            if (!isEnabled) {
-                logger.info(`[WhatsApp Event Rule] Event ${eventType} is disabled for role ${role}. Skipping dispatch.`);
-                return {
-                    status: 'SKIPPED',
-                    reason: 'EVENT_RULE_DISABLED',
-                    message: `Event ${eventType} is disabled for role ${role} in WhatsApp settings`
                 };
             }
         }
