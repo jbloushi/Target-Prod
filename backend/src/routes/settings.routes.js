@@ -3,7 +3,6 @@ const router = express.Router();
 const { query, validationResult } = require('express-validator');
 const authController = require('../controllers/auth.controller');
 const settingsController = require('../controllers/settings.controller');
-const adminWhatsAppLogs = require('../controllers/adminWhatsAppLogs.controller');
 const { authorize, authorizeAny } = require('../middleware/authorize.middleware');
 
 const validate = (req, res, next) => {
@@ -19,14 +18,49 @@ router.get(
     '/whatsapp',
     authController.protect,
     authorize('MANAGE_SYSTEM_SETTINGS'),
-    adminWhatsAppLogs.getWhatsAppConfig
+    settingsController.getWhatsAppSettings
 );
 
 router.put(
     '/whatsapp',
     authController.protect,
     authorize('MANAGE_SYSTEM_SETTINGS'),
-    adminWhatsAppLogs.updateWhatsAppConfig
+    settingsController.updateWhatsAppSettings
+);
+
+router.put(
+    '/whatsapp/rules',
+    authController.protect,
+    authorize('MANAGE_SYSTEM_SETTINGS'),
+    settingsController.updateWhatsAppRules
+);
+
+router.get(
+    '/whatsapp/revisions',
+    authController.protect,
+    authorize('MANAGE_SYSTEM_SETTINGS'),
+    settingsController.getWhatsAppRevisions
+);
+
+router.get(
+    '/whatsapp/templates',
+    authController.protect,
+    authorize('MANAGE_SYSTEM_SETTINGS'),
+    settingsController.getWhatsAppTemplates
+);
+
+router.post(
+    '/whatsapp/validate-credentials',
+    authController.protect,
+    authorize('MANAGE_SYSTEM_SETTINGS'),
+    settingsController.validateWhatsAppCredentials
+);
+
+router.post(
+    '/whatsapp/preview-policy',
+    authController.protect,
+    authorize('MANAGE_SYSTEM_SETTINGS'),
+    settingsController.previewWhatsAppPolicy
 );
 
 // Public/Authenticated reading of system settings (e.g. carrier display names)

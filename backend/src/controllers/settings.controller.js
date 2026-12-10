@@ -311,4 +311,254 @@ exports.getSystemDiagnostics = async (req, res) => {
     }
 };
 
+function handleWhatsAppSettingsError(res, err, context) {
+    const status = err?.statusCode || err?.status;
+    if (status === 409 || err?.code === 'VERSION_CONFLICT') {
+        return res.status(409).json({
+            success: false,
+            error: err.message || 'Configuration version conflict',
+            code: err.code || 'VERSION_CONFLICT',
+            currentVersion: err.currentVersion
+        });
+    }
+    if (status === 400) {
+        return res.status(400).json({
+            success: false,
+            error: err.message || 'Invalid WhatsApp settings payload',
+            code: err.code || 'VALIDATION_ERROR'
+        });
+    }
+    return handleControllerError(res, err, context);
+}
+
+function extractActorMeta(req, body = {}) {
+    return {
+        actorId: req.user?.id ? String(req.user.id) : null,
+        actorName: req.user?.name || req.user?.email || null,
+        expectedVersion: body.expectedVersion !== undefined ? body.expectedVersion : body.config?.expectedVersion,
+        changeSummary: body.changeSummary || body.config?.changeSummary || undefined
+    };
+}
+
+function buildWhatsAppSettingsPayload(config) {
+    const normalizedRules = config?.normalizedRules || config?.rules || [];
+    return {
+        success: true,
+        config,
+        version: config?.version || 1,
+        rules: normalizedRules,
+        normalizedRules,
+        legacyConflicts: config?.legacyConflicts || [],
+        operationalPolicies: {
+            defaultLanguage: config?.defaultLanguage || 'en_US',
+            repetitionConfig: config?.repetitionConfig || null,
+            retentionDays: config?.retentionDays ?? 365,
+            autoDeleteEnabled: Boolean(config?.autoDeleteEnabled),
+            overdueQueueThresholdMinutes: config?.overdueQueueThresholdMinutes ?? 15,
+            missingReceiptThresholdMinutes: config?.missingReceiptThresholdMinutes ?? 60,
+            staffActionsPolicy: config?.staffActionsPolicy || null,
+            authOtpPolicy: config?.authOtpPolicy || null,
+            billingPolicy: config?.billingPolicy || null,
+            supportPolicy: config?.supportPolicy || null
+        },
+        lastCheck: {
+            checkedAt: config?.updatedAt || null,
+            updatedById: config?.updatedById || null,
+            version: config?.version || 1,
+            envStatus: config?.envStatus || null
+        }
+    };
+}
+
+/**
+ * GET /api/settings/whatsapp
+ * Admin-only: retrieve WhatsApp configuration with masked secrets, version,
+ * normalized rules, legacy conflicts, operational policies, and last check metadata.
+ */
+exports.getWhatsAppSettings = async (req, res) => {
+    try {
+        const whatsAppConfigService = require('../services/whatsAppConfig.service');
+        const config = await whatsAppConfigService.getConfig({ internal: false });
+        return res.status(200).json(buildWhatsAppSettingsPayload(config));
+    } catch (err) {
+        return handleWhatsAppSettingsError(res, err, 'Get WhatsApp settings');
+    }
+};
+
+/**
+ * PUT /api/settings/whatsapp
+ * Admin-only: update WhatsApp configuration with optimistic concurrency (expectedVersion)
+ * and redacted revision tracking.
+ */
+exports.updateWhatsAppSettings = async (req, res) => {
+    try {
+        const whatsAppConfigService = require('../services/whatsAppConfig.service');
+        const body = req.body && typeof req.body === 'object' ? req.body : {};
+        const actorMeta = extractActorMeta(req, body);
+
+        const hasExplicitConfig = body.config && typeof body.config === 'object' && !Array.isArray(body.config);
+        const flatKeys = Object.keys(body).filter(k => !['rules', 'expectedVersion', 'changeSummary', 'config'].includes(k));
+        const configUpdates = hasExplicitConfig
+            ? body.config
+            : (flatKeys.length > 0 ? body : null);
+
+        let updatedConfig = null;
+        if (configUpdates) {
+            updatedConfig = await whatsAppConfigService.updateConfig(configUpdates, actorMeta);
+        }
+
+        let updatedRules = null;
+        if (Array.isArray(body.rules)) {
+            const ruleMeta = {
+                ...actorMeta,
+                expectedVersion: updatedConfig ? updatedConfig.version : actorMeta.expectedVersion
+            };
+            updatedRules = await whatsAppConfigService.updateRules(body.rules, ruleMeta);
+        }
+
+        const freshConfig = await whatsAppConfigService.getConfig({ internal: false });
+        const payload = buildWhatsAppSettingsPayload(freshConfig);
+        if (updatedRules) {
+            payload.rules = updatedRules;
+            payload.normalizedRules = updatedRules;
+        }
+        return res.status(200).json(payload);
+    } catch (err) {
+        return handleWhatsAppSettingsError(res, err, 'Update WhatsApp settings');
+    }
+};
+
+/**
+ * PUT /api/settings/whatsapp/rules
+ * Admin-only: validate template compatibility & variable mappings, resolve legacy alias
+ * conflicts preserving disabled, update rules with optimistic concurrency, and record revision.
+ */
+exports.updateWhatsAppRules = async (req, res) => {
+    try {
+        const whatsAppConfigService = require('../services/whatsAppConfig.service');
+        const body = req.body && typeof req.body === 'object' ? req.body : {};
+        const rules = Array.isArray(req.body) ? req.body : body.rules;
+
+        if (!Array.isArray(rules)) {
+            return res.status(400).json({
+                success: false,
+                error: 'Rules payload must be an array.',
+                code: 'INVALID_RULES_PAYLOAD'
+            });
+        }
+
+        const actorMeta = extractActorMeta(req, body);
+        const updatedRules = await whatsAppConfigService.updateRules(rules, actorMeta);
+        const freshConfig = await whatsAppConfigService.getConfig({ internal: false });
+
+        return res.status(200).json({
+            success: true,
+            version: freshConfig?.version || 1,
+            rules: updatedRules,
+            normalizedRules: updatedRules,
+            legacyConflicts: freshConfig?.legacyConflicts || []
+        });
+    } catch (err) {
+        return handleWhatsAppSettingsError(res, err, 'Update WhatsApp rules');
+    }
+};
+
+/**
+ * GET /api/settings/whatsapp/revisions
+ * Admin-only: return WhatsApp configuration & rule change history.
+ */
+exports.getWhatsAppRevisions = async (req, res) => {
+    try {
+        const whatsAppConfigService = require('../services/whatsAppConfig.service');
+        const limit = req.query?.limit ? parseInt(String(req.query.limit), 10) : 25;
+        const revisions = await whatsAppConfigService.getConfigRevisions(limit);
+        return res.status(200).json({
+            success: true,
+            count: revisions.length,
+            revisions
+        });
+    } catch (err) {
+        return handleWhatsAppSettingsError(res, err, 'Get WhatsApp revisions');
+    }
+};
+
+/**
+ * GET /api/settings/whatsapp/templates
+ * Admin-only: return approved templates with status, language, body, buttons,
+ * required variables, and workflow compatibility.
+ */
+exports.getWhatsAppTemplates = async (req, res) => {
+    try {
+        const whatsAppConfigService = require('../services/whatsAppConfig.service');
+        const templates = await whatsAppConfigService.listApprovedTemplates();
+        return res.status(200).json({
+            success: true,
+            count: templates.length,
+            templates
+        });
+    } catch (err) {
+        return handleWhatsAppSettingsError(res, err, 'Get WhatsApp templates');
+    }
+};
+
+/**
+ * POST /api/settings/whatsapp/validate-credentials
+ * Admin-only: run read-only credential/sender check without sending any customer message.
+ */
+exports.validateWhatsAppCredentials = async (req, res) => {
+    try {
+        const whatsAppConfigService = require('../services/whatsAppConfig.service');
+        const body = req.body && typeof req.body === 'object' ? req.body : {};
+        const override = body.config && typeof body.config === 'object'
+            ? body.config
+            : (Object.keys(body).length > 0 ? body : null);
+
+        const result = await whatsAppConfigService.validateCredentials(override);
+        return res.status(200).json({
+            success: true,
+            ...result
+        });
+    } catch (err) {
+        return handleWhatsAppSettingsError(res, err, 'Validate WhatsApp credentials');
+    }
+};
+
+/**
+ * POST /api/settings/whatsapp/preview-policy
+ * Admin-only: evaluate effective policy preview for a selected shipment & event.
+ */
+exports.previewWhatsAppPolicy = async (req, res) => {
+    try {
+        const whatsappPolicyEngineService = require('../services/whatsappPolicyEngine.service');
+        const {
+            shipmentId = null,
+            trackingNumber = null,
+            eventType = 'shipment_created',
+            recipientRole = 'sender',
+            category = null,
+            messageAction = null,
+            language = null,
+            templateName = null
+        } = req.body || {};
+
+        const preview = await whatsappPolicyEngineService.previewEffectivePolicy({
+            shipmentId,
+            trackingNumber,
+            eventType,
+            recipientRole,
+            category,
+            messageAction,
+            language,
+            templateName
+        });
+
+        return res.status(200).json({
+            success: true,
+            preview
+        });
+    } catch (err) {
+        return handleWhatsAppSettingsError(res, err, 'Preview WhatsApp policy');
+    }
+};
+
 
