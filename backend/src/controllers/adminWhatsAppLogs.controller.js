@@ -3,9 +3,34 @@ const config = require('../config/config');
 const whatsappService = require('../services/whatsappIntegration.service');
 const chatwootNotificationService = require('../services/chatwootNotificationService');
 const whatsAppConfigService = require('../services/whatsAppConfig.service');
+const whatsappReporting = require('../services/whatsappReporting.service');
+const whatsappAlertService = require('../services/whatsappAlert.service');
+const whatsappFallbackApprovalService = require('../services/whatsappFallbackApproval.service');
+const whatsappDispatch = require('../services/whatsappDispatch.service');
+const {
+    maskPhone,
+    redactSecrets,
+    redactOtpPayload,
+    sanitizeErrorMessage
+} = require('../utils/whatsappRedaction.util');
 const { canAccessShipment } = require('../middleware/authorize.middleware');
 const { hasCapability } = require('../middleware/rbac.policy');
 const logger = require('../utils/logger');
+
+const OTP_EVENT_TYPES = new Set([
+    'auth_otp',
+    'auth_otp_login',
+    'receiver_location_otp',
+    'login_otp'
+]);
+
+function isOtpLog(log) {
+    if (!log) return false;
+    const category = String(log.messageCategory || '').toUpperCase();
+    const eventType = String(log.eventType || '').toLowerCase();
+    const templateName = String(log.templateName || '').toLowerCase();
+    return category === 'AUTH_OTP' || OTP_EVENT_TYPES.has(eventType) || templateName === 'otptargetlogin';
+}
 
 function parseChatwootMessageTimestamp(value) {
     if (value === undefined || value === null || value === '') return new Date();
@@ -16,9 +41,25 @@ function parseChatwootMessageTimestamp(value) {
     return Number.isNaN(parsed.getTime()) ? new Date() : parsed;
 }
 
+function getActorInfo(req) {
+    return {
+        actorId: req.user?.id ? String(req.user.id) : 'system',
+        actorName: req.user?.name || req.user?.email || null,
+        actorRole: req.user?.role || null,
+        ipAddress: req.ip || req.headers?.['x-forwarded-for'] || null,
+        userAgent: typeof req.get === 'function' ? req.get('user-agent') : (req.headers?.['user-agent'] || null)
+    };
+}
+
+function handleServiceError(res, err, fallbackMessage = 'Operation failed') {
+    const status = err?.statusCode || err?.status || 500;
+    const message = sanitizeErrorMessage(err?.message || fallbackMessage);
+    return res.status(status).json({ success: false, error: message });
+}
+
 /**
  * GET /api/admin/whatsapp/logs
- * Query paginated WhatsApp notification history for admin audit center
+ * Query paginated WhatsApp notification history for admin audit center (masked by default).
  */
 async function getNotificationLogs(req, res) {
     try {
@@ -26,91 +67,9 @@ async function getNotificationLogs(req, res) {
         const limit = Math.min(100, Math.max(1, parseInt(req.query.limit || '20', 10)));
         const skip = (page - 1) * limit;
 
-        const { search, status, templateName, provider, role, dateRange } = req.query;
+        const where = whatsappReporting.buildNotificationSearchWhere(req.query);
 
-        const where = {};
-
-        // Status Filter
-        if (status && status !== 'ALL') {
-            const s = status.toUpperCase();
-            if (s === 'SENT') {
-                where.status = { in: ['SENT', 'sent', 'SUBMITTED', 'submitted', 'SUBMIT', 'submit', 'ACCEPTED', 'accepted'] };
-            } else if (s === 'DELIVERED') {
-                where.status = { in: ['DELIVERED', 'delivered'] };
-            } else if (s === 'READ') {
-                where.status = { in: ['READ', 'read'] };
-            } else if (s === 'FAILED') {
-                where.status = { in: ['FAILED', 'failed'] };
-            } else if (s === 'SKIPPED') {
-                where.status = { in: ['SKIPPED', 'skipped'] };
-            } else if (s === 'QUEUED' || s === 'PENDING') {
-                where.status = { in: ['PENDING', 'pending', 'queued', 'QUEUED'] };
-            } else {
-                where.status = status;
-            }
-        }
-
-        // Provider Filter
-        if (provider && provider !== 'ALL') {
-            const p = provider.toUpperCase();
-            if (p === 'SHIPMENT_WHATSAPP' || p === 'TARGET_MSG') {
-                where.provider = { in: ['SHIPMENT_WHATSAPP', 'TARGET_MSG'] };
-            } else if (p === 'META') {
-                where.provider = 'META';
-            } else if (p === 'CHATWOOT') {
-                where.provider = { in: ['chatwoot', 'CHATWOOT'] };
-            } else {
-                where.provider = provider;
-            }
-        }
-
-        // Recipient Role Filter
-        if (role && role !== 'ALL') {
-            const isSender = role.toUpperCase() === 'SENDER';
-            where.recipientRole = isSender 
-                ? { in: ['sender', 'shipper', 'merchant'] }
-                : { in: ['receiver', 'customer', 'consignee'] };
-        }
-
-        // Date Range Filter
-        if (dateRange && dateRange !== 'ALL') {
-            const now = new Date();
-            if (dateRange === 'TODAY') {
-                const today = new Date();
-                today.setHours(0, 0, 0, 0);
-                where.createdAt = { gte: today };
-            } else if (dateRange === '24H') {
-                const d24 = new Date(Date.now() - 24 * 60 * 60 * 1000);
-                where.createdAt = { gte: d24 };
-            } else if (dateRange === '7D') {
-                const d7 = new Date();
-                d7.setDate(d7.getDate() - 7);
-                where.createdAt = { gte: d7 };
-            } else if (dateRange === '30D') {
-                const d30 = new Date();
-                d30.setDate(d30.getDate() - 30);
-                where.createdAt = { gte: d30 };
-            }
-        }
-
-        // Template Filter
-        if (templateName && templateName !== 'ALL') {
-            where.templateName = templateName;
-        }
-
-        // Search Filter (Fixed: removed non-existent externalMessageId field)
-        if (search) {
-            const cleanSearch = search.trim();
-            where.OR = [
-                { trackingNumber: { contains: cleanSearch } },
-                { recipientPhone: { contains: cleanSearch } },
-                { recipientName: { contains: cleanSearch } },
-                { chatwootMessageId: { contains: cleanSearch } },
-                { templateName: { contains: cleanSearch } }
-            ];
-        }
-
-        const [total, logs] = await Promise.all([
+        const [total, rawLogs] = await Promise.all([
             prisma.shipmentNotificationLog.count({ where }),
             prisma.shipmentNotificationLog.findMany({
                 where,
@@ -135,6 +94,8 @@ async function getNotificationLogs(req, res) {
                 take: limit
             })
         ]);
+
+        const logs = (rawLogs || []).map(whatsappReporting.maskLogRecord);
 
         // Aggregate statistics for header summary KPI cards
         const todayStart = new Date();
@@ -217,19 +178,188 @@ async function getNotificationLogs(req, res) {
             logs
         });
     } catch (err) {
-        logger.error(`[Admin WhatsApp Logs Error] ${err.message}`);
-        return res.status(500).json({ error: 'Failed to retrieve notification logs: ' + err.message });
+        logger.error(`[Admin WhatsApp Logs Error] ${sanitizeErrorMessage(err.message)}`);
+        return res.status(500).json({ error: 'Failed to retrieve notification logs: ' + sanitizeErrorMessage(err.message) });
+    }
+}
+
+/**
+ * GET /api/admin/whatsapp/logs/:id
+ * Expandable notification log detail (masked & redacted by default).
+ */
+async function getNotificationLogById(req, res) {
+    try {
+        const { id } = req.params;
+        const log = await prisma.shipmentNotificationLog.findUnique({
+            where: { id },
+            include: {
+                shipment: {
+                    select: {
+                        id: true,
+                        trackingNumber: true,
+                        carrierCode: true,
+                        status: true,
+                        createdAt: true
+                    }
+                },
+                policyDecisions: { orderBy: { createdAt: 'desc' } },
+                dispatchAttempts: { orderBy: { attemptNumber: 'asc' } },
+                fallbackApprovals: { orderBy: { createdAt: 'desc' } },
+                receiptEvents: { orderBy: { createdAt: 'desc' } },
+                operationalAlerts: { orderBy: { createdAt: 'desc' } }
+            }
+        });
+
+        if (!log) {
+            return res.status(404).json({ success: false, error: 'Notification log entry not found' });
+        }
+
+        const formatted = whatsappReporting.formatLogDetail(log);
+        if (Array.isArray(log.fallbackApprovals)) {
+            formatted.fallbackApprovals = log.fallbackApprovals.map((fa) => ({
+                ...fa,
+                requestedSenderPhone: maskPhone(fa.requestedSenderPhone),
+                chosenSenderPhone: maskPhone(fa.chosenSenderPhone),
+                previousAttemptEvidence: fa.previousAttemptEvidence
+                    ? redactOtpPayload(fa.previousAttemptEvidence)
+                    : null
+            }));
+        }
+
+        return res.json({ success: true, log: formatted });
+    } catch (err) {
+        logger.error(`[Admin WhatsApp Log Detail Error] ${sanitizeErrorMessage(err.message)}`);
+        return handleServiceError(res, err, 'Failed to retrieve notification log detail');
+    }
+}
+
+/**
+ * POST /api/admin/whatsapp/logs/:id/reveal
+ * Permission-controlled, audited reveal of phone/payload (NEVER reveals OTPs or credentials).
+ */
+async function revealNotificationLog(req, res) {
+    try {
+        const { id } = req.params;
+        const reason = String(req.body?.reason || '').trim();
+        const target = String(req.body?.target || req.body?.field || 'BOTH').trim().toUpperCase();
+
+        if (!reason) {
+            return res.status(400).json({ success: false, error: 'reason is required to reveal sensitive notification fields' });
+        }
+
+        if (!['PHONE', 'PAYLOAD', 'BOTH'].includes(target)) {
+            return res.status(400).json({ success: false, error: 'target must be PHONE, PAYLOAD, or BOTH' });
+        }
+
+        const log = await prisma.shipmentNotificationLog.findUnique({ where: { id } });
+        if (!log) {
+            return res.status(404).json({ success: false, error: 'Notification log entry not found' });
+        }
+
+        const otpRestricted = isOtpLog(log);
+        if (otpRestricted && target === 'PAYLOAD') {
+            return res.status(403).json({
+                success: false,
+                error: 'OTP and credential payloads cannot be revealed'
+            });
+        }
+
+        const revealPhone = target === 'PHONE' || target === 'BOTH';
+        const revealPayload = !otpRestricted && (target === 'PAYLOAD' || target === 'BOTH');
+        const action = target === 'PHONE' ? 'REVEAL_PHONE' : 'REVEAL_PAYLOAD';
+        const actor = getActorInfo(req);
+
+        let auditLog = null;
+        if (prisma?.whatsAppAuditAccessLog && typeof prisma.whatsAppAuditAccessLog.create === 'function') {
+            auditLog = await prisma.whatsAppAuditAccessLog.create({
+                data: {
+                    action,
+                    notificationLogId: log.id,
+                    actorId: actor.actorId,
+                    actorName: actor.actorName,
+                    actorRole: actor.actorRole,
+                    reason: sanitizeErrorMessage(reason),
+                    ipAddress: actor.ipAddress,
+                    userAgent: actor.userAgent
+                }
+            });
+        }
+
+        return res.json({
+            success: true,
+            id: log.id,
+            action,
+            otpRestricted,
+            auditLogId: auditLog?.id || null,
+            ...(revealPhone ? { recipientPhone: log.recipientPhone || null } : {}),
+            ...(revealPayload ? {
+                payloadJson: log.payloadJson !== undefined && log.payloadJson !== null
+                    ? redactSecrets(redactOtpPayload(log.payloadJson))
+                    : null,
+                responseJson: log.responseJson !== undefined && log.responseJson !== null
+                    ? redactSecrets(redactOtpPayload(log.responseJson))
+                    : null
+            } : {})
+        });
+    } catch (err) {
+        logger.error(`[Admin WhatsApp Reveal Error] ${sanitizeErrorMessage(err.message)}`);
+        return handleServiceError(res, err, 'Failed to reveal notification log');
+    }
+}
+
+/**
+ * GET /api/admin/whatsapp/logs/export
+ * Export masked, OTP/secret-redacted, formula-escaped CSV with audit log.
+ */
+async function exportNotificationLogsCsv(req, res) {
+    try {
+        const actor = getActorInfo(req);
+        const result = await whatsappReporting.exportMaskedCsv(req.query, {
+            ...actor,
+            reason: req.query?.reason ? String(req.query.reason).trim() : 'CSV_EXPORT'
+        });
+
+        res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+        res.setHeader('Content-Disposition', 'attachment; filename="whatsapp-logs-export.csv"');
+        if (result.auditLogId) {
+            res.setHeader('X-Audit-Log-Id', result.auditLogId);
+        }
+        return res.status(200).send(result.csv);
+    } catch (err) {
+        logger.error(`[Admin WhatsApp Export Error] ${sanitizeErrorMessage(err.message)}`);
+        return handleServiceError(res, err, 'Failed to export notification logs');
+    }
+}
+
+/**
+ * GET /api/admin/whatsapp/reports/summary
+ * Kuwait-time summary report metrics.
+ */
+async function getNotificationReportSummary(req, res) {
+    try {
+        const summary = await whatsappReporting.getReportSummary(req.query);
+        return res.json({ success: true, summary });
+    } catch (err) {
+        logger.error(`[Admin WhatsApp Report Summary Error] ${sanitizeErrorMessage(err.message)}`);
+        return handleServiceError(res, err, 'Failed to compute WhatsApp report summary');
     }
 }
 
 /**
  * POST /api/admin/whatsapp/resend/:id
- * Resend a failed or missing notification log entry
+ * POST /api/admin/whatsapp/logs/:id/resend
+ * Resend a failed or missing notification log entry through policy engine & dispatch.
  */
 async function resendNotification(req, res) {
     try {
         const { id } = req.params;
         const force = Boolean(req.body?.force);
+        const operatorReason = String(req.body?.operatorReason || req.body?.reason || '').trim();
+        const isV2Resend = Boolean(req.originalUrl?.includes('/logs/') || req.path?.includes('/logs/'));
+
+        if (isV2Resend && !operatorReason) {
+            return res.status(400).json({ success: false, error: 'operatorReason is required to resend a notification' });
+        }
 
         const existing = await prisma.shipmentNotificationLog.findUnique({
             where: { id }
@@ -252,7 +382,7 @@ async function resendNotification(req, res) {
             });
 
             if (anySent || ['SUBMIT', 'SUBMITTED', 'ACCEPTED', 'SENT', 'DELIVERED', 'READ'].includes(String(existing.status || '').toUpperCase())) {
-                return res.status(400).json({ 
+                return res.status(400).json({
                     error: `A notification was already successfully delivered for shipment ${existing.trackingNumber} to ${isSender ? 'Sender' : 'Consignee'}. Resending is disabled to prevent duplicate customer messages.`,
                     alreadySent: true
                 });
@@ -267,6 +397,11 @@ async function resendNotification(req, res) {
             return res.status(404).json({ error: 'Associated shipment not found' });
         }
 
+        const actorMeta = {
+            ...(operatorReason ? { operatorReason } : {}),
+            ...(req.user?.id ? { initiatedById: req.user.id, initiatedByName: req.user.name || req.user.email || null } : {})
+        };
+
         const role = String(existing.recipientRole || '').toLowerCase();
         let result;
         if (['sender', 'shipper', 'merchant'].includes(role) && chatwootNotificationService.isShipmentConfirmationEvent(existing.eventType)) {
@@ -275,7 +410,8 @@ async function resendNotification(req, res) {
                 templateName: 'shipment_confirmation_2',
                 disableProviderFallback: true,
                 existingLogId: existing.id,
-                force
+                force,
+                ...actorMeta
             });
         } else {
             const recipientPhone = ['sender', 'shipper', 'merchant'].includes(role)
@@ -294,14 +430,131 @@ async function resendNotification(req, res) {
                 eventType: existing.eventType,
                 templateName: existing.templateName,
                 force,
-                existingLogId: existing.id
+                existingLogId: existing.id,
+                ...actorMeta
             });
         }
 
         return res.json({ success: true, result });
     } catch (err) {
-        logger.error(`[Admin WhatsApp Resend Error] ${err.message}`);
-        return res.status(500).json({ error: err.message });
+        logger.error(`[Admin WhatsApp Resend Error] ${sanitizeErrorMessage(err.message)}`);
+        return res.status(500).json({ error: sanitizeErrorMessage(err.message) });
+    }
+}
+
+/**
+ * POST /api/admin/whatsapp/manual-send
+ * Admin/Ops manual send routed through policy engine + dispatch with shipment access & quiet-hours checks.
+ */
+async function manualSendNotification(req, res) {
+    try {
+        const {
+            shipmentId,
+            trackingNumber,
+            recipientRole = 'sender',
+            recipientPhone,
+            recipientName,
+            eventType = 'out_for_delivery',
+            templateName,
+            customMessage,
+            force = false,
+            operatorReason
+        } = req.body || {};
+
+        if (!shipmentId && !trackingNumber) {
+            return res.status(400).json({ success: false, error: 'shipmentId or trackingNumber is required' });
+        }
+
+        const shipment = await prisma.shipment.findFirst({
+            where: {
+                OR: [
+                    ...(shipmentId ? [{ id: String(shipmentId) }] : []),
+                    ...(trackingNumber ? [{ trackingNumber: String(trackingNumber) }] : [])
+                ]
+            }
+        });
+
+        if (!shipment) {
+            return res.status(404).json({ success: false, error: 'Shipment not found' });
+        }
+
+        if (!canAccessShipment(req, shipment)) {
+            return res.status(403).json({ success: false, error: 'Permission denied' });
+        }
+
+        const isQuiet = typeof whatsAppConfigService.isQuietHours === 'function'
+            ? await whatsAppConfigService.isQuietHours().catch(() => false)
+            : false;
+
+        const cleanReason = String(operatorReason || '').trim();
+        if ((isQuiet || force) && !cleanReason) {
+            return res.status(400).json({
+                success: false,
+                error: 'operatorReason is required for quiet-hours or forced manual dispatch'
+            });
+        }
+
+        const effectiveRole = String(recipientRole || 'sender').toLowerCase();
+        if (!['sender', 'receiver', 'customer', 'consignee', 'driver'].includes(effectiveRole)) {
+            return res.status(400).json({ success: false, error: 'Invalid recipient role' });
+        }
+
+        let targetPhone = recipientPhone;
+        let targetCountryCode = null;
+        if (effectiveRole === 'sender') {
+            targetPhone = targetPhone || shipment.origin?.phone || shipment.shipperPhone || shipment.customerPhone;
+            targetCountryCode = shipment.origin?.phoneCountryCode || shipment.shipperPhoneCountryCode;
+        } else if (effectiveRole === 'driver') {
+            targetPhone = targetPhone || shipment.driverPhone;
+            targetCountryCode = shipment.driverPhoneCountryCode;
+        } else {
+            targetPhone = targetPhone || shipment.destination?.phone || shipment.receiverPhone || shipment.consigneePhone;
+            targetCountryCode = shipment.destination?.phoneCountryCode || shipment.receiverPhoneCountryCode || shipment.consigneePhoneCountryCode;
+        }
+
+        if (!targetPhone) {
+            return res.status(400).json({ success: false, error: 'Recipient phone number is missing' });
+        }
+
+        const actorMeta = {
+            ...(cleanReason ? { operatorReason: cleanReason } : {}),
+            ...(req.user?.id ? { initiatedById: req.user.id, initiatedByName: req.user.name || req.user.email || null } : {})
+        };
+
+        if (effectiveRole === 'sender' && chatwootNotificationService.isShipmentConfirmationEvent(eventType)) {
+            if (recipientPhone || customMessage || (templateName && templateName !== 'shipment_confirmation_2')) {
+                return res.status(400).json({
+                    success: false,
+                    error: 'Shipment confirmations use the approved shipper template and shipment phone'
+                });
+            }
+            const result = await chatwootNotificationService.sendShipmentNotification(eventType, shipment, {
+                recipientRole: 'sender',
+                templateName: 'shipment_confirmation_2',
+                disableProviderFallback: true,
+                force: Boolean(force),
+                ...actorMeta
+            });
+            return res.json({ success: true, result });
+        }
+
+        const result = await whatsappService.sendNotification({
+            shipment,
+            recipientRole: effectiveRole,
+            recipientPhone: targetPhone,
+            recipientCountryCode: targetCountryCode,
+            recipientName: recipientName || (effectiveRole === 'driver' ? shipment.driverName : (effectiveRole === 'sender' ? (shipment.origin?.contactPerson || shipment.origin?.name) : shipment.customerName)),
+            eventType,
+            templateName,
+            customMessage,
+            force: Boolean(force),
+            ...actorMeta
+        });
+
+        return res.json({ success: true, result });
+    } catch (err) {
+        logger.error(`[Admin Manual Send Error] ${sanitizeErrorMessage(err.message)}`);
+        return handleServiceError(res, err, 'Failed to dispatch manual WhatsApp notification');
     }
 }
 
@@ -312,7 +565,7 @@ async function resendNotification(req, res) {
 async function sendShipmentWhatsApp(req, res) {
     try {
         const { trackingNumber } = req.params;
-        const { recipientRole, recipientPhone, recipientName, eventType, templateName, customMessage, force } = req.body;
+        const { recipientRole, recipientPhone, recipientName, eventType, templateName, customMessage, force, operatorReason } = req.body;
 
         const shipment = await prisma.shipment.findFirst({
             where: { trackingNumber }
@@ -347,7 +600,6 @@ async function sendShipmentWhatsApp(req, res) {
             targetPhone = targetPhone || shipment.driverPhone;
             targetCountryCode = shipment.driverPhoneCountryCode;
         } else {
-            // Customer / Receiver
             targetPhone = targetPhone || shipment.destination?.phone || shipment.receiverPhone || shipment.consigneePhone;
             targetCountryCode = shipment.destination?.phoneCountryCode || shipment.receiverPhoneCountryCode || shipment.consigneePhoneCountryCode;
         }
@@ -355,6 +607,12 @@ async function sendShipmentWhatsApp(req, res) {
         if (!targetPhone) {
             return res.status(400).json({ error: 'Recipient phone number is missing' });
         }
+
+        const cleanReason = String(operatorReason || '').trim();
+        const actorMeta = {
+            ...(cleanReason ? { operatorReason: cleanReason } : {}),
+            ...(req.user?.id ? { initiatedById: req.user.id, initiatedByName: req.user.name || req.user.email || null } : {})
+        };
 
         const requestedEvent = eventType || 'out_for_delivery';
         if (effectiveRole === 'sender' && chatwootNotificationService.isShipmentConfirmationEvent(requestedEvent)) {
@@ -365,7 +623,8 @@ async function sendShipmentWhatsApp(req, res) {
                 recipientRole: 'sender',
                 templateName: 'shipment_confirmation_2',
                 disableProviderFallback: true,
-                force: Boolean(force)
+                force: Boolean(force),
+                ...actorMeta
             });
             return res.json({ success: true, result });
         }
@@ -379,13 +638,14 @@ async function sendShipmentWhatsApp(req, res) {
             eventType: requestedEvent,
             templateName,
             customMessage,
-            force: Boolean(force)
+            force: Boolean(force),
+            ...actorMeta
         });
 
         return res.json({ success: true, result });
     } catch (err) {
-        logger.error(`[Shipment WhatsApp Send Error] ${err.message}`);
-        return res.status(500).json({ error: err.message });
+        logger.error(`[Shipment WhatsApp Send Error] ${sanitizeErrorMessage(err.message)}`);
+        return res.status(500).json({ error: sanitizeErrorMessage(err.message) });
     }
 }
 
@@ -398,7 +658,7 @@ async function getMetaTemplates(req, res) {
         const templates = await whatsappService.getMetaTemplates();
         return res.json({ success: true, data: templates });
     } catch (err) {
-        logger.error(`[WhatsApp Get Templates Controller Error] ${err.message}`);
+        logger.error(`[WhatsApp Get Templates Controller Error] ${sanitizeErrorMessage(err.message)}`);
         return res.status(500).json({ success: false, error: 'Failed to retrieve WhatsApp templates' });
     }
 }
@@ -430,7 +690,7 @@ async function syncMicroserviceTelemetry(req, res) {
             microMessages = resp.data?.messages || [];
         } catch (fetchErr) {
             microFetchError = fetchErr;
-            logger.warn(`[Sync Telemetry] Could not fetch messages from microservice: ${fetchErr.message}`);
+            logger.warn(`[Sync Telemetry] Could not fetch messages from microservice: ${sanitizeErrorMessage(fetchErr.message)}`);
         }
 
         let updatedCount = 0;
@@ -441,6 +701,7 @@ async function syncMicroserviceTelemetry(req, res) {
             const targetLog = await prisma.shipmentNotificationLog.findFirst({
                 where: {
                     OR: [
+                        { providerMessageId: msg.wamid },
                         { chatwootMessageId: msg.wamid },
                         { chatwootMessageId: msg.id }
                     ]
@@ -510,7 +771,7 @@ async function syncMicroserviceTelemetry(req, res) {
         );
 
         if (microFetchError && validChatwootLogs.length === 0) {
-            return res.status(502).json({ error: `Could not reach WhatsApp microservice: ${microFetchError.message}` });
+            return res.status(502).json({ error: `Could not reach WhatsApp microservice: ${sanitizeErrorMessage(microFetchError.message)}` });
         }
 
         let chatwootUpdatedCount = 0;
@@ -549,7 +810,7 @@ async function syncMicroserviceTelemetry(req, res) {
                                     ? cwRes
                                     : [];
                 } catch (cwErr) {
-                    logger.warn(`[Sync Telemetry] Could not fetch Chatwoot messages for conv ${convId}: ${cwErr.message}`);
+                    logger.warn(`[Sync Telemetry] Could not fetch Chatwoot messages for conv ${convId}: ${sanitizeErrorMessage(cwErr.message)}`);
                     continue;
                 }
 
@@ -597,7 +858,7 @@ async function syncMicroserviceTelemetry(req, res) {
                             status: nextCwStatus,
                             responseJson: updatedResp,
                             ...(nextCwStatus === 'FAILED' && externalError
-                                ? { errorMessage: String(externalError).slice(0, 1000) }
+                                ? { errorMessage: sanitizeErrorMessage(String(externalError)).slice(0, 1000) }
                                 : {})
                         }
                     });
@@ -614,21 +875,40 @@ async function syncMicroserviceTelemetry(req, res) {
             microserviceUpdatedCount,
             chatwootUpdatedCount,
             updatedCount,
-            ...(microFetchError ? { microserviceWarning: microFetchError.message } : {}),
+            ...(microFetchError ? { microserviceWarning: sanitizeErrorMessage(microFetchError.message) } : {}),
             message: `Successfully synchronized telemetry: ${updatedCount} records updated.`
         });
     } catch (err) {
-        logger.error(`[Sync Microservice Telemetry Error] ${err.message}`);
-        return res.status(500).json({ error: err.message });
+        logger.error(`[Sync Microservice Telemetry Error] ${sanitizeErrorMessage(err.message)}`);
+        return res.status(500).json({ error: sanitizeErrorMessage(err.message) });
     }
 }
 
 /**
  * POST /api/admin/whatsapp/dispatch-queued
- * Safely batch-dispatches all pending/queued notifications with strict deduplication guards.
+ * Safely batch-dispatches pending/queued notifications with atomic queue lease & row leases.
  */
 async function dispatchQueuedNotifications(req, res) {
+    const lockKey = 'whatsapp_admin_dispatch_queued';
+    const leaseOwner = `admin-dispatch:${process.pid}:${Date.now()}`;
+    let leaseAcquired = false;
+
     try {
+        if (typeof whatsappDispatch.acquireQueueLease === 'function') {
+            const lease = await whatsappDispatch.acquireQueueLease({
+                lockKey,
+                ownerId: leaseOwner,
+                ttlMs: 120000
+            });
+            if (lease === false || (lease && lease.acquired === false)) {
+                return res.status(409).json({
+                    success: false,
+                    error: 'Queued WhatsApp dispatch is already running on another worker'
+                });
+            }
+            leaseAcquired = true;
+        }
+
         const limit = Math.min(300, Math.max(1, parseInt(req.body?.limit || '200', 10)));
         const queuedLogs = await prisma.shipmentNotificationLog.findMany({
             where: {
@@ -658,46 +938,58 @@ async function dispatchQueuedNotifications(req, res) {
         let failed = 0;
 
         for (const log of queuedLogs) {
-            const roleGroup = ['sender', 'shipper', 'merchant'];
-
-            // 1. Strict Deduplication Check: Local DB
-            const anySent = await prisma.shipmentNotificationLog.findFirst({
-                where: {
-                    trackingNumber: log.trackingNumber,
-                    eventType: log.eventType,
-                    recipientRole: { in: roleGroup },
-                    status: { in: ['submitted', 'SUBMITTED', 'submit', 'SUBMIT', 'accepted', 'ACCEPTED', 'SENT', 'sent', 'DELIVERED', 'delivered', 'READ', 'read'] },
-                    id: { not: log.id }
+            let rowLeaseClaimed = false;
+            if (typeof whatsappDispatch.claimNotificationRowLease === 'function') {
+                const rowLease = await whatsappDispatch.claimNotificationRowLease({
+                    logId: log.id,
+                    ownerId: leaseOwner,
+                    ttlMs: 60000
+                });
+                if (rowLease === false || (rowLease && (rowLease.claimed === false || rowLease.acquired === false))) {
+                    skipped++;
+                    continue;
                 }
-            });
-
-            if (anySent) {
-                await prisma.shipmentNotificationLog.update({
-                    where: { id: log.id },
-                    data: {
-                        status: 'SKIPPED',
-                        errorMessage: `Notification already delivered for this recipient role (Log ${anySent.id})`
-                    }
-                });
-                skipped++;
-                continue;
-            }
-
-            // 2. Fetch associated shipment if not eager-loaded
-            const shipment = log.shipment || await prisma.shipment.findFirst({
-                where: { trackingNumber: log.trackingNumber }
-            });
-
-            if (!shipment) {
-                await prisma.shipmentNotificationLog.update({
-                    where: { id: log.id },
-                    data: { status: 'FAILED', errorMessage: 'Associated shipment record missing' }
-                });
-                failed++;
-                continue;
+                rowLeaseClaimed = true;
             }
 
             try {
+                const roleGroup = ['sender', 'shipper', 'merchant'];
+
+                const anySent = await prisma.shipmentNotificationLog.findFirst({
+                    where: {
+                        trackingNumber: log.trackingNumber,
+                        eventType: log.eventType,
+                        recipientRole: { in: roleGroup },
+                        status: { in: ['submitted', 'SUBMITTED', 'submit', 'SUBMIT', 'accepted', 'ACCEPTED', 'SENT', 'sent', 'DELIVERED', 'delivered', 'READ', 'read'] },
+                        id: { not: log.id }
+                    }
+                });
+
+                if (anySent) {
+                    await prisma.shipmentNotificationLog.update({
+                        where: { id: log.id },
+                        data: {
+                            status: 'SKIPPED',
+                            errorMessage: `Notification already delivered for this recipient role (Log ${anySent.id})`
+                        }
+                    });
+                    skipped++;
+                    continue;
+                }
+
+                const shipment = log.shipment || await prisma.shipment.findFirst({
+                    where: { trackingNumber: log.trackingNumber }
+                });
+
+                if (!shipment) {
+                    await prisma.shipmentNotificationLog.update({
+                        where: { id: log.id },
+                        data: { status: 'FAILED', errorMessage: 'Associated shipment record missing' }
+                    });
+                    failed++;
+                    continue;
+                }
+
                 const sender = chatwootNotificationService.getNotificationTargets(log.eventType, shipment, 'sender')[0];
                 if (!sender?.phone) {
                     await prisma.shipmentNotificationLog.update({
@@ -737,12 +1029,13 @@ async function dispatchQueuedNotifications(req, res) {
                     skipped++;
                 }
             } catch (dispatchErr) {
-                logger.warn(`[Batch Dispatch] Failed for ${log.trackingNumber} (${log.recipientRole}): ${dispatchErr.message}`);
+                logger.warn(`[Batch Dispatch] Failed for ${log.trackingNumber} (${log.recipientRole}): ${sanitizeErrorMessage(dispatchErr.message)}`);
                 failed++;
+            } finally {
+                if (rowLeaseClaimed && typeof whatsappDispatch.releaseNotificationRowLease === 'function') {
+                    await whatsappDispatch.releaseNotificationRowLease({ logId: log.id, ownerId: leaseOwner }).catch(() => {});
+                }
             }
-
-            // Throttle 200ms between sends to protect Meta API rate limits
-            await new Promise(r => setTimeout(r, 200));
         }
 
         return res.json({
@@ -754,42 +1047,230 @@ async function dispatchQueuedNotifications(req, res) {
             message: `Batch processed: ${dispatched} sent, ${skipped} skipped (duplicates), ${failed} failed.`
         });
     } catch (err) {
-        logger.error(`[Dispatch Queued Error] ${err.message}`);
-        return res.status(500).json({ error: err.message });
+        logger.error(`[Dispatch Queued Error] ${sanitizeErrorMessage(err.message)}`);
+        return res.status(500).json({ error: sanitizeErrorMessage(err.message) });
+    } finally {
+        if (leaseAcquired && typeof whatsappDispatch.releaseQueueLease === 'function') {
+            await whatsappDispatch.releaseQueueLease({ lockKey, ownerId: leaseOwner }).catch(() => {});
+        }
     }
 }
 
 /**
- * GET /api/settings/whatsapp
+ * GET /api/admin/whatsapp/fallback-approvals
+ */
+async function listFallbackApprovals(req, res) {
+    try {
+        const result = await whatsappFallbackApprovalService.listFallbackApprovals({
+            status: req.query?.status || null,
+            limit: req.query?.limit,
+            offset: req.query?.offset
+        });
+        return res.json({ success: true, ...result });
+    } catch (err) {
+        logger.error(`[List Fallback Approvals Error] ${sanitizeErrorMessage(err.message)}`);
+        return handleServiceError(res, err, 'Failed to list fallback approvals');
+    }
+}
+
+/**
+ * POST /api/admin/whatsapp/fallback-approvals/:id/approve
+ * Approve a pending fallback task and execute the operator-approved fallback dispatch.
+ */
+async function approveFallback(req, res) {
+    try {
+        const actor = getActorInfo(req);
+        const approved = await whatsappFallbackApprovalService.approveFallback({
+            approvalId: req.params.id,
+            actorId: actor.actorId,
+            actorName: actor.actorName,
+            chosenProvider: req.body?.chosenProvider,
+            chosenSenderId: req.body?.chosenSenderId,
+            chosenSenderPhone: req.body?.chosenSenderPhone || null,
+            chosenInboxId: req.body?.chosenInboxId || null,
+            decisionReason: req.body?.decisionReason
+        });
+
+        let dispatchResult = null;
+        let finalApproval = approved;
+
+        const log = await prisma.shipmentNotificationLog.findUnique({
+            where: { id: approved.notificationLogId },
+            include: { shipment: true }
+        });
+
+        if (log) {
+            const shipment = log.shipment || (log.trackingNumber
+                ? await prisma.shipment.findFirst({ where: { trackingNumber: log.trackingNumber } })
+                : null);
+
+            if (shipment) {
+                const role = String(log.recipientRole || 'sender').toLowerCase();
+                const recipientPhone = ['sender', 'shipper', 'merchant'].includes(role)
+                    ? (shipment.origin?.phone || shipment.shipperPhone || shipment.customerPhone)
+                    : role === 'driver'
+                        ? shipment.driverPhone
+                        : (shipment.destination?.phone || shipment.receiverPhone || shipment.consigneePhone);
+
+                if (recipientPhone) {
+                    dispatchResult = await whatsappService.sendNotification({
+                        shipment,
+                        recipientRole: ['shipper', 'merchant'].includes(role) ? 'sender' : log.recipientRole,
+                        recipientPhone,
+                        recipientName: log.recipientName,
+                        eventType: log.eventType,
+                        templateName: log.templateName,
+                        existingLogId: log.id,
+                        preferredProvider: approved.chosenProvider,
+                        chosenSenderId: approved.chosenSenderId,
+                        chosenInboxId: approved.chosenInboxId,
+                        fallbackApprovalId: approved.id,
+                        operatorReason: approved.decisionReason,
+                        initiatedById: actor.actorId,
+                        initiatedByName: actor.actorName
+                    });
+                }
+            }
+
+            finalApproval = await whatsappFallbackApprovalService.markFallbackExecuted({
+                approvalId: approved.id,
+                attemptId: dispatchResult?.attemptId || null
+            });
+        }
+
+        return res.json({
+            success: true,
+            approval: finalApproval,
+            dispatchResult
+        });
+    } catch (err) {
+        logger.error(`[Approve Fallback Error] ${sanitizeErrorMessage(err.message)}`);
+        return handleServiceError(res, err, 'Failed to approve fallback');
+    }
+}
+
+/**
+ * POST /api/admin/whatsapp/fallback-approvals/:id/reject
+ */
+async function rejectFallback(req, res) {
+    try {
+        const actor = getActorInfo(req);
+        const approval = await whatsappFallbackApprovalService.rejectFallback({
+            approvalId: req.params.id,
+            actorId: actor.actorId,
+            actorName: actor.actorName,
+            decisionReason: req.body?.decisionReason
+        });
+        return res.json({ success: true, approval });
+    } catch (err) {
+        logger.error(`[Reject Fallback Error] ${sanitizeErrorMessage(err.message)}`);
+        return handleServiceError(res, err, 'Failed to reject fallback');
+    }
+}
+
+/**
+ * GET /api/admin/whatsapp/alerts
+ */
+async function listAlerts(req, res) {
+    try {
+        const result = await whatsappAlertService.listAlerts({
+            status: req.query?.status,
+            alertType: req.query?.alertType,
+            severity: req.query?.severity,
+            limit: req.query?.limit,
+            offset: req.query?.offset
+        });
+        return res.json({ success: true, ...result });
+    } catch (err) {
+        logger.error(`[List Alerts Error] ${sanitizeErrorMessage(err.message)}`);
+        return handleServiceError(res, err, 'Failed to list operational alerts');
+    }
+}
+
+/**
+ * POST /api/admin/whatsapp/alerts/:id/acknowledge
+ */
+async function acknowledgeAlert(req, res) {
+    try {
+        const actor = getActorInfo(req);
+        const alert = await whatsappAlertService.acknowledgeAlert({
+            alertId: req.params.id,
+            actorId: actor.actorId,
+            actorName: actor.actorName,
+            note: req.body?.note || req.body?.reason
+        });
+        return res.json({ success: true, alert });
+    } catch (err) {
+        logger.error(`[Acknowledge Alert Error] ${sanitizeErrorMessage(err.message)}`);
+        return handleServiceError(res, err, 'Failed to acknowledge operational alert');
+    }
+}
+
+/**
+ * POST /api/admin/whatsapp/alerts/:id/resolve
+ */
+async function resolveAlert(req, res) {
+    try {
+        const actor = getActorInfo(req);
+        const alert = await whatsappAlertService.resolveAlert({
+            alertId: req.params.id,
+            actorId: actor.actorId,
+            actorName: actor.actorName,
+            resolutionNote: req.body?.resolutionNote || req.body?.note || req.body?.reason
+        });
+        return res.json({ success: true, alert });
+    } catch (err) {
+        logger.error(`[Resolve Alert Error] ${sanitizeErrorMessage(err.message)}`);
+        return handleServiceError(res, err, 'Failed to resolve operational alert');
+    }
+}
+
+/**
+ * POST /api/admin/whatsapp/alerts/sweep
+ */
+async function sweepAlerts(req, res) {
+    try {
+        const result = await whatsappAlertService.runOperationalAlertSweep({
+            now: req.body?.now
+        });
+        return res.json({ success: true, ...result });
+    } catch (err) {
+        logger.error(`[Sweep Alerts Error] ${sanitizeErrorMessage(err.message)}`);
+        return handleServiceError(res, err, 'Failed to run operational alert sweep');
+    }
+}
+
+/**
+ * GET /api/admin/whatsapp/config
  * Admin-only: retrieve WhatsApp configuration with masked secrets and event rules
  */
 async function getWhatsAppConfig(req, res) {
     try {
-        const config = await whatsAppConfigService.getConfig({ internal: false });
+        const whatsappConfig = await whatsAppConfigService.getConfig({ internal: false });
         const rules = await whatsAppConfigService.getRules();
         return res.json({
             success: true,
-            config,
+            config: whatsappConfig,
             rules
         });
     } catch (err) {
-        logger.error(`[getWhatsAppConfig Error] ${err.message}`);
-        return res.status(500).json({ success: false, error: err.message });
+        logger.error(`[getWhatsAppConfig Error] ${sanitizeErrorMessage(err.message)}`);
+        return res.status(500).json({ success: false, error: sanitizeErrorMessage(err.message) });
     }
 }
 
 /**
- * PUT /api/settings/whatsapp
+ * PUT /api/admin/whatsapp/config
  * Admin-only: update WhatsApp configuration and rules, preserving existing secrets
  */
 async function updateWhatsAppConfig(req, res) {
     try {
-        const { config, rules } = req.body || {};
+        const { config: nextCfg, rules } = req.body || {};
         let updatedConfig = null;
         let updatedRules = null;
 
-        if (config && typeof config === 'object') {
-            updatedConfig = await whatsAppConfigService.updateConfig(config);
+        if (nextCfg && typeof nextCfg === 'object') {
+            updatedConfig = await whatsAppConfigService.updateConfig(nextCfg);
         } else {
             updatedConfig = await whatsAppConfigService.getConfig({ internal: false });
         }
@@ -806,8 +1287,8 @@ async function updateWhatsAppConfig(req, res) {
             rules: updatedRules
         });
     } catch (err) {
-        logger.error(`[updateWhatsAppConfig Error] ${err.message}`);
-        return res.status(500).json({ success: false, error: err.message });
+        logger.error(`[updateWhatsAppConfig Error] ${sanitizeErrorMessage(err.message)}`);
+        return res.status(500).json({ success: false, error: sanitizeErrorMessage(err.message) });
     }
 }
 
@@ -818,7 +1299,7 @@ async function updateWhatsAppConfig(req, res) {
 async function sendManualPaymentLinkNotice(req, res) {
     try {
         const { trackingNumber } = req.params;
-        const { customPaymentUrl, paymentUrl, amount, recipientRole, recipientPhone, currency = 'KWD' } = req.body || {};
+        const { customPaymentUrl, paymentUrl, amount, recipientRole, recipientPhone, currency = 'KWD', operatorReason } = req.body || {};
 
         const effectivePaymentUrl = customPaymentUrl || paymentUrl;
 
@@ -866,6 +1347,10 @@ async function sendManualPaymentLinkNotice(req, res) {
             return res.status(404).json({ success: false, error: 'Shipment not found' });
         }
 
+        if (!canAccessShipment(req, shipment)) {
+            return res.status(403).json({ success: false, error: 'Permission denied' });
+        }
+
         const role = (recipientRole === 'sender' || recipientRole === 'shipper') ? 'sender' : 'receiver';
         const finalAmount = effectiveAmount || Number(shipment.remainingBalance || shipment.price || 0).toFixed(3);
 
@@ -875,7 +1360,9 @@ async function sendManualPaymentLinkNotice(req, res) {
             recipientPhone,
             paymentLink: trimmedUrl,
             amount: finalAmount,
-            currency: shipment.currency || currency
+            currency: shipment.currency || currency,
+            ...(operatorReason ? { operatorReason: String(operatorReason).trim() } : {}),
+            ...(req.user?.id ? { initiatedById: req.user.id, initiatedByName: req.user.name || req.user.email || null } : {})
         });
 
         return res.json({
@@ -884,18 +1371,30 @@ async function sendManualPaymentLinkNotice(req, res) {
             data: result
         });
     } catch (err) {
-        logger.error(`[sendManualPaymentLinkNotice Error] ${err.message}`);
-        return res.status(500).json({ success: false, error: err.message });
+        logger.error(`[sendManualPaymentLinkNotice Error] ${sanitizeErrorMessage(err.message)}`);
+        return res.status(500).json({ success: false, error: sanitizeErrorMessage(err.message) });
     }
 }
 
 module.exports = {
     getNotificationLogs,
+    getNotificationLogById,
+    revealNotificationLog,
+    exportNotificationLogsCsv,
+    getNotificationReportSummary,
     resendNotification,
+    manualSendNotification,
     sendShipmentWhatsApp,
     getMetaTemplates,
     syncMicroserviceTelemetry,
     dispatchQueuedNotifications,
+    listFallbackApprovals,
+    approveFallback,
+    rejectFallback,
+    listAlerts,
+    acknowledgeAlert,
+    resolveAlert,
+    sweepAlerts,
     getWhatsAppConfig,
     updateWhatsAppConfig,
     sendManualPaymentLinkNotice

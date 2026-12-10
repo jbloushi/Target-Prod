@@ -3,6 +3,7 @@ const { prisma } = require('../config/database');
 const logger = require('../utils/logger');
 const config = require('../config/config');
 const chatwootNotificationService = require('../services/chatwootNotificationService');
+const whatsappReceiptService = require('../services/whatsappReceipt.service');
 const { compactHistory, persistTrackingEvents, buildHistoryKey } = require('./shipment.helpers');
 const { normalizeStatus, isStatusAhead, isTerminalStatus, isNegativeOrExceptionPhrase } = require('../constants/statusConstants');
 
@@ -44,6 +45,7 @@ function verifyChatwootSignature(req, webhookSecret) {
     const rawBody = req.rawBody !== undefined && req.rawBody !== null
         ? (Buffer.isBuffer(req.rawBody) ? req.rawBody.toString('utf8') : String(req.rawBody))
         : '';
+    if (!rawBody) return false;
 
     const timestamp = String(req.headers['x-chatwoot-timestamp'] ?? '').trim();
     if (timestamp) {
@@ -217,11 +219,10 @@ exports.handleChatwootWebhook = async (req, res) => {
     const candidateSecrets = [webhookSecret, ...liveSecrets].filter(Boolean);
 
     if (candidateSecrets.length === 0) {
-        if (process.env.NODE_ENV !== 'test' || process.env.ENFORCE_WEBHOOK_SECRETS === 'true') {
-            logger.warn('[chatwoot-webhook] Webhook secret not configured on server - failing closed');
-            return res.status(401).json({ ok: false, error: 'Webhook secret is not configured' });
-        }
-    } else if (!candidateSecrets.some(sec => verifyChatwootSignature(req, sec))) {
+        logger.warn('[chatwoot-webhook] Webhook secret not configured on server - failing closed');
+        return res.status(401).json({ ok: false, error: 'Webhook secret is not configured' });
+    }
+    if (!candidateSecrets.some(sec => verifyChatwootSignature(req, sec))) {
         logger.warn('[chatwoot-webhook] invalid signature — request rejected');
         return res.status(401).json({ ok: false, error: 'Invalid webhook signature' });
     }
@@ -275,64 +276,25 @@ exports.handleChatwootWebhook = async (req, res) => {
     }
 
     try {
-        const whereClause = messageId && sourceId
-            ? { OR: [{ chatwootMessageId: messageId }, { chatwootMessageId: String(sourceId) }] }
-            : { chatwootMessageId: messageId || String(sourceId) };
-        const logs = await prisma.shipmentNotificationLog.findMany({
-            where: whereClause,
-            select: { id: true, status: true, errorMessage: true, responseJson: true }
-        });
         const timestamp = parseChatwootTimestamp(
             body.updated_at || body.message?.updated_at || body.timestamp || body.created_at || body.message?.created_at
         );
-        const timestampIso = timestamp.toISOString();
-        let updatedCount = 0;
 
-        for (const log of logs) {
-            if (!shouldApplyChatwootStatus(log.status, mappedStatus, {
-                currentErrorMessage: log.errorMessage,
-                nextExternalError: externalError
-            })) {
-                continue;
-            }
-            const responseJson = log.responseJson && typeof log.responseJson === 'object' && !Array.isArray(log.responseJson)
-                ? log.responseJson
-                : {};
-            const nextResponseJson = { ...responseJson, chatwootStatusUpdatedAt: timestampIso };
-            if (sourceId) {
-                nextResponseJson.source_id = String(sourceId);
-                nextResponseJson.wamid = responseJson.wamid || String(sourceId);
-            }
-            if (externalError) {
-                const existingAttrs = responseJson.content_attributes && typeof responseJson.content_attributes === 'object'
-                    ? responseJson.content_attributes
-                    : {};
-                nextResponseJson.content_attributes = { ...existingAttrs, external_error: String(externalError) };
-            }
-            if (mappedStatus === 'DELIVERED') {
-                nextResponseJson.deliveredAt = responseJson.deliveredAt || timestampIso;
-            }
-            if (mappedStatus === 'READ') {
-                nextResponseJson.readAt = responseJson.readAt || timestampIso;
-                nextResponseJson.deliveredAt = responseJson.deliveredAt || timestampIso;
-            }
-            if (mappedStatus === 'FAILED') {
-                nextResponseJson.failedAt = responseJson.failedAt || timestampIso;
-            }
+        const result = await whatsappReceiptService.processReceiptEvent({
+            provider: 'CHATWOOT',
+            sourceWebhook: 'CHATWOOT',
+            chatwootMessageId: messageId || (sourceId ? String(sourceId) : null),
+            providerMessageId: sourceId ? String(sourceId) : null,
+            confirmedInboxId: body.inbox?.id ? String(body.inbox.id) : (body.conversation?.inbox_id ? String(body.conversation.inbox_id) : null),
+            rawStatus: normalizedRawStatus,
+            eventTimestamp: timestamp,
+            errorMessage: externalError,
+            rawPayload: body
+        });
 
-            await prisma.shipmentNotificationLog.update({
-                where: { id: log.id },
-                data: {
-                    status: mappedStatus,
-                    responseJson: nextResponseJson,
-                    ...(mappedStatus === 'FAILED' && externalError ? { errorMessage: String(externalError).slice(0, 1000) } : {})
-                }
-            });
-            updatedCount += 1;
-        }
-
+        const updatedCount = result.updatedCount || 0;
         logger.info(`[chatwoot-webhook] status=${mappedStatus} matched=${updatedCount}`);
-        if (logs.length === 0) {
+        if (result.matchedCount === 0) {
             logger.warn('[chatwoot-webhook] no notification log matched the message update');
         }
         return res.status(200).json({ ok: true, updated: updatedCount });
