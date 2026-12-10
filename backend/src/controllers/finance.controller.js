@@ -1524,7 +1524,17 @@ exports.sendStatementNotification = async (req, res) => {
         });
         if (!organization) return res.status(404).json({ success: false, error: 'Organization not found' });
 
-        const { templateName, recipientPhone: customPhone, recipientName: customName, customBalance, customDate } = req.body || {};
+        const {
+            templateName,
+            recipientPhone: customPhone,
+            recipientName: customName,
+            customBalance,
+            customDate,
+            operatorReason = null,
+            reason = null,
+            quietHoursExceptionRequested = false,
+            confirmed = false
+        } = req.body || {};
         const assignedMember = organization.members?.find(m => m.role === 'org_manager')
             || organization.members?.find(m => m.role === 'admin')
             || organization.members?.find(m => m.phone);
@@ -1554,6 +1564,14 @@ exports.sendStatementNotification = async (req, res) => {
             unappliedBalance: Number(organization.unappliedBalance ?? overview?.unappliedCash ?? 0)
         };
 
+        const roleLower = String(req.user?.role || '').toLowerCase();
+        const hasQuietHoursBypassPermission = Boolean(
+            req.user?.role && (
+                hasCapability(req.user.role, 'MANAGE_SYSTEM_SETTINGS') ||
+                ['admin', 'manager', 'accounting'].includes(roleLower)
+            )
+        );
+
         const whatsappIntegration = require('../services/whatsappIntegration.service');
         const result = await whatsappIntegration.sendStatementNotification({
             organization,
@@ -1562,13 +1580,49 @@ exports.sendStatementNotification = async (req, res) => {
             summary,
             currency,
             templateName,
-            customDate
+            customDate,
+            messageCategory: 'BILLING',
+            eventType: 'billing_statement',
+            actorId: req.user?.id || null,
+            actorName: req.user?.name || req.user?.email || null,
+            operatorReason: String(operatorReason || reason || '').trim() || null,
+            quietHoursExceptionRequested: Boolean(quietHoursExceptionRequested),
+            hasQuietHoursBypassPermission,
+            confirmed: Boolean(confirmed),
+            trigger: 'FINANCE_STATEMENT'
         });
 
-        logger.info(`[Finance] Dispatched account statement notification for ${organization.name} (${orgId}) to ${result.phone || phone} (Template: ${result.template || templateName || 'DEFAULT'})`);
+        const normalizedStatus = String(result?.status || '').toUpperCase();
+        if (result?.allowed === false || result?.blocked === true || ['SKIPPED', 'BLOCKED'].includes(normalizedStatus)) {
+            const reasonCode = result?.reasonCode || result?.policyDecision?.reasonCode || 'BILLING_POLICY_BLOCKED';
+            const blockReason = result?.reason || result?.errorMessage || result?.policyDecision?.reason || 'Account statement WhatsApp notification blocked by billing policy.';
+            const statusCode = reasonCode === 'QUIET_HOURS_EXCEPTION_DENIED' ? 403 : 422;
+            return res.status(statusCode).json({
+                success: false,
+                code: reasonCode,
+                error: blockReason,
+                reason: blockReason,
+                policyDecision: result?.policyDecision || result
+            });
+        }
+
+        if (normalizedStatus === 'QUEUED') {
+            return res.status(202).json({
+                success: true,
+                queued: true,
+                message: result?.reason || 'Account statement notification queued for Kuwait quiet hours.',
+                dispatchStatus: 'QUEUED',
+                queuedDueAt: result?.queuedDueAt || null,
+                policyDecision: result?.policyDecision || result,
+                data: result
+            });
+        }
+
+        const { maskPhone } = require('../utils/whatsappRedaction.util');
+        logger.info(`[Finance] Dispatched account statement notification for ${organization.name} (${orgId}) to ${maskPhone(result?.phone || phone)} (Template: ${result?.template || templateName || 'DEFAULT'})`);
         res.status(200).json({
             success: true,
-            message: `Account statement dispatched via WhatsApp to ${name} (${result.phone || phone})${result.template ? ` via template [${result.template}]` : ''}`,
+            message: `Account statement dispatched via WhatsApp to ${name} (${maskPhone(result?.phone || phone)})${result?.template ? ` via template [${result.template}]` : ''}`,
             data: result
         });
     } catch (error) {
@@ -1594,7 +1648,15 @@ exports.sendInvoiceWhatsApp = async (req, res) => {
         if (!assertFinanceOrgAccess(req, res, invoice.organizationId)) return;
 
         const org = invoice.organization;
-        const { templateName, recipientPhone: customPhone, recipientName: customName } = req.body || {};
+        const {
+            templateName,
+            recipientPhone: customPhone,
+            recipientName: customName,
+            operatorReason = null,
+            reason = null,
+            quietHoursExceptionRequested = false,
+            confirmed = false
+        } = req.body || {};
 
         const assignedMember = org?.members?.find(m => m.role === 'org_manager')
             || org?.members?.find(m => m.role === 'admin')
@@ -1613,14 +1675,58 @@ exports.sendInvoiceWhatsApp = async (req, res) => {
             || assignedMember?.name
             || org?.name;
 
+        const roleLower = String(req.user?.role || '').toLowerCase();
+        const hasQuietHoursBypassPermission = Boolean(
+            req.user?.role && (
+                hasCapability(req.user.role, 'MANAGE_SYSTEM_SETTINGS') ||
+                ['admin', 'manager', 'accounting'].includes(roleLower)
+            )
+        );
+
         const whatsappIntegration = require('../services/whatsappIntegration.service');
         const result = await whatsappIntegration.sendInvoiceNotification({
             invoice,
             organization: org,
             recipientPhone: managerPhone,
             recipientName: managerName,
-            templateName
+            templateName,
+            messageCategory: 'BILLING',
+            eventType: 'billing_invoice',
+            actorId: req.user?.id || null,
+            actorName: req.user?.name || req.user?.email || null,
+            operatorReason: String(operatorReason || reason || '').trim() || null,
+            quietHoursExceptionRequested: Boolean(quietHoursExceptionRequested),
+            hasQuietHoursBypassPermission,
+            confirmed: Boolean(confirmed),
+            trigger: 'FINANCE_INVOICE'
         });
+
+        const normalizedStatus = String(result?.status || '').toUpperCase();
+        if (result?.allowed === false || result?.blocked === true || ['SKIPPED', 'BLOCKED'].includes(normalizedStatus)) {
+            const reasonCode = result?.reasonCode || result?.policyDecision?.reasonCode || 'BILLING_POLICY_BLOCKED';
+            const blockReason = result?.reason || result?.errorMessage || result?.policyDecision?.reason || 'Invoice WhatsApp notification blocked by billing policy.';
+            const statusCode = reasonCode === 'QUIET_HOURS_EXCEPTION_DENIED' ? 403 : 422;
+            return res.status(statusCode).json({
+                success: false,
+                code: reasonCode,
+                error: blockReason,
+                reason: blockReason,
+                policyDecision: result?.policyDecision || result
+            });
+        }
+
+        if (normalizedStatus === 'QUEUED') {
+            return res.status(202).json({
+                success: true,
+                queued: true,
+                message: result?.reason || `Invoice ${invoice.invoiceNumber} WhatsApp notification queued for Kuwait quiet hours.`,
+                dispatchStatus: 'QUEUED',
+                queuedDueAt: result?.queuedDueAt || null,
+                policyDecision: result?.policyDecision || result
+            });
+        }
+
+        const { maskPhone } = require('../utils/whatsappRedaction.util');
 
         // Record delivery log
         await prisma.invoiceDeliveryLog.create({
@@ -1628,12 +1734,12 @@ exports.sendInvoiceWhatsApp = async (req, res) => {
                 invoiceId: invoice.id,
                 organizationId: invoice.organizationId,
                 sentById: req.user.id,
-                provider: result.provider || 'meta',
-                recipientPhone: result.phone || managerPhone,
-                status: result.status || 'sent',
-                chatwootMessageId: result.externalMessageId || null,
+                provider: result?.provider || 'meta',
+                recipientPhone: maskPhone(result?.phone || managerPhone),
+                status: result?.status || 'sent',
+                chatwootMessageId: result?.externalMessageId || null,
                 payloadJson: { invoiceNumber: invoice.invoiceNumber, total: invoice.total },
-                responseJson: result.response || null,
+                responseJson: result?.response || null,
                 sentAt: new Date()
             }
         }).catch(err => logger.warn(`[Invoice] Failed to record delivery log: ${err.message}`));
@@ -1648,7 +1754,7 @@ exports.sendInvoiceWhatsApp = async (req, res) => {
 
         res.status(200).json({
             success: true,
-            message: `Invoice ${invoice.invoiceNumber} sent via WhatsApp to ${result.phone || managerPhone}`
+            message: `Invoice ${invoice.invoiceNumber} sent via WhatsApp to ${maskPhone(result?.phone || managerPhone)}`
         });
     } catch (error) {
         return handleControllerError(res, error, 'Send invoice WhatsApp');

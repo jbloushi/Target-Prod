@@ -3,37 +3,67 @@ const { prisma } = require('../config/database');
 const config = require('../config/config');
 const logger = require('../utils/logger');
 const { STATUS_LABELS } = require('../constants/statusConstants');
+const whatsappPolicyEngine = require('./whatsappPolicyEngine.service');
+const whatsappDispatch = require('./whatsappDispatch.service');
+const whatsappFallbackApproval = require('./whatsappFallbackApproval.service');
+const {
+    redactOtpPayload,
+    sanitizeErrorMessage
+} = require('../utils/whatsappRedaction.util');
 
 const PROVIDER = 'chatwoot';
 
+const LIFECYCLE_EVENT_ALIASES = {
+    shipment_booked: 'shipment_created',
+    booked: 'shipment_created',
+    shipment_verified: 'verified_and_dispatched',
+    return_requested: 'rto_in_transit',
+    exception: 'delivery_attempt'
+};
+
+function canonicalizeLifecycleEventType(eventType) {
+    const clean = String(eventType || '').trim();
+    if (!clean) return clean;
+    const lower = clean.toLowerCase();
+    return LIFECYCLE_EVENT_ALIASES[lower] || clean;
+}
+
 const EVENT_TARGETS = {
     shipment_created: ['sender'],
+    shipment_booked: ['sender'],
     pickup_scheduled: ['sender'],
     received_at_hub: ['sender'],
     verified_and_dispatched: ['sender'],
+    shipment_verified: ['sender'],
     payment_link_ready: ['sender'],
     payment_confirmed: ['sender'],
     on_hold_customs_issue: ['sender'],
     documents_needed: ['sender'],
     delivery_attempt: ['sender'],
+    exception: ['sender'],
     out_for_delivery: ['sender'],
     delivered: ['sender'],
     rto_in_transit: ['sender'],
+    return_requested: ['sender'],
     returned: ['sender']
 };
 
 const SHIPMENT_CONFIRMATION_EVENTS = new Set([
     'shipment_created',
+    'shipment_booked',
     'new_shipment_created',
     'pickup_scheduled',
     'received_at_hub',
     'verified_and_dispatched',
+    'shipment_verified',
     'on_hold_customs_issue',
     'documents_needed',
     'delivery_attempt',
+    'exception',
     'out_for_delivery',
     'delivered',
     'rto_in_transit',
+    'return_requested',
     'returned',
     'shipment_created_backfill'
 ]);
@@ -133,8 +163,12 @@ function isPlaceholderToken(token) {
 let cachedDbCredentials = {
     token: null,
     inboxId: null,
+    expectedSenderInboxId: null,
+    expectedSenderId: null,
+    expectedSenderPhone: null,
     accountId: null,
     baseUrl: null,
+    dbEnabled: null,
     expiresAt: 0
 };
 
@@ -314,18 +348,26 @@ function getChatwootConfig() {
             ? chatwoot.apiAccessToken
             : (cachedDbCredentials.token || chatwoot.apiAccessToken));
     let accountId = String(cachedDbCredentials.accountId || chatwoot.accountId || '1').trim() || '1';
-    let inboxId = String(cachedDbCredentials.inboxId || chatwoot.inboxId || '1').trim() || '1';
+    // Bind strictly to expectedSenderInboxId / chatwootInboxId / env inboxId; NEVER fall back to locked Inbox '1'.
+    const rawInboxId = cachedDbCredentials.expectedSenderInboxId
+        || cachedDbCredentials.inboxId
+        || chatwoot.inboxId
+        || '';
+    let inboxId = String(rawInboxId).trim() || null;
     // On inbox.mawthook.io, both WhatsApp channels live under Account 1 (Inbox 1 and Inbox 2).
     // If an admin entered Account 2 in the UI intending the second WhatsApp channel, map to Account 1 / Inbox 2.
     if (baseUrl.includes('inbox.mawthook.io') && accountId === '2' && inboxId === '1') {
         accountId = '1';
         inboxId = '2';
     }
+    const enabled = cachedDbCredentials.dbEnabled === false ? false : (chatwoot.enabled === true);
     return {
-        enabled: chatwoot.enabled === true,
+        enabled,
         baseUrl,
         accountId,
         inboxId,
+        expectedSenderId: cachedDbCredentials.expectedSenderId || null,
+        expectedSenderPhone: cachedDbCredentials.expectedSenderPhone || null,
         apiAccessToken: rawToken,
         allowPlainTextFallback: chatwoot.allowPlainTextFallback !== false,
         templateConfig: chatwoot.templateConfig || {}
@@ -419,21 +461,19 @@ function resolveUpgradedRole(existingRole, incomingRole) {
 }
 
 function getPersonFromShipment(shipment, role) {
-    const source = role === 'sender'
-        ? (shipment.origin || shipment.customer || {})
-        : (shipment.destination || {});
-    const fallbackPhone = role === 'sender'
-        ? (shipment.customer?.phone || shipment.user?.phone || shipment.organization?.phone || null)
-        : (shipment.customerPhone || null);
+    const normalizedRole = String(role || '').toLowerCase();
+    const isSender = normalizedRole === 'sender' || normalizedRole === 'shipper' || normalizedRole === 'merchant';
+    const parties = whatsappPolicyEngine.resolveShipmentParties(shipment);
+    const party = isSender ? parties.shipper : parties.receiver;
+    const source = isSender
+        ? (shipment?.origin || shipment?.customer || {})
+        : (shipment?.destination || {});
     return {
         role,
-        name: source.contactPerson || source.name || source.company || (role === 'sender' ? (shipment.customer?.name || shipment.user?.name) : null),
-        email: source.email || (role === 'sender' ? (shipment.customer?.email || shipment.user?.email) : null),
-        countryCode: source.phoneCountryCode || null,
-        phone: normalizePhone(
-            source.phone || fallbackPhone,
-            source.phoneCountryCode
-        ),
+        name: party.name || null,
+        email: source.email || (isSender ? (shipment?.customer?.email || shipment?.user?.email) : null),
+        countryCode: party.countryCode || source.phoneCountryCode || null,
+        phone: party.phone || null,
         raw: source
     };
 }
@@ -509,14 +549,9 @@ function buildShipmentNotificationContext(shipment) {
     const codNum = Number(shipment.codAmount || 0);
     const codCurrency = shipment.codCurrency || currency;
     const codFormatted = `${codNum.toFixed(3)} ${codCurrency}`;
-    const destination = shipment.destination || {};
-    const documents = shipment.documents && typeof shipment.documents === 'object' ? shipment.documents : {};
-    const receiverName = destination.contactPerson || destination.consigneeName || documents.receiverName ||
-        destination.name || destination.company || '';
-    const receiverPhone = normalizePhone(
-        destination.phone || documents.receiverPhone,
-        destination.phoneCountryCode || documents.receiverPhoneCountryCode
-    ) || '';
+    const parties = whatsappPolicyEngine.resolveShipmentParties(shipment);
+    const receiverName = parties.receiver.name || '';
+    const receiverPhone = parties.receiver.phone || '';
 
     return {
         shipmentId: shipment.id,
@@ -561,19 +596,21 @@ function getNotificationTargets(eventType, shipment, recipientRole = null) {
 }
 
 function mapStatusToNotificationEvent(status, description = '') {
-    const normalizedStatus = String(status || '').toLowerCase();
+    const normalizedStatus = String(status || '').toLowerCase().trim();
     const text = String(description || '').toLowerCase();
 
+    if (normalizedStatus === 'booked' || normalizedStatus === 'shipment_booked') return 'shipment_created';
     if (normalizedStatus === 'received_at_hub') return 'received_at_hub';
-    if (normalizedStatus === 'verified') return 'verified_and_dispatched';
+    if (normalizedStatus === 'verified' || normalizedStatus === 'shipment_verified') return 'verified_and_dispatched';
     if (normalizedStatus === 'out_for_delivery') return 'out_for_delivery';
     if (normalizedStatus === 'delivered') return 'delivered';
-    if (normalizedStatus === 'rto_in_transit') return 'rto_in_transit';
+    if (normalizedStatus === 'rto_in_transit' || normalizedStatus === 'return_requested') return 'rto_in_transit';
     if (normalizedStatus === 'returned') return 'returned';
     if (normalizedStatus === 'ready_for_pickup') return 'pickup_scheduled';
     if (normalizedStatus === 'exception' && /customs|clearance|hold/.test(text)) return 'on_hold_customs_issue';
     if (normalizedStatus === 'exception' && /document|invoice|paperwork|kyc/.test(text)) return 'documents_needed';
     if (normalizedStatus === 'exception' && /attempt|unavailable|no answer|failed delivery/.test(text)) return 'delivery_attempt';
+    if (normalizedStatus === 'exception') return 'delivery_attempt';
     return null;
 }
 
@@ -727,8 +764,12 @@ class ChatwootNotificationService {
         cachedDbCredentials = {
             token: null,
             inboxId: null,
+            expectedSenderInboxId: null,
+            expectedSenderId: null,
+            expectedSenderPhone: null,
             accountId: null,
             baseUrl: null,
+            dbEnabled: null,
             expiresAt: 0
         };
         cachedInboxTemplates.expiresAt = 0;
@@ -882,8 +923,12 @@ class ChatwootNotificationService {
             cachedDbCredentials = {
                 token: resolvedToken,
                 inboxId: dbCfg?.chatwootInboxId ? String(dbCfg.chatwootInboxId).trim() : cachedDbCredentials.inboxId || null,
+                expectedSenderInboxId: dbCfg?.expectedSenderInboxId ? String(dbCfg.expectedSenderInboxId).trim() : cachedDbCredentials.expectedSenderInboxId || null,
+                expectedSenderId: dbCfg?.expectedSenderId ? String(dbCfg.expectedSenderId).trim() : cachedDbCredentials.expectedSenderId || null,
+                expectedSenderPhone: dbCfg?.expectedSenderPhone ? String(dbCfg.expectedSenderPhone).trim() : cachedDbCredentials.expectedSenderPhone || null,
                 accountId: dbCfg?.chatwootAccountId ? String(dbCfg.chatwootAccountId).trim() : cachedDbCredentials.accountId || null,
                 baseUrl: dbCfg?.chatwootBaseUrl ? String(dbCfg.chatwootBaseUrl).trim() : cachedDbCredentials.baseUrl || null,
+                dbEnabled: typeof dbCfg?.enabled === 'boolean' ? dbCfg.enabled : cachedDbCredentials.dbEnabled,
                 expiresAt: Date.now() + 30 * 1000
             };
 
@@ -930,7 +975,7 @@ class ChatwootNotificationService {
         );
     }
 
-    async createLog({ shipment, eventType, target, status = 'pending', errorMessage = null, force = false, existingLogId = null }) {
+    async createLog({ shipment, eventType, target, status = 'pending', errorMessage = null, force = false, existingLogId = null, extraData = {} }) {
         const cw = getChatwootConfig();
         const data = {
             shipmentId: shipment.id,
@@ -943,7 +988,8 @@ class ChatwootNotificationService {
             chatwootAccountId: cw.accountId || null,
             chatwootInboxId: cw.inboxId || null,
             status,
-            errorMessage
+            errorMessage: errorMessage ? sanitizeErrorMessage(errorMessage) : null,
+            ...extraData
         };
 
         if (existingLogId) {
@@ -1796,30 +1842,44 @@ class ChatwootNotificationService {
         }
 
         const messageResponse = await this.sendMessage(conversation.id, effectivePayload, { isTemplate: true });
+        const cw = getChatwootConfig();
+        const cwMsgId = messageResponse?.id ? String(messageResponse.id) : null;
+        const cwSourceId = messageResponse?.source_id ? String(messageResponse.source_id) : null;
 
         if (logId) {
             await prisma.shipmentNotificationLog.update({
                 where: { id: logId },
                 data: {
-                    status: 'SENT',
+                    status: 'SUBMITTED',
                     provider: 'chatwoot',
                     isFallback: false,
                     fallbackReason: null,
-                    chatwootAccountId: String(getChatwootConfig().accountId || '1'),
-                    chatwootInboxId: String(getChatwootConfig().inboxId || ''),
+                    chatwootAccountId: cw.accountId ? String(cw.accountId) : null,
+                    chatwootInboxId: cw.inboxId ? String(cw.inboxId) : null,
+                    confirmedInboxId: cw.inboxId ? String(cw.inboxId) : null,
                     chatwootContactId: contact?.id ? String(contact.id) : null,
                     chatwootConversationId: conversation?.id ? String(conversation.id) : null,
-                    chatwootMessageId: messageResponse?.id ? String(messageResponse.id) : null,
+                    chatwootMessageId: cwMsgId,
+                    chatwootSourceId: cwSourceId,
                     templateName: effectiveTemplateName || chosenTemplate,
-                    payloadJson: effectivePayload,
-                    responseJson: messageResponse,
-                    sentAt: new Date()
+                    payloadJson: redactOtpPayload(effectivePayload),
+                    responseJson: redactOtpPayload(messageResponse),
+                    sentAt: new Date(),
+                    acceptedAt: new Date(),
+                    receiptState: 'ACCEPTED'
                 }
             });
         }
 
         return {
-            messageId: messageResponse?.id ? String(messageResponse.id) : `cw_${Date.now()}`,
+            messageId: cwMsgId || `cw_${Date.now()}`,
+            chatwootMessageId: cwMsgId,
+            chatwootSourceId: cwSourceId,
+            chatwootAccountId: cw.accountId ? String(cw.accountId) : null,
+            chatwootInboxId: cw.inboxId ? String(cw.inboxId) : null,
+            chatwootContactId: contact?.id ? String(contact.id) : null,
+            chatwootConversationId: conversation?.id ? String(conversation.id) : null,
+            payload: redactOtpPayload(effectivePayload),
             contact,
             conversation,
             response: messageResponse
@@ -1978,180 +2038,254 @@ class ChatwootNotificationService {
     }
 
     async sendShipmentNotification(eventType, shipment, options = {}) {
-        const { isOrganizationWhatsappEnabled } = require('../middleware/rbac.policy');
-        if (!options.force && shipment) {
-            let org = shipment.organization;
-            if (!org && shipment.organizationId && typeof prisma?.organization?.findUnique === 'function') {
-                org = await prisma.organization.findUnique({
-                    where: { id: shipment.organizationId },
-                    select: { id: true, type: true, allowedCarriers: true, markup: true }
-                }).catch(() => null);
-            }
-            if (org && !isOrganizationWhatsappEnabled(org)) {
-                logger.info(`[chatwoot] Skipping automatic notification for ${shipment.trackingNumber || shipment.id}: Organization WhatsApp notifications disabled`);
-                return [{ target: 'organization_policy', status: 'SKIPPED', reason: 'Organization WhatsApp notifications disabled' }];
-            }
-        }
+        const effectiveEventType = canonicalizeLifecycleEventType(eventType);
         const whatsAppConfigService = require('./whatsAppConfig.service');
-        const { recordDisabledEvent } = require('./whatsappDecisionLog.service');
         const { getSystemSettings } = require('./systemSettings.service');
-        const dbConfig = await whatsAppConfigService.getConfig({ internal: true }).catch(() => null);
-        const systemSettings = dbConfig || getSystemSettings()?.whatsapp || {};
-        const activeProvider = systemSettings.provider || 'CHATWOOT';
-        const candidates = getNotificationTargets(eventType, shipment, options.recipientRole || null);
-        const targets = [];
-
-        for (const target of candidates) {
-            if (await whatsAppConfigService.isEventEnabled(eventType, target.role)) {
-                targets.push(target);
-                continue;
-            }
-
-            logger.info(`[WhatsApp Event Rule] Skipping ${eventType} for ${target.role} on ${shipment.trackingNumber}`);
-            await recordDisabledEvent({
-                shipment,
-                eventType,
-                recipientRole: target.role,
-                recipientPhone: target.phone,
-                existingLogId: options.existingLogId
-            });
-        }
-
-        if (candidates.length > 0 && targets.length === 0) {
-            return { skipped: true, reason: 'event_rule_disabled', results: [] };
-        }
-        const context = buildShipmentNotificationContext(shipment);
-
-        // When provider is SHIPMENT_WHATSAPP, META, EVOLUTION, or MOCK, route directly to WhatsApp integration
-        if (activeProvider === 'SHIPMENT_WHATSAPP' || activeProvider === 'TARGET_MSG' || activeProvider === 'META' || activeProvider === 'EVOLUTION' || activeProvider === 'MOCK') {
-            const whatsappIntegration = require('./whatsappIntegration.service');
-            const results = [];
-            for (const target of targets) {
-                try {
-                    const res = await whatsappIntegration.sendNotification({
-                        shipment,
-                        recipientRole: target.role,
-                        recipientPhone: target.phone,
-                        recipientCountryCode: target.countryCode,
-                        recipientName: target.name,
-                        eventType: options.fallbackEventType || eventType,
-                        templateName: selectNotificationTemplate(eventType, target.role, options.templateName),
-                        force: Boolean(options.force)
-                    });
-                    results.push({ target: target.role, status: res.status || 'submitted', externalMessageId: res.externalMessageId });
-                } catch (err) {
-                    logger.error(`[WhatsApp ${activeProvider}] dispatch error: ${err.message}`);
-                    results.push({ target: target.role, status: 'failed', error: err.message });
-                }
-            }
-            return { skipped: false, provider: activeProvider, results };
-        }
 
         if (isPlaceholderToken(config.chatwoot?.apiAccessToken)) {
             await this.refreshDbCredentialsIfNeeded();
         }
-        const cw = getChatwootConfig();
+
+        const dbConfig = await whatsAppConfigService.getConfig({ internal: true }).catch(() => null);
+        const systemSettings = dbConfig || getSystemSettings()?.whatsapp || {};
+
+        const requestedRoles = options.recipientRole
+            ? [options.recipientRole]
+            : (EVENT_TARGETS[effectiveEventType] || EVENT_TARGETS[eventType] || []);
+
+        if (requestedRoles.length === 0) {
+            return { skipped: true, reason: 'no_targets', results: [] };
+        }
+
+        const candidates = requestedRoles.map(role => {
+            const person = getPersonFromShipment(shipment, role);
+            if (options.recipientPhone && !person.phone) {
+                person.phone = normalizePhone(options.recipientPhone, person.countryCode);
+            }
+            if (options.recipientName && !person.name) {
+                person.name = options.recipientName;
+            }
+            return person;
+        });
+
+        const context = buildShipmentNotificationContext(shipment);
+        const cwPre = getChatwootConfig();
+        const requireBoundSender = !cwPre.inboxId;
+
+        const allowedEntries = [];
+        const skippedResults = [];
+
+        for (const target of candidates) {
+            const policyDecision = await whatsappPolicyEngine.evaluatePolicy({
+                shipment,
+                shipmentId: shipment?.id || null,
+                trackingNumber: shipment?.trackingNumber || null,
+                eventType: effectiveEventType,
+                recipientRole: target.role,
+                recipientPhone: options.recipientPhone || target.phone || null,
+                recipientCountryCode: target.countryCode || '965',
+                recipientName: options.recipientName || target.name || null,
+                templateName: options.templateName || null,
+                language: options.language || null,
+                category: options.category || options.messageCategory || null,
+                messageAction: options.messageAction || null,
+                isConfirmedResend: Boolean(options.isConfirmedResend),
+                operatorReason: options.operatorReason || options.reason || null,
+                confirmed: options.confirmed === true,
+                quietHoursExceptionRequested: options.quietHoursExceptionRequested === true,
+                hasQuietHoursBypassPermission: options.hasQuietHoursBypassPermission === true,
+                existingLogId: options.existingLogId || null,
+                actorId: options.actorId || null,
+                actorName: options.actorName || null,
+                trigger: options.trigger || (options.existingLogId ? 'QUEUED_DRAIN' : 'AUTOMATIC'),
+                requireBoundSender,
+                force: Boolean(options.force)
+            });
+
+            if (!policyDecision.allowed) {
+                const isDeferred = policyDecision.outcome === 'DEFER_QUIET_HOURS' || policyDecision.outcome === 'DEFER_LOOKUP_ERROR';
+                skippedResults.push({
+                    target: target.role,
+                    status: isDeferred ? 'QUEUED' : 'SKIPPED',
+                    reason: policyDecision.reasonCode,
+                    reasonMessage: policyDecision.reason,
+                    logId: policyDecision.logId || null,
+                    decisionId: policyDecision.decisionId || null,
+                    queuedDueAt: policyDecision.queuedDueAt || null
+                });
+                continue;
+            }
+
+            allowedEntries.push({ target, policyDecision });
+        }
+
+        if (allowedEntries.length === 0) {
+            const firstReasonCode = skippedResults[0]?.reason || 'policy_blocked';
+            const mappedReason = firstReasonCode === 'EVENT_RULE_DISABLED'
+                ? 'event_rule_disabled'
+                : (firstReasonCode === 'ORG_WHATSAPP_DISABLED' ? 'organization_disabled' : firstReasonCode);
+            return {
+                skipped: true,
+                reason: mappedReason,
+                results: skippedResults
+            };
+        }
+
+        const results = [...skippedResults];
+
+        // Resolve configured fallback provider (for operator approval creation only; NEVER silent auto-failover)
         const rawFallbackProvider = systemSettings.fallbackProvider === undefined || systemSettings.fallbackProvider === null || systemSettings.fallbackProvider === ''
-            ? 'META'
+            ? 'NONE'
             : systemSettings.fallbackProvider;
         const normalizedFallback = String(rawFallbackProvider).trim().toUpperCase();
         const resolvedFallbackProvider = normalizedFallback === 'TARGET_MSG'
             ? 'SHIPMENT_WHATSAPP'
             : normalizedFallback;
-        const SUPPORTED_FALLBACK_PROVIDERS = new Set(['META', 'EVOLUTION', 'SHIPMENT_WHATSAPP']);
+        const SUPPORTED_FALLBACK_PROVIDERS = new Set(['META', 'EVOLUTION', 'SHIPMENT_WHATSAPP', 'CHATWOOT']);
         const fallbackProvider = SUPPORTED_FALLBACK_PROVIDERS.has(resolvedFallbackProvider)
             ? resolvedFallbackProvider
-            : 'META';
-        const fallbackEnabled = Boolean(fallbackProvider);
+            : null;
 
-        if (!cw.enabled) {
-            logger.info('[chatwoot] skipped disabled');
-            await Promise.all(targets.map(target => this.createLog({
-                shipment,
-                eventType,
-                target,
-                status: 'skipped',
-                errorMessage: 'Chatwoot disabled',
-                force: options.force,
-                existingLogId: options.existingLogId
-            }).catch(error => logger.warn(`[chatwoot] failed to log disabled skip: ${error.message}`))));
-            return { skipped: true, reason: 'disabled' };
-        }
+        for (const { target, policyDecision } of allowedEntries) {
+            const activeProvider = policyDecision.intendedProvider || systemSettings.provider || 'CHATWOOT';
+            const selectedTemplate = policyDecision.templateName
+                || selectNotificationTemplate(effectiveEventType, target.role, options.templateName);
 
-        if (!this.isConfigured()) {
-            const requiresApprovedConfirmation = targets.some(target =>
-                selectNotificationTemplate(eventType, target.role, options.templateName) === 'shipment_confirmation_2'
-            );
-            if (fallbackEnabled && !options.disableProviderFallback && !requiresApprovedConfirmation) {
-                logger.warn(`[chatwoot] Chatwoot token not configured yet; failing over to ${fallbackProvider}`);
+            // Non-Chatwoot providers delegate to whatsappIntegration with pre-evaluated policy
+            if (activeProvider === 'SHIPMENT_WHATSAPP' || activeProvider === 'TARGET_MSG' || activeProvider === 'META' || activeProvider === 'EVOLUTION' || activeProvider === 'MOCK') {
                 const whatsappIntegration = require('./whatsappIntegration.service');
-                const fallbackResults = [];
-                for (const target of targets) {
-                    try {
-                        const res = await whatsappIntegration.sendNotification({
-                            shipment,
-                            recipientRole: target.role,
-                            recipientPhone: target.phone,
-                            recipientCountryCode: target.countryCode,
-                            recipientName: target.name,
-                            eventType: options.fallbackEventType || eventType,
-                            templateName: selectNotificationTemplate(eventType, target.role, options.templateName),
-                            force: true,
-                            provider: fallbackProvider,
-                            isFallbackAttempt: true
-                        });
-                        fallbackResults.push({ target: target.role, status: res.status || 'submitted', externalMessageId: res.externalMessageId, isFallback: true });
-                    } catch (fbErr) {
-                        logger.error(`[chatwoot fallback] ${fallbackProvider} failover error: ${fbErr.message}`);
-                        fallbackResults.push({ target: target.role, status: 'failed', error: fbErr.message });
-                    }
+                try {
+                    const res = await whatsappIntegration.sendNotification({
+                        shipment,
+                        recipientRole: target.role,
+                        recipientPhone: policyDecision.deliveryRecipient?.phone || target.phone,
+                        recipientCountryCode: target.countryCode,
+                        recipientName: policyDecision.deliveryRecipient?.name || target.name,
+                        eventType: options.fallbackEventType || effectiveEventType,
+                        templateName: selectedTemplate,
+                        language: policyDecision.templateLanguage || options.language || 'en_US',
+                        provider: activeProvider,
+                        existingLogId: options.existingLogId || null,
+                        operatorReason: options.operatorReason || options.reason || null,
+                        actorId: options.actorId || null,
+                        actorName: options.actorName || null,
+                        preEvaluatedPolicy: policyDecision
+                    });
+                    results.push({
+                        target: target.role,
+                        status: res.status || 'SUBMITTED',
+                        externalMessageId: res.externalMessageId || null,
+                        logId: res.logId || null
+                    });
+                } catch (err) {
+                    const cleanErr = sanitizeErrorMessage(err);
+                    logger.error(`[WhatsApp ${activeProvider}] dispatch error: ${cleanErr}`);
+                    results.push({ target: target.role, status: 'FAILED', error: cleanErr });
                 }
-                return { skipped: false, provider: fallbackProvider, isFallback: true, results: fallbackResults };
-            }
-
-            logger.warn('[chatwoot] skipped disabled or incomplete configuration');
-            await Promise.all(targets.map(target => this.createLog({
-                shipment,
-                eventType,
-                target,
-                status: 'skipped',
-                errorMessage: 'Chatwoot configuration incomplete',
-                force: options.force,
-                existingLogId: options.existingLogId
-            }).catch(error => logger.warn(`[chatwoot] failed to log config skip: ${error.message}`))));
-            return { skipped: true, reason: 'not_configured' };
-        }
-
-        const results = [];
-        for (const target of targets) {
-            const log = await this.createLog({ shipment, eventType, target, force: options.force, existingLogId: options.existingLogId });
-            if (!log) {
-                results.push({ target: target.role, status: 'skipped', reason: 'already_sent' });
                 continue;
             }
 
-            const selectedTemplate = selectNotificationTemplate(eventType, target.role, options.templateName);
+            // CHATWOOT dispatch path
+            const cw = getChatwootConfig();
+            const extraData = {
+                messageCategory: policyDecision.messageCategory || 'SHIPMENT_LIFECYCLE',
+                notificationKey: policyDecision.notificationKey || null,
+                dedupeKey: policyDecision.dedupeKey || null,
+                configVersion: policyDecision.configVersion || null,
+                ruleVersion: policyDecision.ruleVersion || null,
+                intendedProvider: 'CHATWOOT',
+                intendedSenderId: policyDecision.intendedSender?.senderId || cw.expectedSenderId || null,
+                intendedSenderPhone: policyDecision.intendedSender?.senderPhoneMasked || null,
+                intendedInboxId: cw.inboxId || policyDecision.intendedSender?.inboxId || null,
+                operatorReason: options.operatorReason || options.reason || null,
+                initiatedById: options.actorId || null,
+                initiatedByName: options.actorName || null
+            };
 
-            const initialBuild = buildMessagePayload(eventType, context, target, selectedTemplate);
+            const log = await this.createLog({
+                shipment,
+                eventType: effectiveEventType,
+                target,
+                status: 'PENDING',
+                force: Boolean(options.isConfirmedResend),
+                existingLogId: options.existingLogId || null,
+                extraData
+            });
+
+            if (!log) {
+                results.push({ target: target.role, status: 'SKIPPED', reason: 'already_sent' });
+                continue;
+            }
+
+            const requiresApprovedConfirmation = selectedTemplate === 'shipment_confirmation_2';
+            const canRequestFallbackApproval = Boolean(
+                fallbackProvider &&
+                fallbackProvider !== 'CHATWOOT' &&
+                !options.disableProviderFallback &&
+                !requiresApprovedConfirmation
+            );
+
+            if (!cw.enabled || !this.isConfigured()) {
+                const reasonText = !cw.enabled ? 'Chatwoot disabled' : 'Chatwoot configuration incomplete (or inbox unbound)';
+                await this.updateLog(log.id, {
+                    status: 'FAILED',
+                    templateName: selectedTemplate,
+                    errorMessage: reasonText,
+                    sentAt: null
+                }).catch(error => logger.warn(`[chatwoot] failed to update config skip log: ${error.message}`));
+
+                let fallbackApproval = null;
+                if (canRequestFallbackApproval) {
+                    fallbackApproval = await whatsappFallbackApproval.createPendingFallback({
+                        notificationLogId: log.id,
+                        previousAttemptEvidence: {
+                            provider: 'CHATWOOT',
+                            error: reasonText,
+                            intendedInboxId: cw.inboxId || null
+                        },
+                        requestedProvider: fallbackProvider,
+                        requestReason: reasonText,
+                        requestedById: options.actorId || null,
+                        requestedByName: options.actorName || null
+                    }).catch(fbErr => {
+                        logger.warn(`[chatwoot] failed to create pending fallback approval: ${fbErr.message}`);
+                        return null;
+                    });
+                }
+
+                results.push({
+                    target: target.role,
+                    status: 'FAILED',
+                    reason: !cw.enabled ? 'disabled' : 'not_configured',
+                    error: reasonText,
+                    logId: log.id,
+                    fallbackApprovalRequired: Boolean(fallbackApproval),
+                    fallbackApprovalId: fallbackApproval?.id || null
+                });
+                continue;
+            }
+
+            const initialBuild = buildMessagePayload(effectiveEventType, context, target, selectedTemplate);
             let payload = initialBuild.payload;
             let templateName = initialBuild.templateName;
 
             if (!payload) {
-                logger.info(`[chatwoot] skipped disabled plain fallback ${eventType} ${target.role}`);
+                logger.info(`[chatwoot] skipped disabled plain fallback ${effectiveEventType} ${target.role}`);
                 await this.updateLog(log.id, {
-                    status: 'skipped',
+                    status: 'SKIPPED',
                     templateName,
                     payloadJson: { reason: 'template_missing_plain_fallback_disabled' },
-                    errorMessage: 'Template config missing and plain-text fallback disabled'
+                    errorMessage: 'Template config missing and plain-text fallback disabled',
+                    sentAt: null
                 });
-                results.push({ target: target.role, status: 'skipped', reason: 'template_missing' });
+                results.push({ target: target.role, status: 'SKIPPED', reason: 'template_missing', logId: log.id });
                 continue;
             }
 
             if (templateName) {
                 try {
                     const resolved = await this.resolveEffectiveTemplatePayload({
-                        eventType,
+                        eventType: effectiveEventType,
                         context,
                         target,
                         chosenTemplate: templateName
@@ -2161,76 +2295,127 @@ class ChatwootNotificationService {
                         templateName = resolved.templateName || templateName;
                     }
                 } catch (error) {
-                    const message = error.response?.data?.message || error.message;
+                    const message = sanitizeErrorMessage(error.response?.data?.message || error.message);
                     await this.updateLog(log.id, {
-                        status: 'failed',
+                        status: 'FAILED',
                         templateName,
                         errorMessage: message,
-                        payloadJson: { reason: 'approved_template_unavailable' }
+                        payloadJson: { reason: 'approved_template_unavailable' },
+                        sentAt: null
                     });
-                    results.push({ target: target.role, status: 'failed', reason: 'approved_template_unavailable', error: message });
+                    results.push({ target: target.role, status: 'FAILED', reason: 'approved_template_unavailable', error: message, logId: log.id });
                     continue;
                 }
             }
+
+            const redactedPayload = redactOtpPayload(payload);
+            const attempt = await whatsappDispatch.beginDispatchAttempt({
+                notificationLogId: log.id,
+                provider: 'CHATWOOT',
+                intendedSender: {
+                    senderId: policyDecision.intendedSender?.senderId || cw.expectedSenderId || null,
+                    senderPhone: policyDecision.intendedSender?.senderPhoneMasked || cw.expectedSenderPhone || null,
+                    inboxId: cw.inboxId
+                },
+                templateName,
+                language: policyDecision.templateLanguage || getTemplateLanguage(templateName),
+                recipientPhone: target.phone,
+                requestJson: redactedPayload
+            }).catch(err => {
+                logger.warn(`[chatwoot] beginDispatchAttempt failed: ${err.message}`);
+                return null;
+            });
 
             try {
                 const contact = await this.findOrCreateContact(target, context);
                 const conversation = await this.findOrCreateConversation(contact, target, context);
                 const messageResponse = await this.sendMessage(conversation.id, payload, { isTemplate: Boolean(templateName) });
 
-                await this.updateLog(log.id, {
-                    status: 'submitted',
-                    chatwootContactId: contact?.id ? String(contact.id) : null,
-                    chatwootConversationId: conversation?.id ? String(conversation.id) : null,
+                await whatsappDispatch.completeDispatchAttempt({
+                    attemptId: attempt?.id || null,
+                    notificationLogId: log.id,
+                    status: 'SUBMITTED',
+                    confirmedSender: {
+                        inboxId: cw.inboxId ? String(cw.inboxId) : null
+                    },
                     chatwootMessageId: messageResponse?.id ? String(messageResponse.id) : null,
-                    templateName,
-                    payloadJson: payload,
+                    chatwootSourceId: messageResponse?.source_id ? String(messageResponse.source_id) : null,
+                    chatwootConversationId: conversation?.id ? String(conversation.id) : null,
                     responseJson: {
                         contact,
                         conversation,
                         message: messageResponse
-                    },
-                    sentAt: new Date(),
-                    errorMessage: null
-                });
-                results.push({ target: target.role, status: 'submitted' });
-            } catch (error) {
-                const response = error.response?.data;
-                const message = response?.message || response?.error || error.message;
-                logger.error(`[chatwoot] message failed ${eventType} ${shipment.trackingNumber} ${target.role} ${maskPhone(target.phone)}: ${message}`);
-
-                if (fallbackEnabled && !options.disableProviderFallback && selectedTemplate !== 'shipment_confirmation_2') {
-                    try {
-                        logger.warn(`[chatwoot fallback] Failing over ${shipment.trackingNumber} (${eventType}) to ${fallbackProvider} after Chatwoot error: ${message}`);
-                        const whatsappIntegration = require('./whatsappIntegration.service');
-                        const fbRes = await whatsappIntegration.sendNotification({
-                            shipment,
-                            recipientRole: target.role,
-                            recipientPhone: target.phone,
-                            recipientCountryCode: target.countryCode,
-                            recipientName: target.name,
-                            eventType: options.fallbackEventType || eventType,
-                            templateName: selectedTemplate,
-                            force: true,
-                            provider: fallbackProvider,
-                            existingLogId: log.id,
-                            isFallbackAttempt: true
-                        });
-                        results.push({ target: target.role, status: fbRes.status || 'submitted', externalMessageId: fbRes.externalMessageId, isFallback: true });
-                        continue;
-                    } catch (fbErr) {
-                        logger.error(`[chatwoot fallback] ${fallbackProvider} failover also failed for ${shipment.trackingNumber}: ${fbErr.message}`);
                     }
-                }
+                });
 
                 await this.updateLog(log.id, {
-                    status: 'failed',
+                    chatwootContactId: contact?.id ? String(contact.id) : null,
                     templateName,
-                    payloadJson: payload,
-                    responseJson: response || { message },
-                    errorMessage: message
-                }).catch(updateError => logger.error(`[chatwoot] failed to update notification log: ${updateError.message}`));
-                results.push({ target: target.role, status: 'failed', error: message });
+                    payloadJson: redactedPayload,
+                    errorMessage: null
+                }).catch(() => {});
+
+                results.push({
+                    target: target.role,
+                    status: 'SUBMITTED',
+                    logId: log.id,
+                    chatwootMessageId: messageResponse?.id ? String(messageResponse.id) : null
+                });
+            } catch (error) {
+                const response = error.response?.data;
+                const rawMessage = response?.message || response?.error || error.message;
+                const cleanMessage = sanitizeErrorMessage(rawMessage);
+                logger.error(`[chatwoot] message failed ${effectiveEventType} ${shipment?.trackingNumber} ${target.role} ${maskPhone(target.phone)}: ${cleanMessage}`);
+
+                await whatsappDispatch.completeDispatchAttempt({
+                    attemptId: attempt?.id || null,
+                    notificationLogId: log.id,
+                    status: 'FAILED',
+                    confirmedSender: {
+                        inboxId: cw.inboxId ? String(cw.inboxId) : null
+                    },
+                    httpStatus: Number.isInteger(error.response?.status) ? error.response.status : null,
+                    errorCode: error.code ? String(error.code) : null,
+                    responseJson: response || { message: cleanMessage },
+                    errorMessage: cleanMessage
+                }).catch(updateError => logger.error(`[chatwoot] failed to complete failed dispatch attempt: ${updateError.message}`));
+
+                await this.updateLog(log.id, {
+                    templateName,
+                    payloadJson: redactedPayload
+                }).catch(() => {});
+
+                let fallbackApproval = null;
+                if (canRequestFallbackApproval) {
+                    fallbackApproval = await whatsappFallbackApproval.createPendingFallback({
+                        notificationLogId: log.id,
+                        previousAttemptId: attempt?.id || null,
+                        previousAttemptEvidence: {
+                            provider: 'CHATWOOT',
+                            httpStatus: error.response?.status || null,
+                            errorCode: error.code || null,
+                            error: cleanMessage,
+                            intendedInboxId: cw.inboxId || null,
+                            response: response ? redactOtpPayload(response) : null
+                        },
+                        requestedProvider: fallbackProvider,
+                        requestReason: `Primary CHATWOOT dispatch failed: ${cleanMessage}`,
+                        requestedById: options.actorId || null,
+                        requestedByName: options.actorName || null
+                    }).catch(fbErr => {
+                        logger.warn(`[chatwoot] failed to create pending fallback approval: ${fbErr.message}`);
+                        return null;
+                    });
+                }
+
+                results.push({
+                    target: target.role,
+                    status: 'FAILED',
+                    error: cleanMessage,
+                    logId: log.id,
+                    fallbackApprovalRequired: Boolean(fallbackApproval),
+                    fallbackApprovalId: fallbackApproval?.id || null
+                });
             }
         }
 
@@ -2242,6 +2427,7 @@ class ChatwootNotificationService {
      */
     async processQueuedNotification(payload) {
         const { eventType, shipmentId, trackingNumber, shipment: directShipment, options = {} } = payload;
+        const { force: _ignoredForce, ...safeOptions } = options || {};
         let shipment = null;
         if (shipmentId || trackingNumber) {
             shipment = await prisma.shipment.findUnique({
@@ -2256,7 +2442,10 @@ class ChatwootNotificationService {
             logger.warn(`[chatwoot] Shipment not found for queued notification (${shipmentId || trackingNumber})`);
             return { skipped: true, reason: 'shipment_not_found' };
         }
-        return await this.sendShipmentNotification(eventType, shipment, options);
+        return await this.sendShipmentNotification(eventType, shipment, {
+            ...safeOptions,
+            trigger: safeOptions.trigger || 'QUEUED_DRAIN'
+        });
     }
 
     /**

@@ -4,6 +4,10 @@ const config = require('../config/config');
 const logger = require('../utils/logger');
 const chatwootService = require('../services/chatwootNotificationService');
 const whatsappService = require('../services/whatsappIntegration.service');
+const whatsAppConfigService = require('../services/whatsAppConfig.service');
+const whatsappPolicyEngine = require('../services/whatsappPolicyEngine.service');
+const { recordPolicyDecision } = require('../services/whatsappDecisionLog.service');
+const { hasCapability } = require('../middleware/rbac.policy');
 const userController = require('./user.controller');
 const supportEvents = require('../services/supportEvents');
 
@@ -309,6 +313,16 @@ exports.sendMessage = async (req, res) => {
             return res.status(400).json({ success: false, error: 'Private notes cannot be sent as WhatsApp templates' });
         }
 
+        const roleLower = String(req.user?.role || '').toLowerCase();
+        if (req.user?.role && !['admin', 'staff', 'manager', 'accounting'].includes(roleLower)) {
+            return res.status(403).json({
+                success: false,
+                code: 'PERMISSION_DENIED',
+                error: 'Insufficient permissions to send support replies.',
+                reason: 'Insufficient permissions to send support replies.'
+            });
+        }
+
         // 1. Verify sending user has a configured Chatwoot token
         const user = await prisma.user.findUnique({
             where: { id: req.user.id },
@@ -425,10 +439,99 @@ exports.sendMessage = async (req, res) => {
             };
         }
 
+        // 3b. Enforce SUPPORT policy (global enable, supportPolicy, internal notes, and optional recipient evaluation)
+        const isNote = Boolean(isPrivate);
+        const hasQuietHoursBypassPermission = Boolean(
+            req.user?.role && (
+                hasCapability(req.user.role, 'MANAGE_SYSTEM_SETTINGS') ||
+                ['admin', 'manager'].includes(roleLower)
+            )
+        );
+        const cleanOperatorReason = String(req.body?.operatorReason || req.body?.reason || '').trim() || null;
+
+        if (isNote || req.body?.recipientPhone) {
+            let policyDecision = null;
+            try {
+                policyDecision = await whatsappPolicyEngine.evaluatePolicy({
+                    messageCategory: 'SUPPORT',
+                    eventType: isNote ? 'support_internal_note' : (effectiveIsTemplate ? 'support_template' : 'support_reply'),
+                    messageAction: isNote ? 'internal_note' : 'support_reply',
+                    recipientRole: 'receiver',
+                    recipientPhone: req.body?.recipientPhone || null,
+                    templateName: effectiveIsTemplate ? sanitizedTemplateName : null,
+                    language: language || 'en_US',
+                    isFreeText: !effectiveIsTemplate && !isNote,
+                    isInternalNote: isNote,
+                    private: isNote,
+                    conversationId: id,
+                    actorId: req.user?.id || user.id,
+                    actorName: req.user?.name || user.name || null,
+                    operatorReason: cleanOperatorReason,
+                    quietHoursExceptionRequested: Boolean(req.body?.quietHoursExceptionRequested),
+                    hasQuietHoursBypassPermission,
+                    confirmed: Boolean(req.body?.confirmed),
+                    trigger: 'SUPPORT_CHAT'
+                });
+            } catch (policyErr) {
+                logger.warn(`[supportChat] Policy engine evaluation fallback (${policyErr.message})`);
+            }
+
+            if (policyDecision && policyDecision.allowed === false) {
+                if (!(isNote && policyDecision.outcome === 'DEFER_LOOKUP_ERROR')) {
+                    const statusCode = policyDecision.reasonCode === 'QUIET_HOURS_EXCEPTION_DENIED' ? 403 : 422;
+                    return res.status(statusCode).json({
+                        success: false,
+                        code: policyDecision.reasonCode || 'SUPPORT_POLICY_BLOCKED',
+                        error: policyDecision.reason || 'Support message blocked by WhatsApp policy.',
+                        reason: policyDecision.reason || 'Support message blocked by WhatsApp policy.',
+                        policyDecision
+                    });
+                }
+            }
+        } else {
+            const appWaConfig = await whatsAppConfigService.getConfig({ internal: true }).catch(() => null);
+            if (appWaConfig && (appWaConfig.enabled === false || appWaConfig.supportPolicy?.enabled === false)) {
+                const reasonCode = appWaConfig.enabled === false ? 'GLOBAL_WHATSAPP_DISABLED' : 'SUPPORT_POLICY_DISABLED';
+                const reasonMsg = appWaConfig.enabled === false
+                    ? 'WhatsApp messaging is globally disabled in system configuration.'
+                    : 'Support WhatsApp reply policy is disabled.';
+                await recordPolicyDecision({
+                    messageCategory: 'SUPPORT',
+                    eventType: effectiveIsTemplate ? 'support_template' : 'support_reply',
+                    requestedRole: 'receiver',
+                    normalizedRole: 'receiver',
+                    outcome: 'BLOCK_DISABLED',
+                    reasonCode,
+                    reasonMessage: reasonMsg,
+                    configVersion: appWaConfig.version || 1,
+                    templateName: effectiveIsTemplate ? sanitizedTemplateName : null,
+                    actorId: req.user?.id || user.id,
+                    actorName: req.user?.name || user.name || null,
+                    trigger: 'SUPPORT_CHAT'
+                }, { persistNotificationLog: false }).catch(() => null);
+                return res.status(422).json({
+                    success: false,
+                    code: reasonCode,
+                    error: reasonMsg,
+                    reason: reasonMsg,
+                    policyDecision: {
+                        allowed: false,
+                        outcome: 'BLOCK_DISABLED',
+                        reasonCode,
+                        reason: reasonMsg,
+                        messageCategory: 'SUPPORT'
+                    }
+                });
+            }
+        }
+
         // 4. Send message attributing to agent's decrypted personal token
         const result = await chatwootService.sendMessage(id, payload, {
             userAccessToken: decryptedToken,
-            isTemplate: effectiveIsTemplate
+            isTemplate: effectiveIsTemplate,
+            messageCategory: 'SUPPORT',
+            actorId: req.user?.id || user.id,
+            actorName: req.user?.name || user.name || null
         });
 
         // 5. Broadcast real-time message event
@@ -827,7 +930,25 @@ exports.updateLabels = async (req, res) => {
  */
 exports.requestLocation = async (req, res) => {
     try {
-        const { trackingNumber, phone, name } = req.body;
+        const roleLower = String(req.user?.role || '').toLowerCase();
+        if (req.user?.role && !['admin', 'staff', 'manager', 'accounting'].includes(roleLower)) {
+            return res.status(403).json({
+                success: false,
+                code: 'PERMISSION_DENIED',
+                error: 'Insufficient permissions to dispatch location requests.',
+                reason: 'Insufficient permissions to dispatch location requests.'
+            });
+        }
+
+        const {
+            trackingNumber,
+            phone,
+            name,
+            operatorReason = null,
+            reason = null,
+            quietHoursExceptionRequested = false,
+            confirmed = false
+        } = req.body || {};
         if (!trackingNumber) {
             return res.status(400).json({ success: false, error: 'Tracking number is required' });
         }
@@ -853,11 +974,51 @@ exports.requestLocation = async (req, res) => {
             shipment.locationToken = locationToken;
         }
 
-        await whatsappService.sendLocationRequestNotification({
+        const hasQuietHoursBypassPermission = Boolean(
+            req.user?.role && (
+                hasCapability(req.user.role, 'MANAGE_SYSTEM_SETTINGS') ||
+                ['admin', 'manager'].includes(roleLower)
+            )
+        );
+
+        const sendResult = await whatsappService.sendLocationRequestNotification({
             shipment,
             recipientPhone: phone || shipment.destination?.phone,
-            recipientName: name || shipment.destination?.contactPerson || shipment.destination?.name
+            recipientName: name || shipment.destination?.contactPerson || shipment.destination?.name,
+            actorId: req.user?.id || null,
+            actorName: req.user?.name || req.user?.email || null,
+            operatorReason: String(operatorReason || reason || '').trim() || null,
+            quietHoursExceptionRequested: Boolean(quietHoursExceptionRequested),
+            hasQuietHoursBypassPermission,
+            confirmed: Boolean(confirmed),
+            trigger: 'MANUAL_STAFF'
         });
+
+        const normalizedStatus = String(sendResult?.status || '').toUpperCase();
+        if (sendResult?.allowed === false || sendResult?.blocked === true || ['SKIPPED', 'BLOCKED'].includes(normalizedStatus)) {
+            const reasonCode = sendResult?.reasonCode || sendResult?.policyDecision?.reasonCode || 'WHATSAPP_POLICY_BLOCKED';
+            const blockReason = sendResult?.reason || sendResult?.errorMessage || sendResult?.policyDecision?.reason || 'Location request blocked by WhatsApp policy.';
+            const statusCode = reasonCode === 'QUIET_HOURS_EXCEPTION_DENIED' ? 403 : 422;
+            return res.status(statusCode).json({
+                success: false,
+                code: reasonCode,
+                error: blockReason,
+                reason: blockReason,
+                policyDecision: sendResult?.policyDecision || sendResult
+            });
+        }
+
+        if (normalizedStatus === 'QUEUED') {
+            return res.status(202).json({
+                success: true,
+                queued: true,
+                message: sendResult?.reason || 'Location request queued for Kuwait quiet hours.',
+                dispatchStatus: 'QUEUED',
+                queuedDueAt: sendResult?.queuedDueAt || null,
+                locationToken: shipment.locationToken,
+                policyDecision: sendResult?.policyDecision || sendResult
+            });
+        }
 
         return res.status(200).json({
             success: true,

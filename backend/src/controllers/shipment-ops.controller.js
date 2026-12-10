@@ -11,6 +11,7 @@ const fs = require('fs');
 const { SHIPMENT_STATUSES, MANUAL_SHIPMENT_STATUSES } = require('../constants/statusConstants');
 const { canUpdateShipmentStatus, isInternalShipment, compactHistory } = require('./shipment.helpers');
 const { canAccessShipment } = require('../middleware/authorize.middleware');
+const { hasCapability } = require('../middleware/rbac.policy');
 const chatwootNotificationService = require('../services/chatwootNotificationService');
 const ShipmentLifecycleService = require('../services/ShipmentLifecycleService');
 const WebhookDispatcher = require('../services/WebhookDispatcher');
@@ -715,11 +716,39 @@ exports.uploadShipmentDocument = async (req, res) => {
 exports.sendPaymentLink = async (req, res) => {
     try {
         const { trackingNumber } = req.params;
-        const { recipientRole = 'sender' } = req.body || {};
+        const {
+            recipientRole = 'sender',
+            operatorReason = null,
+            reason = null,
+            quietHoursExceptionRequested = false,
+            confirmed = false
+        } = req.body || {};
+
+        const roleLower = String(req.user?.role || '').toLowerCase();
+        const canSendStaffPaymentLink = !req.user?.role
+            || ['admin', 'manager', 'accounting', 'staff'].includes(roleLower)
+            || hasCapability(req.user.role, 'MANAGE_PAYMENTS')
+            || hasCapability(req.user.role, 'APPROVE_SHIPMENTS');
+        if (!canSendStaffPaymentLink) {
+            return res.status(403).json({
+                success: false,
+                code: 'PERMISSION_DENIED',
+                error: 'Insufficient permissions to dispatch payment link notifications.',
+                reason: 'Insufficient permissions to dispatch payment link notifications.'
+            });
+        }
 
         const shipment = await prisma.shipment.findUnique({ where: { trackingNumber } });
         if (!shipment) return res.status(404).json({ success: false, error: 'Shipment not found' });
-        if (!canAccessShipment(req, shipment)) return res.status(403).json({ success: false, error: 'Permission denied' });
+        if (!canAccessShipment(req, shipment)) return res.status(403).json({ success: false, code: 'PERMISSION_DENIED', error: 'Permission denied' });
+
+        const cleanOperatorReason = String(operatorReason || reason || '').trim() || null;
+        const hasQuietHoursBypassPermission = Boolean(
+            req.user?.role && (
+                hasCapability(req.user.role, 'MANAGE_SYSTEM_SETTINGS') ||
+                ['admin', 'manager'].includes(roleLower)
+            )
+        );
 
         const phone = recipientRole === 'receiver'
             ? (shipment.destination?.phone || shipment.customerPhone)
@@ -747,8 +776,42 @@ exports.sendPaymentLink = async (req, res) => {
             recipientName: name,
             paymentLink,
             amount: ottuSession.amount,
-            currency: ottuSession.currency
+            currency: ottuSession.currency,
+            actorId: req.user?.id || null,
+            actorName: req.user?.name || req.user?.email || null,
+            operatorReason: cleanOperatorReason,
+            quietHoursExceptionRequested: Boolean(quietHoursExceptionRequested),
+            hasQuietHoursBypassPermission,
+            confirmed: Boolean(confirmed),
+            trigger: 'MANUAL_STAFF'
         });
+
+        const normalizedStatus = String(sendResult?.status || '').toUpperCase();
+        if (sendResult?.allowed === false || sendResult?.blocked === true || ['SKIPPED', 'BLOCKED'].includes(normalizedStatus)) {
+            const reasonCode = sendResult?.reasonCode || sendResult?.policyDecision?.reasonCode || 'WHATSAPP_POLICY_BLOCKED';
+            const blockReason = sendResult?.reason || sendResult?.errorMessage || sendResult?.policyDecision?.reason || 'Payment link notification blocked by WhatsApp policy.';
+            const statusCode = reasonCode === 'QUIET_HOURS_EXCEPTION_DENIED' ? 403 : 422;
+            return res.status(statusCode).json({
+                success: false,
+                code: reasonCode,
+                error: blockReason,
+                reason: blockReason,
+                policyDecision: sendResult?.policyDecision || sendResult
+            });
+        }
+
+        if (normalizedStatus === 'QUEUED') {
+            return res.status(202).json({
+                success: true,
+                queued: true,
+                message: sendResult?.reason || 'Payment link notification queued for Kuwait quiet hours.',
+                paymentLink,
+                gateway: ottuSession.gateway,
+                dispatchStatus: 'QUEUED',
+                queuedDueAt: sendResult?.queuedDueAt || null,
+                policyDecision: sendResult?.policyDecision || sendResult
+            });
+        }
 
         logger.info(`[PaymentLink] Dispatched Ottu payment link for ${trackingNumber} to ${recipientRole} via WhatsApp (Gateway: ${ottuSession.gateway})`);
         res.status(200).json({

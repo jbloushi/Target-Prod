@@ -31,7 +31,7 @@ describe('WhatsApp queued shipment dispatch', () => {
         drainer.isDraining = false;
         whatsAppConfigService.isQuietHours.mockResolvedValue(false);
         prisma.shipment.findFirst.mockResolvedValue(shipment);
-        prisma.shipmentNotificationLog.updateMany.mockResolvedValue({ count: 0 });
+        prisma.shipmentNotificationLog.updateMany.mockResolvedValue({ count: 1 });
         prisma.shipmentNotificationLog.update.mockResolvedValue({});
         prisma.shipmentNotificationLog.findFirst.mockResolvedValue(null);
         chatwootNotificationService.getNotificationTargets.mockReturnValue([{ role: 'sender', phone: '+96590000000' }]);

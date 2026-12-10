@@ -171,6 +171,7 @@ describe('Milestone 4: Chatwoot Outbound WhatsApp Dispatch, 24h Window & Fallbac
         });
 
         // Default mock for microservice fallback POST (https://msg.target-kw.com/api/send)
+        axios.post.mockReset();
         axios.post.mockResolvedValue({
             data: { status: 'sent', messageId: 'wamid.SW_MOCK_SENT_1' }
         });
@@ -189,14 +190,58 @@ describe('Milestone 4: Chatwoot Outbound WhatsApp Dispatch, 24h Window & Fallbac
         });
 
         jest.spyOn(prisma.shipmentNotificationLog, 'findFirst').mockResolvedValue(null);
+        jest.spyOn(prisma.shipmentNotificationLog, 'findUnique').mockResolvedValue(null);
+        jest.spyOn(prisma.shipmentNotificationLog, 'updateMany').mockResolvedValue({ count: 1 });
+        if (prisma.whatsAppPolicyDecision?.create) {
+            jest.spyOn(prisma.whatsAppPolicyDecision, 'create').mockImplementation(async ({ data }) => ({ id: `pd_${Date.now()}`, ...data }));
+        }
+        if (prisma.whatsAppDispatchAttempt?.findFirst) {
+            jest.spyOn(prisma.whatsAppDispatchAttempt, 'findFirst').mockResolvedValue(null);
+            jest.spyOn(prisma.whatsAppDispatchAttempt, 'findUnique').mockResolvedValue(null);
+            jest.spyOn(prisma.whatsAppDispatchAttempt, 'create').mockImplementation(async ({ data }) => ({ id: `da_${Date.now()}`, ...data }));
+            jest.spyOn(prisma.whatsAppDispatchAttempt, 'update').mockImplementation(async ({ where, data }) => ({ id: where.id, ...data }));
+        }
+        if (prisma.whatsAppFallbackApproval?.create) {
+            jest.spyOn(prisma.whatsAppFallbackApproval, 'create').mockImplementation(async ({ data }) => ({ id: `fb_${Date.now()}`, ...data }));
+        }
+        if (prisma.whatsAppOperationalAlert?.upsert) {
+            jest.spyOn(prisma.whatsAppOperationalAlert, 'upsert').mockImplementation(async ({ create }) => ({ id: `al_${Date.now()}`, ...create }));
+        }
+        if (prisma.whatsAppOperationalAlert?.create) {
+            jest.spyOn(prisma.whatsAppOperationalAlert, 'create').mockImplementation(async ({ data }) => ({ id: `al_${Date.now()}`, ...data }));
+        }
         jest.spyOn(prisma.shipment, 'update').mockImplementation(async ({ where, data }) => ({ id: where.id, ...data }));
         jest.spyOn(whatsAppConfigService, '_computeQuietHours').mockReturnValue(false);
+        jest.spyOn(whatsAppConfigService, 'isQuietHours').mockResolvedValue(false);
+        jest.spyOn(whatsAppConfigService, 'isQuietHoursKuwait').mockReturnValue(false);
         jest.spyOn(whatsAppConfigService, 'getConfig').mockResolvedValue({
             provider: 'CHATWOOT',
             fallbackProvider: 'SHIPMENT_WHATSAPP',
             enabled: true
         });
         jest.spyOn(whatsAppConfigService, 'isEventEnabled').mockResolvedValue(true);
+        jest.spyOn(whatsAppConfigService, 'getRule').mockImplementation(async (eventType, recipientRole) => {
+            let templateName;
+            if (recipientRole === 'sender' && (eventType === 'delivered' || eventType === 'out_for_delivery' || eventType === 'shipment_created')) {
+                templateName = 'shipment_confirmation_2';
+            } else if (eventType === 'out_for_delivery') {
+                templateName = 'target_shipment_out_for_delivery';
+            } else if (eventType === 'delivered') {
+                templateName = 'target_shipment_delivered';
+            } else if (eventType === 'on_hold_customs_issue') {
+                templateName = 'target_customs_exception_hold';
+            } else if (eventType === 'payment_link_ready') {
+                templateName = 'payment_request_v1';
+            }
+            return {
+                eventType,
+                recipientRole,
+                enabled: true,
+                allowQuietHoursBypass: false,
+                templateName,
+                ruleVersion: 1
+            };
+        });
     });
 
     afterEach(() => {
@@ -237,10 +282,10 @@ describe('Milestone 4: Chatwoot Outbound WhatsApp Dispatch, 24h Window & Fallbac
         });
 
         test.each(['out_for_delivery', 'delivered'])('skips disabled %s before any provider call', async eventType => {
-            whatsAppConfigService.isEventEnabled.mockResolvedValueOnce(false);
+            whatsAppConfigService.getRule.mockResolvedValueOnce({ eventType, recipientRole: 'sender', enabled: false });
             const result = await chatwootService.sendShipmentNotification(eventType, makeShipment(), { force: true });
 
-            expect(whatsAppConfigService.isEventEnabled).toHaveBeenCalledWith(eventType, 'sender');
+            expect(whatsAppConfigService.getRule).toHaveBeenCalledWith(eventType, 'sender');
             expect(result).toMatchObject({ skipped: true, reason: 'event_rule_disabled' });
             expect(mockClientRequest).not.toHaveBeenCalled();
             expect(axios.post).not.toHaveBeenCalled();
@@ -250,7 +295,7 @@ describe('Milestone 4: Chatwoot Outbound WhatsApp Dispatch, 24h Window & Fallbac
         });
 
         test('blocks forced direct shipment sends for a disabled recipient rule', async () => {
-            whatsAppConfigService.isEventEnabled.mockResolvedValueOnce(false);
+            whatsAppConfigService.getRule.mockResolvedValueOnce({ eventType: 'delivered', recipientRole: 'sender', enabled: false });
             const result = await whatsappService.sendNotification({
                 shipment: makeShipment(),
                 eventType: 'delivered',
@@ -260,7 +305,7 @@ describe('Milestone 4: Chatwoot Outbound WhatsApp Dispatch, 24h Window & Fallbac
             });
 
             expect(result).toMatchObject({ status: 'SKIPPED', reason: 'EVENT_RULE_DISABLED' });
-            expect(whatsAppConfigService.isEventEnabled).toHaveBeenCalledWith('delivered', 'sender');
+            expect(whatsAppConfigService.getRule).toHaveBeenCalledWith('delivered', 'sender');
             expect(mockClientRequest).not.toHaveBeenCalled();
             expect(axios.post).not.toHaveBeenCalled();
             expect(prisma.shipmentNotificationLog.create).toHaveBeenCalledWith(expect.objectContaining({
@@ -299,7 +344,7 @@ describe('Milestone 4: Chatwoot Outbound WhatsApp Dispatch, 24h Window & Fallbac
                 phone: '+97455123456'
             }), { recipientRole: 'sender' });
 
-            expect(result.results).toEqual([expect.objectContaining({ target: 'sender', status: 'submitted' })]);
+            expect(result.results).toEqual([expect.objectContaining({ target: 'sender', status: 'SUBMITTED' })]);
             const messageCall = mockClientRequest.mock.calls.find(([req]) => req.method === 'post' && req.url.includes('/messages'));
             expect(messageCall).toBeDefined();
             const payload = messageCall[0].data;
@@ -319,7 +364,7 @@ describe('Milestone 4: Chatwoot Outbound WhatsApp Dispatch, 24h Window & Fallbac
                 templateName: 'target_shipment_out_for_delivery'
             });
 
-            expect(result.results[0]).toEqual(expect.objectContaining({ target: 'sender', status: 'submitted' }));
+            expect(result.results[0]).toEqual(expect.objectContaining({ target: 'sender', status: 'SUBMITTED' }));
             const messageCall = mockClientRequest.mock.calls.find(([request]) => request.method === 'post' && request.url.includes('/messages'));
             expect(messageCall[0].data.template_params.name).toBe('shipment_confirmation_2');
             expect(mockClientRequest).toHaveBeenCalledWith(expect.objectContaining({
@@ -346,7 +391,7 @@ describe('Milestone 4: Chatwoot Outbound WhatsApp Dispatch, 24h Window & Fallbac
                 phone: '+97455123456'
             }), { recipientRole: 'sender' });
 
-            expect(result.results[0].status).toBe('failed');
+            expect(result.results[0].status).toBe('FAILED');
             expect(result.results[0].reason).toBe('approved_template_unavailable');
             expect(mockClientRequest.mock.calls.filter(([req]) => req.method === 'post' && req.url.includes('/messages'))).toHaveLength(0);
             expect(axios.post).not.toHaveBeenCalled();
@@ -366,7 +411,7 @@ describe('Milestone 4: Chatwoot Outbound WhatsApp Dispatch, 24h Window & Fallbac
                 phone: '+97455123456'
             }), { recipientRole: 'sender' });
 
-            expect(result.results[0].status).toBe('failed');
+            expect(result.results[0].status).toBe('FAILED');
             expect(result.results[0].reason).toBe('approved_template_unavailable');
             expect(mockClientRequest.mock.calls.filter(([req]) => req.method === 'post' && req.url.includes('/messages'))).toHaveLength(0);
         });
@@ -387,7 +432,7 @@ describe('Milestone 4: Chatwoot Outbound WhatsApp Dispatch, 24h Window & Fallbac
                 phone: '+97455123456'
             }), { recipientRole: 'sender' });
 
-            expect(result.results[0].status).toBe('failed');
+            expect(result.results[0].status).toBe('FAILED');
             expect(axios.post).not.toHaveBeenCalled();
         });
     });
@@ -452,13 +497,16 @@ describe('Milestone 4: Chatwoot Outbound WhatsApp Dispatch, 24h Window & Fallbac
             expect(axios.post).not.toHaveBeenCalled();
 
             // Verify ShipmentNotificationLog updated with Chatwoot provider and no fallback
-            const latestUpdate = updatedLogs[updatedLogs.length - 1];
-            expect(latestUpdate).toBeDefined();
-            expect(latestUpdate.status).toBe('SENT');
-            expect(latestUpdate.provider).toBe('chatwoot');
-            expect(latestUpdate.isFallback).toBe(false);
-            expect(latestUpdate.fallbackReason).toBeNull();
-            expect(latestUpdate.templateName).toBe('target_shipment_out_for_delivery');
+            const mergedLog = Object.assign(
+                {},
+                createdLogs.find(l => l.id === result.logId),
+                ...updatedLogs.filter(l => l.id === result.logId)
+            );
+            expect(mergedLog.status).toBe('SUBMITTED');
+            expect(mergedLog.provider).toBe('chatwoot');
+            expect(mergedLog.isFallback).toBe(false);
+            expect(mergedLog.fallbackReason).toBeNull();
+            expect(mergedLog.templateName).toBe('target_shipment_out_for_delivery');
         });
 
         test('1.2 Milestone events map to authoritative Meta template names', () => {
@@ -629,10 +677,13 @@ describe('Milestone 4: Chatwoot Outbound WhatsApp Dispatch, 24h Window & Fallbac
     // Suite 3: Emergency Fallback Failover to msg.target-kw.com
     // =========================================================================
     describe('Suite 3: Emergency Fallback Failover to msg.target-kw.com', () => {
-        test('3.1 Chatwoot HTTP 502 Bad Gateway triggers failover to msg.target-kw.com', async () => {
+        test('3.1 Chatwoot HTTP 502 Bad Gateway creates pending fallback approval instead of silent failover', async () => {
             // Mock Chatwoot message POST to reject with 502 Bad Gateway
             mockClientRequest.mockImplementation(async (reqConfig) => {
                 const { method, url } = reqConfig;
+                if (method.toLowerCase() === 'get' && url.includes('/inboxes')) {
+                    return { data: { payload: [{ id: 1, message_templates: mockInboxTemplates }] } };
+                }
                 if (method.toLowerCase() === 'post' && url.includes('/messages')) {
                     const err = new Error('Request failed with status code 502');
                     err.response = { status: 502, data: { error: 'Bad Gateway' } };
@@ -643,56 +694,41 @@ describe('Milestone 4: Chatwoot Outbound WhatsApp Dispatch, 24h Window & Fallbac
                 return { data: { success: true } };
             });
 
-            // Mock fallback microservice response
-            axios.post.mockResolvedValueOnce({
-                data: { status: 'sent', messageId: 'wamid.SW_FALLBACK_502' }
-            });
-
             const shipment = {
                 id: 'shp-failover-502',
                 trackingNumber: 'TRG-502-01',
-                destination: { contactPerson: 'Consignee', phone: '+96599112233' },
+                destination: { contactPerson: 'Consignee', phone: '+96599112233', city: 'Kuwait City', area: 'Dasman' },
                 origin: { contactPerson: 'Shipper', phone: '+96597959567' },
                 createdAt: new Date()
             };
 
-            const result = await whatsappService.sendNotification({
+            await expect(whatsappService.sendNotification({
                 shipment,
                 eventType: 'delivered',
                 recipientRole: 'receiver',
                 recipientPhone: '+96599112233',
                 force: true,
                 provider: 'chatwoot'
-            });
+            })).rejects.toThrow(/502/);
 
-            // Verify failover succeeded
-            expect(result.status).toBe('SENT');
-            expect(result.isFallback).toBe(true);
-            expect(result.provider).toBe('fallback');
-            expect(result.externalMessageId).toBe('wamid.SW_FALLBACK_502');
-            expect(result.fallbackReason).toContain('502');
+            // NEVER perform silent automatic provider failover
+            expect(axios.post).not.toHaveBeenCalled();
 
-            // Verify microservice was called with msg.target-kw.com
-            expect(axios.post).toHaveBeenCalledWith(
-                expect.stringContaining('https://msg.target-kw.com/api/send'),
-                expect.objectContaining({
-                    templateName: 'target_shipment_delivered'
-                }),
-                expect.any(Object)
-            );
-
-            // Verify ShipmentNotificationLog persistence of fallback
-            const latestUpdate = updatedLogs[updatedLogs.length - 1];
-            expect(latestUpdate.status).toBe('SENT');
-            expect(latestUpdate.provider).toBe('fallback');
-            expect(latestUpdate.isFallback).toBe(true);
-            expect(latestUpdate.fallbackReason).toContain('502');
-            expect(latestUpdate.chatwootMessageId).toBe('wamid.SW_FALLBACK_502');
+            // Verify pending operator fallback approval task was created
+            expect(prisma.whatsAppFallbackApproval.create).toHaveBeenCalledWith(expect.objectContaining({
+                data: expect.objectContaining({
+                    requestedProvider: 'SHIPMENT_WHATSAPP',
+                    requestReason: expect.stringContaining('502')
+                })
+            }));
         });
 
-        test('3.2 Chatwoot request timeout (>15s / ECONNABORTED) triggers failover', async () => {
+        test('3.2 Chatwoot request timeout (>15s / ECONNABORTED) creates pending fallback approval', async () => {
             mockClientRequest.mockImplementation(async (reqConfig) => {
                 const { method, url } = reqConfig;
+                if (method.toLowerCase() === 'get' && url.includes('/inboxes')) {
+                    return { data: { payload: [{ id: 1, message_templates: mockInboxTemplates }] } };
+                }
                 if (method.toLowerCase() === 'post' && url.includes('/messages')) {
                     const err = new Error('timeout of 15000ms exceeded');
                     err.code = 'ECONNABORTED';
@@ -703,41 +739,38 @@ describe('Milestone 4: Chatwoot Outbound WhatsApp Dispatch, 24h Window & Fallbac
                 return { data: { success: true } };
             });
 
-            axios.post.mockResolvedValueOnce({
-                data: { status: 'sent', messageId: 'wamid.SW_FALLBACK_TIMEOUT' }
-            });
-
             const shipment = {
                 id: 'shp-failover-timeout',
                 trackingNumber: 'TRG-TIMEOUT-01',
-                destination: { contactPerson: 'Consignee', phone: '+96599112233' },
+                destination: { contactPerson: 'Consignee', phone: '+96599112233', city: 'Kuwait City', area: 'Dasman' },
                 origin: { contactPerson: 'Shipper', phone: '+96597959567' },
                 createdAt: new Date()
             };
 
-            const result = await whatsappService.sendNotification({
+            await expect(whatsappService.sendNotification({
                 shipment,
                 eventType: 'delivered',
                 recipientRole: 'receiver',
                 recipientPhone: '+96599112233',
                 force: true,
                 provider: 'chatwoot'
-            });
+            })).rejects.toThrow(/timeout/i);
 
-            expect(result.status).toBe('SENT');
-            expect(result.isFallback).toBe(true);
-            expect(result.provider).toBe('fallback');
-            expect(result.externalMessageId).toBe('wamid.SW_FALLBACK_TIMEOUT');
-            expect(result.fallbackReason).toMatch(/timeout|ECONNABORTED/i);
-
-            const latestUpdate = updatedLogs[updatedLogs.length - 1];
-            expect(latestUpdate.isFallback).toBe(true);
-            expect(latestUpdate.provider).toBe('fallback');
+            expect(axios.post).not.toHaveBeenCalled();
+            expect(prisma.whatsAppFallbackApproval.create).toHaveBeenCalledWith(expect.objectContaining({
+                data: expect.objectContaining({
+                    requestedProvider: 'SHIPMENT_WHATSAPP',
+                    requestReason: expect.stringMatching(/ECONNABORTED/i)
+                })
+            }));
         });
 
-        test('3.3 Chatwoot connection refused (ECONNREFUSED) triggers failover', async () => {
+        test('3.3 Chatwoot connection refused (ECONNREFUSED) creates pending fallback approval', async () => {
             mockClientRequest.mockImplementation(async (reqConfig) => {
                 const { method, url } = reqConfig;
+                if (method.toLowerCase() === 'get' && url.includes('/inboxes')) {
+                    return { data: { payload: [{ id: 1, message_templates: mockInboxTemplates }] } };
+                }
                 if (method.toLowerCase() === 'post' && url.includes('/messages')) {
                     const err = new Error('connect ECONNREFUSED 127.0.0.1:443');
                     err.code = 'ECONNREFUSED';
@@ -748,38 +781,39 @@ describe('Milestone 4: Chatwoot Outbound WhatsApp Dispatch, 24h Window & Fallbac
                 return { data: { success: true } };
             });
 
-            axios.post.mockResolvedValueOnce({
-                data: { status: 'sent', messageId: 'wamid.SW_FALLBACK_REFUSED' }
-            });
-
             const shipment = {
                 id: 'shp-failover-refused',
                 trackingNumber: 'TRG-REFUSED-01',
-                destination: { contactPerson: 'Consignee', phone: '+96599112233' },
+                destination: { contactPerson: 'Consignee', phone: '+96599112233', city: 'Kuwait City', area: 'Dasman' },
                 origin: { contactPerson: 'Shipper', phone: '+96597959567' },
                 createdAt: new Date()
             };
 
-            const result = await whatsappService.sendNotification({
+            await expect(whatsappService.sendNotification({
                 shipment,
                 eventType: 'delivered',
                 recipientRole: 'receiver',
                 recipientPhone: '+96599112233',
                 force: true,
                 provider: 'chatwoot'
-            });
+            })).rejects.toThrow(/ECONNREFUSED/i);
 
-            expect(result.status).toBe('SENT');
-            expect(result.isFallback).toBe(true);
-            expect(result.provider).toBe('fallback');
-            expect(result.externalMessageId).toBe('wamid.SW_FALLBACK_REFUSED');
-            expect(result.fallbackReason).toMatch(/ECONNREFUSED/i);
+            expect(axios.post).not.toHaveBeenCalled();
+            expect(prisma.whatsAppFallbackApproval.create).toHaveBeenCalledWith(expect.objectContaining({
+                data: expect.objectContaining({
+                    requestedProvider: 'SHIPMENT_WHATSAPP',
+                    requestReason: expect.stringMatching(/ECONNREFUSED/i)
+                })
+            }));
         });
 
-        test('3.4 Double failure: Chatwoot and fallback microservice failure records FAILED in log', async () => {
+        test('3.4 Chatwoot failure records FAILED dispatch attempt without silent microservice call', async () => {
             // Chatwoot fails with 502
             mockClientRequest.mockImplementation(async (reqConfig) => {
                 const { method, url } = reqConfig;
+                if (method.toLowerCase() === 'get' && url.includes('/inboxes')) {
+                    return { data: { payload: [{ id: 1, message_templates: mockInboxTemplates }] } };
+                }
                 if (method.toLowerCase() === 'post' && url.includes('/messages')) {
                     const err = new Error('Chatwoot 502 Bad Gateway');
                     err.response = { status: 502 };
@@ -789,9 +823,6 @@ describe('Milestone 4: Chatwoot Outbound WhatsApp Dispatch, 24h Window & Fallbac
                 if (url.includes('/conversations')) return { data: { payload: { id: 201 } } };
                 return { data: { success: true } };
             });
-
-            // Microservice also fails
-            axios.post.mockRejectedValueOnce(new Error('WhatsApp microservice 500 downstream error'));
 
             const shipment = {
                 id: 'shp-double-fail',
@@ -808,14 +839,15 @@ describe('Milestone 4: Chatwoot Outbound WhatsApp Dispatch, 24h Window & Fallbac
                 recipientPhone: '+96599112233',
                 force: true,
                 provider: 'chatwoot'
-            })).rejects.toThrow(/microservice/i);
+            })).rejects.toThrow(/502/);
 
-            // Verify ShipmentNotificationLog was updated with FAILED and complete failure reason
-            const latestUpdate = updatedLogs[updatedLogs.length - 1];
-            expect(latestUpdate.status).toBe('FAILED');
-            expect(latestUpdate.isFallback).toBe(true);
-            expect(latestUpdate.provider).toBe('fallback');
-            expect(latestUpdate.fallbackReason).toMatch(/502.*downstream error/i);
+            expect(axios.post).not.toHaveBeenCalled();
+            expect(prisma.whatsAppDispatchAttempt.update).toHaveBeenCalledWith(expect.objectContaining({
+                data: expect.objectContaining({
+                    status: 'FAILED',
+                    httpStatus: 502
+                })
+            }));
         });
 
         test('3.5 Explicit admin provider configuration SHIPMENT_WHATSAPP bypasses Chatwoot directly to microservice', async () => {
@@ -832,7 +864,7 @@ describe('Milestone 4: Chatwoot Outbound WhatsApp Dispatch, 24h Window & Fallbac
             const shipment = {
                 id: 'shp-direct-micro',
                 trackingNumber: 'TRG-DIRECT-01',
-                destination: { contactPerson: 'Consignee', phone: '+96599112233' },
+                destination: { contactPerson: 'Consignee', phone: '+96599112233', city: 'Kuwait City', area: 'Dasman' },
                 origin: { contactPerson: 'Shipper', phone: '+96597959567' },
                 createdAt: new Date()
             };
@@ -869,7 +901,7 @@ describe('Milestone 4: Chatwoot Outbound WhatsApp Dispatch, 24h Window & Fallbac
             expect(latestUpdate.fallbackReason).toBeNull();
         });
 
-        test('required confirmation template fails over from Evolution text to a template-capable provider', async () => {
+        test('required confirmation template fails closed on Evolution text without silent failover', async () => {
             jest.spyOn(whatsAppConfigService, 'getConfig').mockResolvedValue({
                 provider: 'EVOLUTION',
                 fallbackProvider: 'SHIPMENT_WHATSAPP',
@@ -877,9 +909,8 @@ describe('Milestone 4: Chatwoot Outbound WhatsApp Dispatch, 24h Window & Fallbac
                 apiKey: 'test-api-key',
                 enabled: true
             });
-            axios.post.mockResolvedValue({ data: { status: 'sent', messageId: 'wamid.TEMPLATE_FALLBACK' } });
 
-            const result = await whatsappService.sendNotification({
+            await expect(whatsappService.sendNotification({
                 shipment: {
                     id: 'shp-evolution-template',
                     trackingNumber: 'TRG-EVOLUTION-TEMPLATE',
@@ -891,19 +922,12 @@ describe('Milestone 4: Chatwoot Outbound WhatsApp Dispatch, 24h Window & Fallbac
                 recipientRole: 'sender',
                 recipientPhone: '+96597959567',
                 force: true
-            });
+            })).rejects.toThrow(/Evolution text dispatch cannot send the required approved template shipment_confirmation_2/);
 
-            expect(result).toEqual(expect.objectContaining({
-                status: 'SENT',
-                provider: 'SHIPMENT_WHATSAPP',
-                isFallback: true
-            }));
-            expect(axios.post).toHaveBeenCalledWith(
-                'https://msg.target-kw.com/api/send',
-                expect.objectContaining({ templateName: 'shipment_confirmation_2' }),
-                expect.any(Object)
-            );
-            expect(axios.post.mock.calls.some(([url]) => String(url).includes('evo.mawthook.io'))).toBe(false);
+            const latestUpdate = updatedLogs[updatedLogs.length - 1];
+            expect(latestUpdate.status).toBe('FAILED');
+            expect(latestUpdate.responseJson).toEqual({ reason: 'TEMPLATE_UNSUPPORTED_BY_PROVIDER', provider: 'EVOLUTION' });
+            expect(axios.post).not.toHaveBeenCalled();
         });
     });
 
@@ -920,7 +944,16 @@ describe('Milestone 4: Chatwoot Outbound WhatsApp Dispatch, 24h Window & Fallbac
             };
 
             jest.spyOn(whatsAppConfigService, '_computeQuietHours').mockReturnValueOnce(true);
-            jest.spyOn(whatsAppConfigService, 'getRule').mockResolvedValueOnce({ allowQuietHoursBypass: false });
+            jest.spyOn(whatsAppConfigService, 'isQuietHours').mockResolvedValueOnce(true);
+            jest.spyOn(whatsAppConfigService, 'isQuietHoursKuwait').mockReturnValueOnce(true);
+            jest.spyOn(whatsAppConfigService, 'getRule').mockResolvedValueOnce({
+                eventType: 'payment_link_ready',
+                recipientRole: 'receiver',
+                enabled: true,
+                allowQuietHoursBypass: false,
+                templateName: 'payment_request_v1',
+                ruleVersion: 1
+            });
 
             const result = await whatsappService.sendNotification({
                 shipment,
@@ -944,13 +977,22 @@ describe('Milestone 4: Chatwoot Outbound WhatsApp Dispatch, 24h Window & Fallbac
             const shipment = {
                 id: 'shp-guard-bypass',
                 trackingNumber: 'TRG-BYPASS-01',
-                destination: { contactPerson: 'Consignee', phone: '+96599112233' },
+                destination: { contactPerson: 'Consignee', phone: '+96599112233', city: 'Kuwait City', area: 'Dasman' },
                 origin: { contactPerson: 'Shipper', phone: '+96597959567' },
                 createdAt: new Date()
             };
 
             jest.spyOn(whatsAppConfigService, '_computeQuietHours').mockReturnValueOnce(true);
-            jest.spyOn(whatsAppConfigService, 'getRule').mockResolvedValueOnce({ allowQuietHoursBypass: true });
+            jest.spyOn(whatsAppConfigService, 'isQuietHours').mockResolvedValueOnce(true);
+            jest.spyOn(whatsAppConfigService, 'isQuietHoursKuwait').mockReturnValueOnce(true);
+            jest.spyOn(whatsAppConfigService, 'getRule').mockResolvedValueOnce({
+                eventType: 'on_hold_customs_issue',
+                recipientRole: 'receiver',
+                enabled: true,
+                allowQuietHoursBypass: true,
+                templateName: 'target_customs_exception_hold',
+                ruleVersion: 1
+            });
 
             const result = await whatsappService.sendNotification({
                 shipment,
@@ -1000,7 +1042,7 @@ describe('Milestone 4: Chatwoot Outbound WhatsApp Dispatch, 24h Window & Fallbac
             const shipment = {
                 id: 'shp-guard-dedup',
                 trackingNumber: 'TRG-DEDUP-01',
-                destination: { phone: '+96599112233' },
+                destination: { contactPerson: 'Consignee', phone: '+96599112233', city: 'Kuwait City', area: 'Dasman' },
                 createdAt: new Date()
             };
 
@@ -1039,7 +1081,7 @@ describe('Milestone 4: Chatwoot Outbound WhatsApp Dispatch, 24h Window & Fallbac
             const shipment = {
                 id: 'shp-guard-devphone',
                 trackingNumber: 'TRG-DEV-01',
-                destination: { contactPerson: 'Consignee', phone: '+96599112233' },
+                destination: { contactPerson: 'Consignee', phone: '+96599112233', city: 'Kuwait City', area: 'Dasman' },
                 origin: { contactPerson: 'Shipper', phone: '+96597959567' },
                 createdAt: new Date()
             };
@@ -1065,7 +1107,7 @@ describe('Milestone 4: Chatwoot Outbound WhatsApp Dispatch, 24h Window & Fallbac
             const shipmentWithoutToken = {
                 id: 'shp-guard-token-gen',
                 trackingNumber: 'TRG-TOKEN-01',
-                destination: { contactPerson: 'Consignee', phone: '+96599112233' },
+                destination: { contactPerson: 'Consignee', phone: '+96599112233', city: 'Kuwait City', area: 'Dasman' },
                 origin: { contactPerson: 'Shipper', phone: '+96597959567' },
                 locationToken: null,
                 locationTokenExpiresAt: null,

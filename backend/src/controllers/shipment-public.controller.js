@@ -305,17 +305,30 @@ exports.sendReceiverLocationOtp = async (req, res) => {
                 phone,
                 phoneCountryCode: countryCode,
                 name: shipment.destination?.contactPerson || shipment.destination?.name || 'Customer',
-                otp
+                otp,
+                messageCategory: 'AUTH_OTP',
+                eventType: 'receiver_location_otp',
+                shipmentId: shipment.id,
+                trackingNumber: shipment.trackingNumber,
+                actorId: req.user?.id || null,
+                actorName: req.user?.name || 'Public Receiver',
+                trigger: 'RECEIVER_LOCATION_OTP'
             });
-            if (!dispatch || ['FAILED', 'SKIPPED'].includes(String(dispatch.status || '').toUpperCase())) {
-                throw new Error('Approved authentication template was not accepted by a provider');
+            if (!dispatch || dispatch.allowed === false || ['FAILED', 'SKIPPED', 'BLOCKED'].includes(String(dispatch.status || '').toUpperCase())) {
+                const err = new Error(dispatch?.reason || 'Approved authentication template was not accepted by a provider');
+                err.policyDecision = dispatch?.policyDecision || dispatch || null;
+                err.reasonCode = dispatch?.reasonCode || 'OTP_DISPATCH_BLOCKED';
+                throw err;
             }
         } catch (waErr) {
             locationOtpStore.delete(trackingNumber);
             logger.warn('[WhatsApp OTP Dispatch] Approved authentication template could not be sent');
             return res.status(503).json({
                 success: false,
-                error: 'Unable to send verification code right now. Please try again later.'
+                code: waErr.reasonCode || 'OTP_DISPATCH_BLOCKED',
+                error: 'Unable to send verification code right now. Please try again later.',
+                reason: waErr.policyDecision?.reason || 'Unable to send verification code right now. Please try again later.',
+                ...(waErr.policyDecision ? { policyDecision: waErr.policyDecision } : {})
             });
         }
 
@@ -764,7 +777,10 @@ exports.processPublicPayment = async (req, res) => {
 
         // 4. Trigger WhatsApp Payment Confirmation notification
         try {
-            chatwootNotificationService.triggerShipmentNotification('payment_confirmed', result.updatedShipment, { force: true });
+            chatwootNotificationService.triggerShipmentNotification('payment_confirmed', result.updatedShipment, {
+                trigger: 'PUBLIC_CHECKOUT',
+                actorName: 'Public Checkout'
+            });
         } catch (notifErr) {
             logger.warn(`Failed to trigger payment confirmation WhatsApp: ${notifErr.message}`);
         }
@@ -1041,7 +1057,10 @@ exports.createPublicReturn = async (req, res) => {
 
         // Trigger WhatsApp alert to recipient and merchant
         try {
-            chatwootNotificationService.triggerShipmentNotification('return_requested', returnShipment, { force: true });
+            chatwootNotificationService.triggerShipmentNotification('return_requested', returnShipment, {
+                trigger: 'PUBLIC_RETURN_PORTAL',
+                actorName: 'Public Return Portal'
+            });
         } catch (notifErr) {
             logger.warn(`Failed to dispatch return notification WhatsApp: ${notifErr.message}`);
         }
