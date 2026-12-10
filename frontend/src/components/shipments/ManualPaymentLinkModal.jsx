@@ -1,7 +1,8 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import PropTypes from 'prop-types';
 import { useSnackbar } from 'notistack';
-import api from '../../services/api';
+import api, { whatsappService } from '../../services/api';
+import { maskPhoneForDisplay } from '../whatsapp/operator';
 
 /**
  * ManualPaymentLinkModal
@@ -48,6 +49,11 @@ export const ManualPaymentLinkModal = ({
     const [amountError, setAmountError] = useState('');
     const [isSubmitting, setIsSubmitting] = useState(false);
     const [errorMessage, setErrorMessage] = useState('');
+    const [policyPreview, setPolicyPreview] = useState(null);
+    const [loadingPolicy, setLoadingPolicy] = useState(false);
+    const [operatorReason, setOperatorReason] = useState('');
+    const [quietHoursExceptionRequested, setQuietHoursExceptionRequested] = useState(false);
+    const [confirmedSend, setConfirmedSend] = useState(true);
 
     // Reset fields on modal open
     useEffect(() => {
@@ -57,11 +63,41 @@ export const ManualPaymentLinkModal = ({
             setUrlError('');
             setAmountError('');
             setErrorMessage('');
+            setOperatorReason('');
+            setQuietHoursExceptionRequested(false);
+            setConfirmedSend(true);
             if (!customPaymentUrl && effectiveTrackingNumber) {
                 // Keep default customPaymentUrl empty or let user fill it
             }
         }
     }, [isOpen, initialAmount, defaultRole, effectiveTrackingNumber]);
+
+    // Load WhatsApp policy preview whenever modal opens or role changes
+    useEffect(() => {
+        if (!isOpen || !effectiveTrackingNumber || typeof whatsappService?.previewPolicy !== 'function') {
+            return;
+        }
+        let cancelled = false;
+        setLoadingPolicy(true);
+        whatsappService.previewPolicy({
+            shipmentId: shipment?.id,
+            trackingNumber: effectiveTrackingNumber,
+            eventType: 'payment_request',
+            templateName: 'payment_request_v1',
+            recipientRole: recipientRole === 'shipper' || recipientRole === 'sender' ? 'sender' : 'receiver',
+            category: 'STAFF_ACTION',
+            messageAction: 'payment_link'
+        }).then((res) => {
+            if (!cancelled) setPolicyPreview(res?.preview || res || null);
+        }).catch(() => {
+            if (!cancelled) setPolicyPreview(null);
+        }).finally(() => {
+            if (!cancelled) setLoadingPolicy(false);
+        });
+        return () => {
+            cancelled = true;
+        };
+    }, [isOpen, effectiveTrackingNumber, shipment?.id, recipientRole]);
 
     // Handle Escape key
     useEffect(() => {
@@ -162,9 +198,26 @@ export const ManualPaymentLinkModal = ({
         setUrlError('');
     };
 
+    const isPolicyBlocked = policyPreview?.decision === 'BLOCKED' || String(policyPreview?.outcome || '').startsWith('BLOCK_');
+    const isQuietHours = policyPreview?.decision === 'WAIT_QUIET_HOURS' || Boolean(policyPreview?.quietHours?.active);
+    const requiresReason = Boolean(quietHoursExceptionRequested || policyPreview?.requiresReason);
+
     const handleSubmit = async (e) => {
         e?.preventDefault();
         setErrorMessage('');
+
+        if (isPolicyBlocked) {
+            setErrorMessage(policyPreview?.reason || 'Payment link WhatsApp is blocked by current policy.');
+            return;
+        }
+        if (!confirmedSend) {
+            setErrorMessage('Please confirm the recipient, sender, and policy details before sending.');
+            return;
+        }
+        if (requiresReason && !operatorReason.trim()) {
+            setErrorMessage('An operator reason is required for this quiet-hours override.');
+            return;
+        }
 
         const urlValidation = validateUrl(customPaymentUrl);
         const amountValidation = validateAmount(amount);
@@ -188,7 +241,10 @@ export const ManualPaymentLinkModal = ({
             const payload = {
                 customPaymentUrl: customPaymentUrl.trim(),
                 amount: amount !== '' ? Number(amount).toFixed(3) : undefined,
-                recipientRole
+                recipientRole,
+                confirmed: true,
+                ...(operatorReason.trim() ? { operatorReason: operatorReason.trim() } : {}),
+                ...(quietHoursExceptionRequested ? { quietHoursExceptionRequested: true } : {})
             };
 
             const response = await api.post(
@@ -197,7 +253,14 @@ export const ManualPaymentLinkModal = ({
             );
 
             const data = response.data;
-            if (data?.success || response.status === 200) {
+            if (response.status === 202 || data?.queued || data?.dispatchStatus === 'QUEUED') {
+                enqueueSnackbar(
+                    data?.message || 'WhatsApp payment link queued for Kuwait quiet hours.',
+                    { variant: 'info' }
+                );
+                onSuccess?.(data);
+                onClose?.();
+            } else if (data?.success || response.status === 200) {
                 enqueueSnackbar(
                     `WhatsApp payment link successfully dispatched to ${recipientRole === 'shipper' ? 'Shipper' : 'Consignee'}!`,
                     { variant: 'success' }
@@ -209,7 +272,7 @@ export const ManualPaymentLinkModal = ({
             }
         } catch (err) {
             console.error('Error dispatching manual payment link notice:', err);
-            const msg = err.response?.data?.error || err.message || 'Failed to dispatch payment link notice';
+            const msg = err.response?.data?.reason || err.response?.data?.error || err.message || 'Failed to dispatch payment link notice';
             setErrorMessage(msg);
             enqueueSnackbar(msg, { variant: 'error' });
         } finally {
@@ -299,9 +362,11 @@ export const ManualPaymentLinkModal = ({
                             <option value="shipper">Shipper (Sender / Merchant)</option>
                         </select>
                         <div className="flex items-center justify-between gap-2 flex-wrap text-[11px] text-slate-500 dark:text-slate-400 mt-1 px-1">
-                            <span>Recipient: <strong className="text-slate-700 dark:text-slate-200">{activeRecipientName}</strong></span>
-                            {activeRecipientPhone && (
-                                <span className="font-mono" dir="ltr">{activeRecipientPhone}</span>
+                            <span>Recipient: <strong className="text-slate-700 dark:text-slate-200">{policyPreview?.deliveryRecipient?.name || activeRecipientName}</strong></span>
+                            {(policyPreview?.deliveryRecipient?.phoneMasked || activeRecipientPhone) && (
+                                <span className="font-mono" dir="ltr">
+                                    {policyPreview?.deliveryRecipient?.phoneMasked || maskPhoneForDisplay(activeRecipientPhone)}
+                                </span>
                             )}
                         </div>
                     </div>
@@ -417,6 +482,89 @@ export const ManualPaymentLinkModal = ({
                         </div>
                     </div>
 
+                    {/* Policy & Dispatch Confirmation Summary */}
+                    <div
+                        data-testid="payment-policy-summary"
+                        className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700/80 space-y-2 text-xs"
+                    >
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                            <div>
+                                <span className="block text-[10px] font-bold uppercase text-slate-500 dark:text-slate-400">Sender / Route</span>
+                                <span className="font-bold text-slate-800 dark:text-slate-200">
+                                    {policyPreview?.sender?.provider || 'CHATWOOT'}
+                                    {policyPreview?.sender?.inboxId ? ` (#${policyPreview.sender.inboxId})` : ''}
+                                </span>
+                            </div>
+                            <div>
+                                <span className="block text-[10px] font-bold uppercase text-slate-500 dark:text-slate-400">Matched Rule</span>
+                                <span className="font-mono font-bold text-slate-800 dark:text-slate-200">
+                                    {policyPreview?.eventType || 'payment_request'}
+                                </span>
+                            </div>
+                            <div>
+                                <span className="block text-[10px] font-bold uppercase text-slate-500 dark:text-slate-400">Timing</span>
+                                <span className="font-bold text-slate-800 dark:text-slate-200">
+                                    {loadingPolicy
+                                        ? 'Checking...'
+                                        : isPolicyBlocked
+                                            ? 'Blocked'
+                                            : isQuietHours && !quietHoursExceptionRequested
+                                                ? 'Queued (Quiet Hours)'
+                                                : 'Immediate'}
+                                </span>
+                            </div>
+                        </div>
+
+                        {isPolicyBlocked && (
+                            <div
+                                data-testid="payment-policy-blocked"
+                                className="p-2.5 rounded-lg bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 text-rose-700 dark:text-rose-300 text-[11px] font-semibold"
+                            >
+                                {policyPreview?.reason || 'Blocked by WhatsApp policy.'}
+                            </div>
+                        )}
+
+                        {!isPolicyBlocked && isQuietHours && (
+                            <div className="p-2.5 rounded-lg bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 text-amber-800 dark:text-amber-200 text-[11px] space-y-1.5">
+                                <div className="font-semibold">
+                                    Quiet hours active ({policyPreview?.quietHours?.window || '22:00-08:00'} Asia/Kuwait). Message will be queued unless overridden.
+                                </div>
+                                <label className="flex items-center gap-2 cursor-pointer select-none font-bold">
+                                    <input
+                                        type="checkbox"
+                                        checked={quietHoursExceptionRequested}
+                                        onChange={(e) => setQuietHoursExceptionRequested(e.target.checked)}
+                                        disabled={isSubmitting}
+                                    />
+                                    <span>Override quiet hours (requires reason)</span>
+                                </label>
+                            </div>
+                        )}
+
+                        {requiresReason && (
+                            <input
+                                type="text"
+                                value={operatorReason}
+                                onChange={(e) => setOperatorReason(e.target.value)}
+                                placeholder="Operator reason (required for quiet-hours override)..."
+                                className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs"
+                                disabled={isSubmitting || isPolicyBlocked}
+                            />
+                        )}
+
+                        <label className="flex items-center gap-2 text-[11px] text-slate-700 dark:text-slate-300 cursor-pointer select-none pt-1">
+                            <input
+                                type="checkbox"
+                                data-testid="payment-confirm-checkbox"
+                                checked={confirmedSend}
+                                onChange={(e) => setConfirmedSend(e.target.checked)}
+                                disabled={isSubmitting || isPolicyBlocked}
+                                className="rounded border-slate-300 text-primary focus:ring-primary"
+                            />
+                            <span>I confirm the recipient, payment link, and policy summary above.</span>
+                        </label>
+                    </div>
+
                     {/* Modal Actions */}
                     <div className="pt-3 border-t border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-end gap-2">
                         <button
@@ -430,7 +578,7 @@ export const ManualPaymentLinkModal = ({
                         <button
                             type="submit"
                             onClick={handleSubmit}
-                            disabled={isSubmitting}
+                            disabled={isSubmitting || isPolicyBlocked || !confirmedSend || (requiresReason && !operatorReason.trim())}
                             className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-primary hover:bg-primary/90 text-white px-4 py-2 text-xs font-bold shadow-sm disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
                             data-testid="submit-payment-link-btn"
                         >

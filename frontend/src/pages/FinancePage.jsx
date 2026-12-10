@@ -1,7 +1,8 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { useSnackbar } from 'notistack';
 import { format } from 'date-fns';
-import { financeService, organizationService, shipmentService, userService } from '../services/api';
+import api, { financeService, organizationService, shipmentService, userService } from '../services/api';
+import { WhatsAppConfirmSendModal } from '../components/whatsapp/operator';
 import { useAuth } from '../context/AuthContext';
 import { useLanguage } from '../context/LanguageContext';
 import ExportButton from '../components/ExportButton';
@@ -588,6 +589,7 @@ const FinancePage = () => {
     };
 
     const [sendingInvoiceId, setSendingInvoiceId] = useState(null);
+    const [invoiceWhatsappConfirm, setInvoiceWhatsappConfirm] = useState(null);
     const [downloadingInvoiceId, setDownloadingInvoiceId] = useState(null);
 
     const handleDownloadInvoice = async (invoice) => {
@@ -608,15 +610,48 @@ const FinancePage = () => {
         }
     };
 
-    const handleSendInvoiceWhatsApp = async (invoiceId) => {
+    const handleSendInvoiceWhatsApp = (invoiceOrId) => {
+        const invoice = typeof invoiceOrId === 'object' ? invoiceOrId : invoices.find((i) => i.id === invoiceOrId) || { id: invoiceOrId };
+        const invoiceId = invoice?.id;
+        if (!invoiceId) return;
+        setInvoiceWhatsappConfirm({
+            invoice,
+            previewPayload: {
+                eventType: 'billing_invoice',
+                templateName: 'invoice_notification_v1',
+                recipientRole: 'billing',
+                category: 'BILLING',
+                messageAction: 'billing_invoice'
+            },
+            fallbackSummary: {
+                recipientName: invoice?.organization?.name || invoice?.customerName || 'Organization Billing',
+                recipientPhone: invoice?.organization?.billingWhatsappNumber || '',
+                recipientRole: 'billing',
+                templateName: 'invoice_notification_v1',
+                ruleLabel: 'billing_invoice',
+                category: 'BILLING'
+            }
+        });
+    };
+
+    const handleConfirmInvoiceWhatsApp = async ({ operatorReason, quietHoursExceptionRequested, confirmed }) => {
+        const invoiceId = invoiceWhatsappConfirm?.invoice?.id;
+        if (!invoiceId) return;
         try {
             setSendingInvoiceId(invoiceId);
-            const res = await financeService.sendInvoiceWhatsApp(invoiceId);
-            enqueueSnackbar(res.message || (lang === 'ar' ? 'تم إرسال الفاتورة عبر واتساب' : 'Invoice sent via WhatsApp'), { variant: 'success' });
+            const response = await api.post(`finance/invoices/${invoiceId}/send-whatsapp`, {
+                operatorReason,
+                quietHoursExceptionRequested,
+                confirmed
+            });
+            const res = response.data;
+            if (response.status === 202 || res?.queued || res?.dispatchStatus === 'QUEUED') {
+                enqueueSnackbar(res?.message || (lang === 'ar' ? 'تمت جدولة إشعار الفاتورة لساعات الهدوء' : 'Invoice WhatsApp queued for Kuwait quiet hours'), { variant: 'info' });
+            } else {
+                enqueueSnackbar(res?.message || (lang === 'ar' ? 'تم إرسال الفاتورة عبر واتساب' : 'Invoice sent via WhatsApp'), { variant: 'success' });
+            }
+            setInvoiceWhatsappConfirm(null);
             await loadFinance();
-        } catch (error) {
-            console.error('Send invoice WhatsApp error:', error);
-            enqueueSnackbar(error.response?.data?.error || error.message || 'Failed to send invoice via WhatsApp', { variant: 'error' });
         } finally {
             setSendingInvoiceId(null);
         }
@@ -2347,7 +2382,7 @@ const FinancePage = () => {
 
                                                             <button
                                                                 type="button"
-                                                                onClick={() => handleSendInvoiceWhatsApp(inv.id)}
+                                                                onClick={() => handleSendInvoiceWhatsApp(inv)}
                                                                 disabled={sendingInvoiceId === inv.id}
                                                                 className="btn btn-xs btn-outline btn-success gap-1 font-semibold"
                                                                 title={lang === 'ar' ? 'إرسال واتساب' : 'Send WhatsApp'}
@@ -3151,6 +3186,15 @@ const FinancePage = () => {
                 onTabRequired={(tab) => setActiveTab(tab)}
                 lang={lang}
                 isRTL={isRTL}
+            />
+
+            <WhatsAppConfirmSendModal
+                isOpen={Boolean(invoiceWhatsappConfirm)}
+                onClose={() => setInvoiceWhatsappConfirm(null)}
+                onConfirm={handleConfirmInvoiceWhatsApp}
+                previewPayload={invoiceWhatsappConfirm?.previewPayload}
+                fallbackSummary={invoiceWhatsappConfirm?.fallbackSummary}
+                title={lang === 'ar' ? 'تأكيد إرسال الفاتورة عبر واتساب' : 'Confirm Invoice WhatsApp Dispatch'}
             />
         </div>
     );

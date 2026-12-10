@@ -18,6 +18,23 @@ vi.mock('../../context/AuthContext', () => ({
 vi.mock('../../services/api', () => ({
     default: {
         post: vi.fn()
+    },
+    whatsappService: {
+        previewPolicy: vi.fn().mockResolvedValue({
+            preview: {
+                decision: 'SEND_IMMEDIATE',
+                eventType: 'location_request',
+                template: { name: 'location_request_v1', language: 'en_US' },
+                deliveryRecipient: {
+                    name: 'Jasem Al-Khorafi',
+                    normalizedRole: 'receiver',
+                    phoneMasked: '+965****1122'
+                },
+                sender: { provider: 'CHATWOOT', inboxId: '1' }
+            }
+        }),
+        sendLocationRequest: vi.fn().mockResolvedValue({ success: true }),
+        sendRoleNotification: vi.fn().mockResolvedValue({ success: true })
     }
 }));
 
@@ -306,11 +323,21 @@ describe('SupportCenterPage (Omnichannel Support Center)', () => {
 
         fireEvent.click(requestPinBtn);
 
+        expect(await screen.findByTestId('whatsapp-confirm-send-modal')).toBeInTheDocument();
+        const confirmBtn = screen.getByTestId('confirm-send-whatsapp-btn');
+        await waitFor(() => expect(confirmBtn).not.toBeDisabled());
+        fireEvent.click(confirmBtn);
+
         await waitFor(() => {
             expect(mockSendLocationRequest).toHaveBeenCalledWith(
                 'TRG-KW-201',
                 '+965 99001122',
-                'Jasem Al-Khorafi'
+                'Jasem Al-Khorafi',
+                {
+                    operatorReason: null,
+                    quietHoursExceptionRequested: false,
+                    confirmed: true
+                }
             );
         });
     });

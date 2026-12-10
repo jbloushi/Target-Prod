@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { Link } from 'react-router-dom';
+import { maskPhoneForDisplay } from '../../../components/whatsapp/operator';
 import { INTERNAL_SHIPMENT_STATUSES } from '../../../constants/statusConfig';
 import { getPricingBasisLabel } from '../../../utils/financeLabels';
 
@@ -313,7 +314,7 @@ export const ShipmentSidebarV2 = ({
                                             {latestLog ? logStatus : (isRTL ? 'لم يُرسل' : 'NOT SENT')}
                                         </span>
                                         <span dir="ltr" className="font-mono text-[11px] text-slate-600 dark:text-slate-400 truncate">
-                                            {phone || '—'}
+                                            {phone ? maskPhoneForDisplay(phone) : '—'}
                                         </span>
                                     </div>
                                 </div>

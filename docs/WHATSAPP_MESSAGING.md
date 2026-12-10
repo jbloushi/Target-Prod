@@ -1,12 +1,12 @@
 # WhatsApp Messaging System Guide
 
-Read this guide before changing WhatsApp shipment messages, recipient selection, templates, provider settings, retries, delivery webhooks, or message logs. It maps the production-matched application code and names the behavior that future changes must preserve or deliberately revise.
+Read this guide before changing WhatsApp shipment messages, recipient selection, templates, provider settings, retries, delivery webhooks, or message logs. It maps the production-upgraded application code and names the behavior that future changes must preserve or deliberately revise.
 
-The current automatic shipment-notification policy is **shipper-only**. A notification's delivery recipient and the shipment's sender/receiver party data are separate concepts: the shipper may receive a message whose contents identify the receiver and describe the shipment.
+The current automatic shipment-notification policy is **shipper-only** (`sender`), with **only `shipment_created` -> `sender` enabled by default**. A notification's delivery recipient and the shipment's sender/receiver party data are separate concepts: the shipper may receive a message whose contents identify the receiver and describe the shipment.
 
-All automatic shipper shipment lifecycle events use the approved `shipment_confirmation_2` template. OTP remains a separate authentication message and keeps its existing `otptargetlogin` template path. Login and receiver-location OTPs are generated with Node's cryptographic random generator; OTP values, full recipient numbers, message contents, template variables, credentials, and payment links must not be written to routine logs. Provider dispatch logs should contain only operational metadata and masked recipients. Development-only API responses can still include `devOtp`; production responses do not. Public location-link tokens belong in URL fragments and must be forwarded to the API in `X-Location-Token`, never in path or query strings. The shipment confirmation uses receiver details from destination/receiver fields, with `[receiver name]` and `[receiver telephone]` as the explicit missing-value placeholders. If Chatwoot cannot verify that the approved template exists in the configured inbox, dispatch fails without plain-text or provider fallback.
+All automatic shipper shipment lifecycle events use the approved `shipment_confirmation_2` template (`en_US`). OTP remains a separate authentication message and keeps its existing `otptargetlogin` template path. Login and receiver-location OTPs are generated with Node's cryptographic random generator; OTP values, full recipient numbers, message contents, template variables, credentials, and payment links must not be written to routine logs, previews, audit reveals, or CSV exports. Public location-link tokens belong in URL fragments and must be forwarded to the API in `X-Location-Token`, never in path or query strings. Shipment confirmations resolve receiver details only from explicit destination/receiver fields, using `[receiver name]` and `[receiver telephone]` as explicit missing-value placeholders. If Chatwoot cannot verify that the approved template exists in the configured inbox, dispatch fails visibly without plain-text or silent provider fallback.
 
-The guarded historical resend utility is `backend/scripts/resend-shipment-confirmations.js`. It filters `Shipment.createdAt` by inclusive Asia/Kuwait dates, skips shipments with a successful confirmation log or an in-flight confirmation, and defaults to read-only dry-run. Sending requires both the printed candidate count and an exact date-range confirmation token; it disables provider fallback.
+The guarded historical resend utility is `backend/scripts/resend-shipment-confirmations.js`. It filters `Shipment.createdAt` by inclusive `Asia/Kuwait` dates, skips shipments with a successful confirmation log or an in-flight confirmation, and defaults to read-only dry-run. Sending requires both the printed candidate count and an exact date-range confirmation token; it disables provider fallback.
 
 From the deployed backend directory, review the candidate set first:
 
@@ -24,156 +24,151 @@ node scripts/resend-shipment-confirmations.js --from=2026-10-25 --to=2026-10-26 
 
 | Concern | Main implementation | Responsibility |
 | --- | --- | --- |
-| Shipment-event selection and Chatwoot path | `backend/src/services/chatwootNotificationService.js` | Event mapping, automatic recipient roles, Chatwoot contact/conversation lookup, templates, message send, status log writes, retry enqueue. |
-| Provider routing and shipment template variables | `backend/src/services/whatsappIntegration.service.js` | Chooses microservice, Chatwoot, Evolution API, MOCK, or Meta path; handles single-hop `fallbackProvider` failover; normalizes recipient phone; builds provider template variables; creates shipment logs. |
-| WhatsApp settings and event rules | `backend/src/services/whatsAppConfig.service.js` | Reads/writes database config and rules, masks API-returned secrets, evaluates quiet hours and per-role event rules. |
-| File-backed system settings | `backend/src/services/systemSettings.service.js`, `backend/src/controllers/settings.controller.js` | Legacy/provider settings, Meta credentials, webhook verification token, system-settings API. |
-| Admin settings UI | `frontend/src/pages/SettingsPage.jsx` | Provider and Chatwoot credentials, per-event/role rule editor, quiet hours. |
-| Admin logs and actions | `backend/src/controllers/adminWhatsAppLogs.controller.js`, `frontend/src/pages/AdminWhatsAppLogsPage.jsx` | Search/filter shipment logs, resend, queued dispatch, microservice telemetry sync, manual shipment sends and payment notices. |
-| Shipment-notification persistence | `backend/prisma/schema.prisma` (`ShipmentNotificationLog`) | Recipient role/name/phone, provider, status, template, provider IDs, payload/response JSON and error. |
-| Config persistence | `backend/prisma/schema.prisma` (`WhatsAppConfig`, `WhatsAppEventRule`) | Provider settings, credentials, quiet-hours settings and event/role rules. |
-| WhatsApp status callbacks | `backend/src/controllers/whatsappWebhook.controller.js`, `backend/src/routes/whatsapp.routes.js` | Meta and microservice receipt parsing; updates shipment notification status. |
-| Chatwoot webhooks | `backend/src/controllers/integration.controller.js`, `backend/src/routes/integration.routes.js` | Signed Chatwoot event handling; distinct from Meta/microservice delivery-status callbacks. |
-| Durable job queue | `backend/src/services/queue/jobWorker.js`, `backend/src/services/chatwootNotificationService.js` | Retries `chatwoot_notify` jobs after immediate-dispatch exceptions. |
-| Legacy queued-log drain | `backend/src/services/whatsappQueueDrainer.service.js` | Periodically drains queued shipper notification logs. |
-| Template catalog and copy references | `docs/whatsapp-template-catalog.md`, `backend/src/services/whatsappIntegration.service.js`, `backend/src/services/chatwootNotificationService.js` | Provider-side names, languages, and variable ordering. The remote microservice also contains template behavior outside this repository. |
+| Unified policy gate | `backend/src/services/whatsappPolicyEngine.service.js`, `backend/src/services/whatsappDecisionLog.service.js` | Evaluates global enablement, org enablement, normalized event/role rules, Kuwait quiet hours, OTP bypass, variable contracts, deduplication, and records `WhatsAppPolicyDecision` rows. |
+| Dispatch, leases & reconciliation | `backend/src/services/whatsappDispatch.service.js`, `backend/src/services/whatsappFallbackApproval.service.js` | Distributed `WhatsAppQueueLease` & row-level `ShipmentNotificationLog` leases, immutable `WhatsAppDispatchAttempt` rows, `reconcileAmbiguousTimeout` (`UNRESOLVED_REVIEW`), `WhatsAppFallbackApproval` workflow, and strict sender/inbox binding. |
+| Shipment-event selection & Chatwoot path | `backend/src/services/chatwootNotificationService.js` | Event mapping, Chatwoot contact/conversation lookup, strict Inbox `2` binding, template verification, status log writes, retry enqueue. |
+| Provider routing & template variables | `backend/src/services/whatsappIntegration.service.js` | Routes `CHATWOOT`, `META`, `EVOLUTION`, `SHIPMENT_WHATSAPP`, `MOCK`; normalizes E.164 phone numbers; builds provider payloads; creates notification logs. |
+| WhatsApp settings, defaults & catalog | `backend/src/services/whatsAppConfig.service.js`, `backend/src/controllers/settings.controller.js`, `backend/src/routes/settings.routes.js` | Reads/writes `WhatsAppConfig` (with optimistic `version`), `WhatsAppEventRule`, and `WhatsAppConfigRevision`; exposes `APPROVED_TEMPLATES_CATALOG`, `validate-credentials`, and `preview-policy`. |
+| Redaction & CSV safety | `backend/src/utils/whatsappRedaction.util.js` | Phone masking (`maskPhone`), secret/OTP redaction (`redactSecrets`, `redactOtpPayload`), error sanitization, and CSV formula escaping (`escapeCsvCell`). |
+| Receipt state machine & webhooks | `backend/src/services/whatsappReceipt.service.js`, `backend/src/controllers/whatsappWebhook.controller.js`, `backend/src/controllers/integration.controller.js` | Meta `X-Hub-Signature-256` raw-body HMAC verification, separate microservice secret verification, monotonic `WhatsAppReceiptEvent` state machine, Chatwoot `message_updated` handling. |
+| Reporting, exports & operational alerts | `backend/src/services/whatsappReporting.service.js`, `backend/src/services/whatsappAlert.service.js`, `backend/src/controllers/adminWhatsAppLogs.controller.js` | Kuwait-time KPI reporting (`deliveryRate = delivered / accepted`, `pendingReceiptCount`), audited `REVEAL_PHONE`/`REVEAL_PAYLOAD`/`EXPORT_CSV` (`WhatsAppAuditAccessLog`), formula-safe CSV export, operational alert sweeps. |
+| Admin Settings UI | `frontend/src/components/whatsapp/settings/WhatsAppSettingsWorkspace.jsx`, `frontend/src/pages/SettingsPage.jsx`, `frontend/src/pages/v2/settings/SettingsWhatsAppTabV2.jsx` | EN/AR/RTL settings workspace with optimistic concurrency (`409 VERSION_CONFLICT`), approved template picker, variable mapping validation, policy preview, and revision history. |
+| Operator confirmation UI | `frontend/src/components/whatsapp/operator/WhatsAppConfirmSendModal.jsx`, `ShipmentDetailsPage.jsx`, `ShipmentDetailsV2Page.jsx`, `ManualPaymentLinkModal.jsx`, `FinanceReports.jsx`, `CustomerContextPanel.jsx` | Pre-send `previewPolicy` summary, masked recipient/sender display, required `operatorReason` for resends/quiet-hours exceptions, and queued (`202`) / blocked (`422`/`403`) handling. |
+| Admin Logs, Approvals & Alerts UI | `frontend/src/components/whatsapp/logs/WhatsAppLogsDashboard.jsx`, `AdminWhatsAppLogsPage.jsx`, `AdminWhatsAppLogsV2Page.jsx`, `frontend/src/utils/whatsappLogStatus.js` | Kuwait-time filters, KPI header, masked-by-default logs, expandable timeline, audited reveal modal, confirmed resend, fallback approval/rejection, and operational alerts. |
+| Persistence | `backend/prisma/schema.prisma` (`20261208120000_whatsapp_production_upgrade`) | `ShipmentNotificationLog`, `WhatsAppConfig`, `WhatsAppEventRule`, `WhatsAppConfigRevision`, `WhatsAppPolicyDecision`, `WhatsAppDispatchAttempt`, `WhatsAppFallbackApproval`, `WhatsAppReceiptEvent`, `WhatsAppQueueLease`, `WhatsAppAuditAccessLog`, `WhatsAppOperationalAlert`. |
+| Background workers | `backend/src/services/queue/jobWorker.js`, `backend/src/services/whatsappQueueDrainer.service.js` | Retries `chatwoot_notify` jobs and periodically drains queued logs under `WhatsAppQueueLease` and `whatsappPolicyEngine.evaluatePolicy`. |
 
-## Message paths
+## Unified policy engine (`whatsappPolicyEngine.service.js`)
 
-### Automatic shipment lifecycle notifications
+Every WhatsApp send entry point—automatic lifecycle triggers, background queue drainers, durable job retries, manual shipment sends, payment links, location requests, return portal links, billing statements/invoices, support templates, and auth OTPs—is gated through `whatsappPolicyEngine.evaluatePolicy(...)` before any provider request is made.
 
-Shipment controllers, carrier synchronization, fleet workflows, lifecycle services, and other integrations call `chatwootNotificationService.triggerShipmentNotification`. The service schedules an immediate dispatch. A thrown dispatch error is enqueued as `chatwoot_notify`; `jobWorker.js` reloads the shipment and retries through `sendShipmentNotification`.
+Key invariants enforced by the policy engine:
 
-`EVENT_TARGETS` in `chatwootNotificationService.js` currently maps the automatic lifecycle event types to `sender`. The `whatsappQueueDrainer.service.js` also only drains sender/shipper/merchant logs and suppresses other queued roles. Treat this as a policy that is implemented in more than one place.
+1. **No `force: true` bypass of disabled/missing rules**: Passing `force: true` never bypasses `WhatsAppConfig.enabled === false`, a disabled `WhatsAppEventRule`, or a missing `WhatsAppEventRule` (which fails closed as `BLOCK_MISSING_RULE`).
+2. **Recipient alias normalization preserving disabled state**: `normalizeRecipientRole` maps `sender`/`shipper`/`merchant` -> `sender` and `receiver`/`consignee`/`customer` -> `receiver`. Explicit disabled rules (whether under legacy or canonical role names) are preserved and never overridden by defaults or UI fallbacks.
+3. **Kuwait quiet hours (`22:00`–`08:00` `Asia/Kuwait`)**: Non-OTP messages evaluated during quiet hours are deferred (`DEFER_QUIET_HOURS`) unless the rule/policy allows bypass or an authorized operator supplies an explicit quiet-hours exception with `operatorReason` and confirmation.
+4. **OTP immediate bypass**: Authentication OTP events (`auth_otp`, `auth_otp_login`, `receiver_location_otp`, `login_otp`) follow `authOtpPolicy` (`sendImmediately: true`, `bypassQuietHours: true`, `redactInLogsAndPreviews: true`).
+5. **Fail-closed lookup errors (`DEFER_LOOKUP_ERROR`)**: If database configuration or rule lookup throws, `evaluatePolicy` catches the error and returns `DEFER_LOOKUP_ERROR` (never throwing an unhandled error or allowing an unapproved send) and raises a `POLICY_LOOKUP_FAILURE` alert.
+6. **Decision audit trail**: Every evaluation records an immutable `WhatsAppPolicyDecision` row (`ALLOW`, `BLOCK_DISABLED`, `BLOCK_MISSING_RULE`, `BLOCK_INVALID_VARS`, `BLOCK_DUPLICATE`, `BLOCK_ORG_DISABLED`, `DEFER_QUIET_HOURS`, `DEFER_LOOKUP_ERROR`, `REQUIRE_FALLBACK_APPROVAL`) with `configVersion`, `ruleVersion`, and redacted metadata.
 
-The event-to-status mapping is `mapStatusToNotificationEvent` in `chatwootNotificationService.js`. It maps status and description text to event types; an unrecognized status does not produce an automatic message there.
+## Initial defaults and configuration (`whatsAppConfig.service.js`)
 
-### Provider routing
+Database `WhatsAppConfig` is the authoritative configuration store (with `version` optimistic concurrency; stale saves return HTTP `409 VERSION_CONFLICT`). Every update writes an immutable `WhatsAppConfigRevision` snapshot with secrets redacted.
 
-`WhatsAppConfig` is loaded first by `whatsappIntegration.service.js`; its fields are merged over file-backed `systemSettings.whatsapp`. The selected provider sends through:
+Initial defaults in `whatsAppConfig.service.js`:
 
-1. `SHIPMENT_WHATSAPP` / `TARGET_MSG`: remote `msg.target-kw.com` service.
-2. `CHATWOOT`: Chatwoot API, with conditional failover to `fallbackProvider` (`EVOLUTION`, `SHIPMENT_WHATSAPP`, or `META`; disabled when `NONE`, `disableProviderFallback` is set, or the strict `shipment_confirmation_2` template is required).
-3. `EVOLUTION`: Evolution API v2 (`POST /message/sendText/{instance}`, defaulting to `https://evo.mawthook.io`), configured via `WHATSAPP_EVOLUTION_URL`, `WHATSAPP_EVOLUTION_INSTANCE`, and `WHATSAPP_EVOLUTION_API_KEY` (read through `config.js` with `settings` fallback).
-4. `META`: direct Meta Cloud API.
-5. `MOCK`: synthetic local result.
+- **Automatic `SHIPMENT_LIFECYCLE` rules (`DEFAULT_RULES`)**: **Only `shipment_created` -> `sender` (`shipment_confirmation_2`, `ONCE_PER_SHIPMENT`) starts `enabled: true`**. All other 12 lifecycle events (`pickup_scheduled`, `received_at_hub`, `verified_and_dispatched`, `out_for_delivery`, `delivery_attempt`, `delivered`, `on_hold_customs_issue`, `documents_needed`, `payment_link_ready`, `payment_confirmed`, `rto_in_transit`, `returned`) start `enabled: false`.
+- **Staff Action rules (`STAFF_ACTION` / `DEFAULT_STAFF_ACTIONS_POLICY`)**: `manual_payment_request` (`payment_request_v1` -> `sender`), `location_request` (`location_request_v1` -> `receiver`), `return_portal` (`return_portal_v1` -> `receiver`), and `confirmed_resend` (`shipment_confirmation_2` -> `sender`, `requiresReason: true`) start enabled; `customer_engagement` starts disabled.
+- **Auth/OTP, Billing & Support policies**:
+  - `authOtpPolicy`: `otptargetlogin`, `sendImmediately: true`, `bypassQuietHours: true`, `redactInLogsAndPreviews: true`.
+  - `billingPolicy`: `account_statement_v1` / `invoice_notification_v1`, `recipientRole: 'billing_contact'`, Kuwait quiet hours `22:00`–`08:00` (`Asia/Kuwait`).
+  - `supportPolicy`: `customer_inquiry_start`, `enforce24hWindow: true`, `allowInternalNotesAnytime: true`, `quietHoursAppliesToTemplates: true`.
+- **Retention & Alert Thresholds**: `retentionDays: 365`, `autoDeleteEnabled: false` (explicitly locked/disabled pending retention policy review), `overdueQueueThresholdMinutes: 15`, `missingReceiptThresholdMinutes: 60`.
 
-When a primary provider (`SHIPMENT_WHATSAPP`, `EVOLUTION`, or `META`) fails in `whatsappIntegration.sendNotification` and `settings.fallbackProvider` is configured to another supported provider (`EVOLUTION`, `SHIPMENT_WHATSAPP`, or `META`, `!== 'NONE'`, `!== provider`), the service performs a single-hop failover (`isFallbackAttempt: true`, preventing recursive failover) and records `isFallback` / `fallbackReason` on the notification log.
+All `/api/settings/whatsapp*` routes (`GET/PUT /api/settings/whatsapp`, `PUT /api/settings/whatsapp/rules`, `GET /api/settings/whatsapp/revisions`, `GET /api/settings/whatsapp/templates`, `POST /api/settings/whatsapp/validate-credentials`, `POST /api/settings/whatsapp/preview-policy`) require `authController.protect` and `authorize('MANAGE_SYSTEM_SETTINGS')`.
 
-The Chatwoot event orchestrator also has provider-specific branches and fallback behavior. Trace both `chatwootNotificationService.sendShipmentNotification` and `whatsappIntegration.sendNotification` before changing provider routing. The remote `msg.target-kw.com` source is not part of this repository, so its runtime implementation cannot be verified here.
+## Queue leases, dispatch attempts, fallback approvals & sender binding
 
-### Separate, non-lifecycle message types
+### Atomic queue leases & dispatch reconciliation (`whatsappDispatch.service.js`)
 
-The shipment dispatcher checks the saved event and recipient rule before selecting a provider. A disabled rule also closes a matching pending shipment notification log when the dispatcher is invoked to retry it.
+- **Distributed & row-level leases**: `acquireQueueLease` / `releaseQueueLease` use `WhatsAppQueueLease` (`lockKey`, `ownerId`, `lockedUntil`) so concurrent drainers cannot race, while `claimNotificationRowLease` / `releaseNotificationRowLease` atomically claim `ShipmentNotificationLog` rows (`leaseOwner`, `leaseExpiresAt`).
+- **Immutable attempt history**: Each provider call creates a `WhatsAppDispatchAttempt` (`beginDispatchAttempt` / `completeDispatchAttempt`) recording `attemptNumber`, `provider`, intended vs. confirmed sender/inbox, `providerMessageId`, `chatwootMessageId`, and `status`.
+- **Ambiguous timeout reconciliation**: `reconcileAmbiguousTimeout` handles provider timeouts (`AMBIGUOUS_TIMEOUT`). It queries provider/Chatwoot state before any retry is permitted:
+  - If confirmed sent -> transitions to `RECONCILED_ACCEPTED`.
+  - If confirmed not sent -> transitions to `RECONCILED_NOT_SENT`.
+  - If inconclusive or lookup is unavailable -> transitions to `UNRESOLVED_REVIEW` (`needsOperatorReview: true`) and raises an `AMBIGUOUS_DISPATCH_REVIEW` operational alert instead of blindly retrying.
 
-Direct shipment sends apply the same rule before any provider request, even when a caller uses force. A rule lookup failure prevents dispatch. A missing event and recipient rule is disabled. Explicit rules for a legacy recipient role take precedence over the corresponding canonical role. Disabled shipment decisions create a masked `SKIPPED` log entry with `EVENT_RULE_DISABLED`, or close the matching pending log on a retry. The admin log has a dedicated Skipped filter.
+### Operator fallback approval workflow (`whatsappFallbackApproval.service.js`)
 
-The shared WhatsApp integration service also handles login OTPs, account statements, invoices, payment links, receiver location requests, return-portal links, and customer-engagement messages. Their callers include `auth.controller.js`, `finance.controller.js`, `shipment-ops.controller.js`, `supportChat.controller.js`, and `ShipmentDetailsPage.jsx` actions. These direct/one-off paths do not all pass through the lifecycle event target list, event rule checks, or the same shipment-log flow. Do not assume the shipper-only automatic policy covers an explicitly initiated receiver message.
+Silent automatic provider failover is disabled. When a primary send fails and fallback is requested/eligible, the system records a `WhatsAppFallbackApproval` (`PENDING` -> `APPROVED` / `REJECTED` / `EXECUTED` / `EXPIRED`) referencing `previousAttemptId` and `previousAttemptEvidence`. An authorized operator (`MANAGE_SYSTEM_SETTINGS` / `MANAGE_FINANCE` / `VIEW_SYSTEM_SETTINGS` per route guard) must explicitly approve or reject via `/api/admin/whatsapp/fallback-approvals/:id/approve` (specifying `chosenProvider`, `chosenSenderId`, `chosenInboxId`, and `decisionReason`) or `/reject` before execution.
 
-| Message class | Example entry points | Typical target |
-| --- | --- | --- |
-| Shipment created / reviewed | `ShipmentBookingService.js`, `ShipmentLifecycleService.js`, `shipment-public.controller.js` | Shipper for lifecycle notifications. |
-| Shipment status milestone | `shipment-ops.controller.js`, `shipment-tracking.controller.js`, `carrierSyncCron.service.js`, `fleet.service.js` | Shipper for automatic event notifications. |
-| Imported/commerce shipment | `phenixSync.service.js`, `sallaIntegration.service.js` | Integration-provided shipment party/phone; inspect each caller because some create notification logs/queues directly. |
-| Manual shipment update/payment | `adminWhatsAppLogs.controller.js`, `shipment-ops.controller.js` | Caller-selected role/phone, subject to endpoint permissions and service rules. |
-| Receiver self-service | `supportChat.controller.js`, `ShipmentDetailsPage.jsx` actions, `whatsappIntegration.service.js` helper methods | Receiver/consignee. |
-| Finance/account | `finance.controller.js` → `sendStatementNotification` / `sendInvoiceNotification` | Organization billing contact. These are not shipment lifecycle notifications. |
-| Login verification | `auth.controller.js` → `sendAuthOtp` | User phone. |
+### Strict Inbox `2` vs Inbox `1` sender identity binding
 
-## Recipient policy and party data
+On `inbox.mawthook.io`, Account `1` hosts two WhatsApp channels:
+- **Inbox `1`** (`+96569656563`): Experienced Meta `131031: Business Account locked`.
+- **Inbox `2`** (`+96596749435`): Active production sender channel.
 
-Keep these values distinct throughout a change:
+`chatwootNotificationService.js` (`getChatwootConfig`) binds strictly to `expectedSenderInboxId` / `chatwootInboxId` / `CHATWOOT_INBOX_ID` and **never silently falls back to locked Inbox `1`**. `whatsappDispatch.service.js` compares intended vs. confirmed sender ID, phone, and inbox ID (`detectSenderMismatch`); any mismatch sets `senderMismatch: true` and raises an `UNEXPECTED_SENDER` operational alert.
 
-- **Delivery recipient**: the phone and contact that receive the WhatsApp. Automatic lifecycle messages currently target the sender/shipper.
-- **Shipper**: the shipment origin party (`shipment.origin`, with sender/account fallback fields).
-- **Receiver/consignee**: the shipment destination party (`shipment.destination`, plus explicit receiver fields where applicable).
-- **Template variable**: the semantic value expected in one particular approved template slot. It must be mapped by template contract, not inferred from the delivery recipient role.
+## Webhooks, authentication & monotonic receipt state machine
 
-The provider service computes `resolvedSenderName`/`Phone`, `resolvedReceiverName`/`Phone`, and `effectiveRecipientName`. Some template builders use the sender-bound `target.name` or `effectiveRecipientName` for a slot whose copy describes the receiver. Other provider builders use receiver fields, but some receiver fallbacks include customer/account fields. This is the source of provider-dependent party mismatches. See the concrete finding in [the audit](WHATSAPP_MESSAGING_AUDIT.md#1-template-party-data-is-coupled-to-the-delivery-recipient).
+### Separate webhook authentication (`whatsappWebhook.controller.js`, `integration.controller.js`)
 
-## Settings and precedence
+- **Meta Cloud API (`POST /api/whatsapp/webhook` and aliases)**: Requires valid `X-Hub-Signature-256` HMAC-SHA256 computed over `req.rawBody` using the configured Meta App Secret. Missing `rawBody`, missing signature, or invalid signature fails closed with HTTP `401`/`403`.
+- **Remote microservice (`msg.target-kw.com`)**: Verified separately via `resolveMicroserviceSecrets()` with no hardcoded secret fallback.
+- **Chatwoot events (`integration.controller.js`)**: Handled on `/api/integrations/chatwoot/webhook` with Chatwoot webhook signature verification, separate from Meta/microservice status callbacks.
 
-There are two configuration stores:
+### Monotonic `WhatsAppReceiptEvent` state machine (`whatsappReceipt.service.js`)
 
-- Database config/rules: `WhatsAppConfig` and `WhatsAppEventRule`, managed by `/api/settings/whatsapp` and shown in the Settings page.
-- File-backed `system_settings.json`/environment settings: provider, enabled flag, service URL, Meta credentials, and webhook verification token.
+Receipt callbacks are persisted idempotently in `WhatsAppReceiptEvent` (`idempotencyHash @unique`) and applied monotonically:
 
-In the core send path, database config overrides file-backed settings. The Chatwoot orchestration path separately reads database config or system settings, while Chatwoot credentials can also come from `config.js` environment values and a cached database/user token. The resulting precedence is not uniform across every send entry point.
+- **Rank order**: `UNKNOWN` (`0`) < `PENDING_RECEIPT` (`1`) < `ACCEPTED` (`2`) < `DELIVERED` (`3`) < `READ` (`4`).
+- **Downgrade protection**: Lower-ranked callbacks never overwrite higher-ranked states (e.g. `ACCEPTED`/`SENT` cannot downgrade `DELIVERED` or `READ`), and `FAILED` does not overwrite `DELIVERED` or `READ`.
+- **Honest timestamps & previews**: `sentAt` is **never** derived from `createdAt`. `QUEUED`, `SKIPPED`, `DEFERRED`, and `BLOCKED` logs keep `sentAt: null`. Historical rows without exact rendered message snapshots are marked `isEstimatedPreview: true` and labeled `Estimated` in the UI.
 
-The database secret fields are masked in GET responses but stored as ordinary fields in the schema. Secret masking is an API display behavior, not encryption at rest. Check provider, enabled state, event/role rule, quiet-hours config, and fallback settings for the specific path being debugged. Never paste actual config values into issue comments or logs.
+## Logs, audited reveal, CSV export, Kuwait reporting & alerts
 
-| Store | Setting names used by this code |
-| --- | --- |
-| Database `WhatsAppConfig` | `enabled`, `provider`, `fallbackProvider`, `serviceUrl`, `apiKey`, `phoneId`, `chatwootBaseUrl`, `chatwootAccountId`, `chatwootInboxId`, `chatwootApiToken`, `quietHoursEnabled`, `quietHoursStart`, `quietHoursEnd`, `quietHoursTimezone`, `allowDeliveryQuietHours`. |
-| Database `WhatsAppEventRule` | `eventType`, `recipientRole`, `templateName`, `enabled`, `allowQuietHoursBypass`. |
-| File/env-backed `systemSettings.whatsapp` | `enabled`, `provider`, `serviceUrl`, `phoneNumberId`, `businessAccountId`, `accessToken`, `webhookVerifyToken`, `metaAppId`, `metaAppSecret`, `evolutionUrl`, `evolutionInstance`, `evolutionApiKey`; env names are `WHATSAPP_SERVICE_URL`, `WHATSAPP_PHONE_NUMBER_ID`, `WHATSAPP_WABA_ID`, `WHATSAPP_ACCESS_TOKEN`, `WHATSAPP_WEBHOOK_VERIFY_TOKEN`, `WHATSAPP_META_APP_ID`, `WHATSAPP_META_APP_SECRET`, `WHATSAPP_EVOLUTION_URL`, `WHATSAPP_EVOLUTION_INSTANCE`, and `WHATSAPP_EVOLUTION_API_KEY`. |
-| Chatwoot environment config | `CHATWOOT_ENABLED`, `CHATWOOT_BASE_URL`, `CHATWOOT_ACCOUNT_ID`, `CHATWOOT_INBOX_ID`, `CHATWOOT_API_ACCESS_TOKEN`, `CHATWOOT_ALLOW_PLAIN_TEXT_FALLBACK`, `CHATWOOT_TEMPLATE_CONFIG`, `CHATWOOT_WEBHOOK_SECRET`. |
-| Telemetry sync | `ADMIN_TOKEN` is read by the admin telemetry-sync controller for the remote microservice request. |
+- **Masked-by-default logs & no `wa.me` links**: `ShipmentNotificationLog` UI tables, cards, and detail panels display masked phone numbers and redacted payloads (`whatsappRedaction.util.js`), with `wa.me` links removed.
+- **Audited Reveal & Export (`WhatsAppAuditAccessLog`)**: `POST /api/admin/whatsapp/logs/:id/reveal` (`REVEAL_PHONE` / `REVEAL_PAYLOAD`) and `GET /api/admin/whatsapp/logs/export` (`EXPORT_CSV`) require elevated permissions (`PLATFORM_ADMIN_FINANCE_CAPS`; `org_manager` / `MANAGE_ORG_USERS` is excluded) and record an immutable `WhatsAppAuditAccessLog` entry with actor, reason, and row count. OTP payloads are blocked from reveal and redacted from exports.
+- **Formula-safe CSV export**: `escapeCsvCell` in `whatsappRedaction.util.js` neutralizes cells starting with `=`, `+`, `-`, `@`, `\t`, or `\r`.
+- **Kuwait-time reporting (`whatsappReporting.service.js`)**: Date filters align to `Asia/Kuwait` (`UTC+03:00`) day boundaries. `GET /api/admin/whatsapp/reports/summary` computes `deliveryRate = delivered / accepted` (with `read` implying `delivered` and never double-counted) alongside `pendingReceiptCount` so accepted-but-unconfirmed messages are never misreported as delivered.
+- **Operational alerts (`whatsappAlert.service.js`)**: Sweeps and surfaces `UNEXPECTED_SENDER`, `SUSPECTED_DUPLICATE`, `OVERDUE_QUEUE` (> `overdueQueueThresholdMinutes`, default 15m), `MISSING_RECEIPT` (> `missingReceiptThresholdMinutes`, default 60m), `AMBIGUOUS_DISPATCH_REVIEW`, and `POLICY_LOOKUP_FAILURE` via `/api/admin/whatsapp/alerts*`.
 
-The settings UI's `DEFAULT_WHATSAPP_RULES` includes receiver rules. The service's initial `DEFAULT_RULES`, the lifecycle `EVENT_TARGETS`, and the background drainer are sender-only. Existing database rules can therefore look different from code/UI fallbacks; inspect the persisted rows before diagnosing a live send.
+## Rollout & rollback procedure
 
-## Templates and payloads
+### Production rollout
 
-The same logical message can be assembled by more than one path:
+1. **Apply additive database migration**:
+   - Unset any conflicting shell `DATABASE_URL` if needed so `backend/.env` MySQL is targeted, then run:
+     ```bash
+     cd backend
+     node ./node_modules/prisma/build/index.js migrate deploy
+     ```
+   - This applies `20261208120000_whatsapp_production_upgrade` additively—preserving all existing `ShipmentNotificationLog` rows and IDs while adding the new policy, attempt, approval, receipt, lease, audit-access, and alert tables.
+2. **Verify provider callback authentication compatibility before enabling strict receipt auth**:
+   - Confirm `WHATSAPP_META_APP_SECRET` (or `systemSettings.whatsapp.metaAppSecret`) is configured and matches the Meta App Dashboard secret for `X-Hub-Signature-256` verification over `req.rawBody`.
+   - Confirm remote microservice callback secrets (`resolveMicroserviceSecrets()`) and Chatwoot webhook secret (`CHATWOOT_WEBHOOK_SECRET`) are configured in production before routing live webhook traffic.
+   - Verify in `WhatsAppConfig` that `expectedSenderInboxId` / `chatwootInboxId` is explicitly bound to Inbox `2` (`+96596749435`) and not locked Inbox `1` (`+96569656563`).
+3. **Validate with naturally occurring events**:
+   - **Do not send unauthorized live customer test messages.**
+   - Observe naturally occurring `shipment_created` -> `sender` events, OTP sends, and operator-initiated actions in `/admin/whatsapp-logs` (or `/admin/whatsapp-logs-v2`), confirming `WhatsAppPolicyDecision`, `WhatsAppDispatchAttempt`, `WhatsAppReceiptEvent` transitions, and zero `UNEXPECTED_SENDER` / `POLICY_LOOKUP_FAILURE` alerts.
 
-- Chatwoot uses `buildSyncedTemplatePayload`, `buildTemplateParameters`, and `buildPlainContent` in `chatwootNotificationService.js`.
-- The remote WhatsApp service path uses `buildMicroserviceVariables` and `sendViaShipmentWhatsappMicroservice` in `whatsappIntegration.service.js`.
-- Direct Meta uses `buildMetaMessagePayload` in `whatsappIntegration.service.js`.
-- Evolution API uses `buildEvolutionShipmentText` in `whatsappIntegration.service.js` and preserves the literal `[receiver name]` and `[receiver telephone]` missing-value placeholders.
-- Chatwoot's template resolution can substitute an inbox template when the requested template is unavailable. The confirmed shipper lifecycle template `shipment_confirmation_2` is strict: dispatch fails visibly if Chatwoot cannot return the inbox template list or if that list omits the approved template.
+### Application rollback (preserving all audit records)
 
-The confirmed automatic shipper lifecycle path uses the approved Chatwoot template `shipment_confirmation_2` (`en_US`) for shipment creation and status milestones. The WhatsApp destination remains the shipper. Its header is the shipment tracking number; body variables are invoice/reference, shipment creation date, receiver name, receiver phone, and tracking URL. Resolve receiver fields only from explicit destination or receiver-document fields. If receiver name or phone is missing, send the literal placeholders `[receiver name]` or `[receiver telephone]`; never substitute the shipper's details or fabricate a phone. Render Chatwoot `content` to match the approved template copy; do not append a Support link outside the approved template.
+If a production regression requires rolling back the application deployment:
 
-When editing a message, record a contract for each supported provider: event, template name/language, delivery recipient, each numbered variable's business meaning and source field, fallback behavior for missing receiver data, and the approved template version. Keep this contract aligned with `docs/whatsapp-template-catalog.md` and remote WhatsApp Business templates.
-
-## Queue, deduplication, and delivery state
-
-`ShipmentNotificationLog.status` is a string, and older rows may contain case/style variants, including `QUEUED`, `SENT`, `DELIVERED`, `READ`, `FAILED`, `SKIPPED`, and lowercase `submitted`/`failed`. The logs UI presents submitted/provider-accepted rows as **Sent** while explaining that a receipt is pending. A provider API accepting a request is not handset delivery confirmation. Delivery rates count receipt-confirmed deliveries and do not treat dispatched messages as delivered.
-
-The admin API can:
-
-- query/filter logs and counts;
-- resend a selected log;
-- dispatch queued shipper records;
-- sync recent remote microservice telemetry;
-- manually send a shipment notification/payment notice.
-
-There is also an automatic queue drainer. Before changing retries, check all three: `chatwoot_notify` durable jobs, queued `ShipmentNotificationLog` draining, and admin batch dispatch. Their duplicate guards, provider choice, role filtering, and `force` handling differ.
-
-Queued shipper lifecycle rows are sent through `shipment_confirmation_2` with provider fallback disabled. The drainer updates the exact queued log ID, skips rows without a current shipper phone, and skips a queued event if another row for that shipment/event/shipper role has already been submitted or delivered. Admin batch dispatch and admin resend use the same approved template for lifecycle events; they resolve current phone data from the shipment instead of treating a masked log value as a destination. A submitted status means Chatwoot accepted the request, not handset delivery.
-
-`ShipmentNotificationLog.payloadJson` and `responseJson` retain provider payloads and receipts. These can contain phone numbers, recipient/receiver details, template variables, provider contact/message objects, or failure data. The admin page shows payload and message previews to authorized users. Treat the fields as personal data and redact them from copied diagnostics.
-
-The schema's operational fields include `shipmentId`, `trackingNumber`, `eventType`, `recipientRole`, `recipientName`, `recipientPhone`, `provider`, `isFallback`, `fallbackReason`, Chatwoot account/inbox/contact/conversation/message IDs, `templateName`, `payloadJson`, `responseJson`, `status`, `errorMessage`, `sentAt`, and created/updated timestamps. The admin logs page exposes recipient filters, provider/status filters, payload/template previews, resend, queued dispatch, and telemetry sync. A sent-log search is not a full audit of OTP/account/finance traffic because those paths may not create `ShipmentNotificationLog` rows.
-
-## Webhooks and delivery receipts
-
-`whatsappWebhook.controller.js` accepts Meta Cloud status events and several remote-microservice callback shapes, matches receipts by provider message ID, and updates log state. It also forwards receipts to `msg.target-kw.com`. This endpoint is separate from the signed Chatwoot event webhook in `integration.controller.js`.
-
-Chatwoot `message_updated` status callbacks are normalized and persisted to matching notification logs. `SENT`/`SUBMITTED` callbacks do not downgrade a delivered or read state; delivered/read timestamps are retained. If persistence fails, the webhook returns an error so the sender can retry.
-
-For a delivery investigation, record the log ID, tracking number, recipient role, provider, message ID, template, normalized status, status timestamp, and whether that value came from the provider response, webhook, or telemetry sync. Avoid recording unmasked phone numbers or raw auth headers/tokens.
-
-## Safe investigation workflow for agents
-
-1. Read this guide and [the current audit](WHATSAPP_MESSAGING_AUDIT.md); inspect open local tickets in `.scratch/whatsapp-messaging/`.
-2. Identify the exact entry point and provider before reading template variables. Trace role/phone, semantic party data, rule/quiet-hours/duplicate checks, provider request, and log update end to end.
-3. Compare database rules and provider settings with code defaults without exposing secret values. For actual production state, use an authorized settings/log view or ask an operator for redacted evidence; repository defaults are not proof of live config.
-4. Check the template catalog and provider-side approved template variable order. The remote service implementation is external to this repo.
-5. For a behavior change, update the relevant template-contract tests, this guide/audit, and the local `.scratch/whatsapp-messaging/` issue status. Do not send live test messages unless specifically authorized.
+1. **Roll back application code only** (redeploy the previous backend/frontend release artifact or container image).
+2. **NEVER drop or truncate the additive audit/operational tables**:
+   - Preserve `ShipmentNotificationLog`
+   - Preserve `WhatsAppConfigRevision`
+   - Preserve `WhatsAppPolicyDecision`
+   - Preserve `WhatsAppDispatchAttempt`
+   - Preserve `WhatsAppFallbackApproval`
+   - Preserve `WhatsAppReceiptEvent`
+   - Preserve `WhatsAppAuditAccessLog`
+   - Preserve `WhatsAppOperationalAlert`
+   - Preserve `WhatsAppQueueLease`
+3. Because `20261208120000_whatsapp_production_upgrade` is additive, keeping these tables intact preserves the full forensic audit trail of policy decisions, dispatch attempts, operator reveals, and receipt events across any application rollback.
 
 ## Primary code tests
 
-Relevant existing test files include `backend/__tests__/chatwootOutboundDispatch.test.js`, `backend/__tests__/chatwootCrmSync.test.js`, `backend/__tests__/whatsappTemplateCatalogParity.test.js`, `backend/__tests__/whatsappTemplateCatalogAdversarial.test.js`, `backend/__tests__/whatsappRouter.test.js`, `backend/__tests__/whatsappRouterAdversarial.test.js`, and `backend/__tests__/whatsappChatwootGpsParity.test.js`. Read their assertions before changing behavior. This audit did not run tests.
+Backend Jest suites (run from `backend/` via `node ./node_modules/jest/bin/jest.js`):
+- `whatsappPolicyEngine.test.js`
+- `whatsappSettingsApi.test.js`
+- `whatsappDispatchReconciliation.test.js`
+- `whatsappFallbackApproval.test.js`
+- `whatsappWebhookReceipts.test.js`
+- `whatsappLogsReportingAlerts.test.js`
+- `whatsappQueueDrainer.test.js`
+- `chatwootOutboundDispatch.test.js`
+- `chatwootDeliveryStatusWebhook.test.js`
+- `adminWhatsappManualSend.test.js`
+- `adminWhatsAppLogStatus.test.js`
+- `whatsappTemplateCatalogParity.test.js`
+- `whatsappRouter.test.js`
 
-### Authentication button parameters
-
-The `otptargetlogin` send payload supplies the same OTP string in `processed_params.body["1"]` and `processed_params.buttons[0]` (`type: "url"`, `parameter: otp`). Chatwoot translates the latter into the Meta authentication button component. A Copy Code button can require this URL subtype at the send API level; error 131008 about a missing URL button parameter is not, on its own, evidence that the approved template needs replacing. Preserve leading zeroes. Chatwoot acceptance is reported as `SUBMITTED`, not proof of delivery. Never log these parameter values.
-
-### Personal Inbox reply availability
-
-Login and `/api/users/me` expose `hasChatwootToken`, a boolean indicating whether the current user has a stored personal Inbox token. The reply composer uses this flag rather than expecting the credential in browser state. Manual sends still validate and decrypt the actual personal token on the server. A configured flag does not prove that the remote credential remains valid.
-
-### Internal Inbox notes
-
-Support threads display private Inbox notes with amber styling, author and timestamp. Staff can save an Internal Note even after the WhatsApp 24-hour window expires; notes use `private: true` and never a public template. Requests combining notes with templates are rejected. Support APIs, including SSE, are limited to admin, staff, manager and accounting roles; organization/client accounts cannot access these internal threads.
+Frontend Vitest suites (run from `frontend/` via `npx vitest run`):
+- `src/utils/whatsappLogStatus.test.js`
+- `src/pages/SettingsPage.test.jsx`
+- `src/pages/AdminWhatsAppLogsPage.test.jsx`
+- `src/components/shipments/ManualPaymentLinkModal.test.jsx`

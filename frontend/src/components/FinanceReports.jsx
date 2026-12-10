@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import ExportButton from '../components/ExportButton';
 import { financeService, whatsappService } from '../services/api';
+import { WhatsAppConfirmSendModal, maskPhoneForDisplay } from './whatsapp/operator';
 import { generateAccountStatementPDF } from '../utils/pdfGenerator';
 import { format } from 'date-fns';
 import { useLanguage } from '../context/LanguageContext';
@@ -737,6 +738,7 @@ const FinanceReports = ({ ledger = [], shipments = [], organizations = [], onOpe
     const [selectedTemplateName, setSelectedTemplateName] = useState('');
     const [loadingTemplates, setLoadingTemplates] = useState(false);
     const [sendingWhatsapp, setSendingWhatsapp] = useState(false);
+    const [confirmStatementOpen, setConfirmStatementOpen] = useState(false);
     const [customRecipientName, setCustomRecipientName] = useState('');
     const [customRecipientPhone, setCustomRecipientPhone] = useState('');
     const [customBalance, setCustomBalance] = useState('');
@@ -785,7 +787,12 @@ const FinanceReports = ({ ledger = [], shipments = [], organizations = [], onOpe
         }
     };
 
-    const handleConfirmSendWhatsapp = async () => {
+    const handleConfirmSendWhatsapp = () => {
+        if (!selectedOrgForWhatsapp) return;
+        setConfirmStatementOpen(true);
+    };
+
+    const handleExecuteSendWhatsapp = async ({ operatorReason, quietHoursExceptionRequested, confirmed }) => {
         if (!selectedOrgForWhatsapp) return;
         try {
             setSendingWhatsapp(true);
@@ -794,14 +801,19 @@ const FinanceReports = ({ ledger = [], shipments = [], organizations = [], onOpe
                 recipientName: customRecipientName,
                 recipientPhone: customRecipientPhone,
                 customBalance: customBalance ? Number(customBalance) : undefined,
-                customDate: customDate || undefined
+                customDate: customDate || undefined,
+                operatorReason,
+                quietHoursExceptionRequested,
+                confirmed
             });
+            setConfirmStatementOpen(false);
             setWhatsappModalOpen(false);
-            setSendSuccessMsg(res.message || 'Statement notification dispatched via WhatsApp successfully');
+            if (res?.queued || res?.dispatchStatus === 'QUEUED') {
+                setSendSuccessMsg(res?.message || (lang === 'ar' ? 'تمت جدولة كشف الحساب لساعات الهدوء' : 'Statement notification queued for Kuwait quiet hours'));
+            } else {
+                setSendSuccessMsg(res.message || 'Statement notification dispatched via WhatsApp successfully');
+            }
             setTimeout(() => setSendSuccessMsg(''), 6000);
-        } catch (err) {
-            console.error('Error sending statement notification:', err);
-            alert(err.response?.data?.error || err.message || 'Failed to send WhatsApp statement');
         } finally {
             setSendingWhatsapp(false);
         }
@@ -915,10 +927,10 @@ const FinanceReports = ({ ledger = [], shipments = [], organizations = [], onOpe
                                 <div className="bg-base-200/60 p-3 rounded-xl border border-base-200 space-y-1">
                                     <div><strong>{lang === 'ar' ? 'الجهة المستلمة:' : 'Recipient Entity:'}</strong> {selectedOrgForWhatsapp?.name}</div>
                                     <div className="text-base-content/70">
-                                        <strong>{lang === 'ar' ? 'رقم الواتساب المسجل:' : 'WhatsApp Phone:'}</strong> {selectedOrgForWhatsapp?.billingWhatsappNumber || '+965 99554433'}
-                                    </div>
-                                    <div className="badge badge-success badge-sm font-bold mt-1">
-                                        🧪 {lang === 'ar' ? 'وضع التطوير (Sandbox): +201040957289' : 'Dev Sandbox: +201040957289'}
+                                        <strong>{lang === 'ar' ? 'رقم الواتساب المسجل:' : 'WhatsApp Phone:'}</strong>{' '}
+                                        {selectedOrgForWhatsapp?.billingWhatsappNumber
+                                            ? maskPhoneForDisplay(selectedOrgForWhatsapp.billingWhatsappNumber)
+                                            : (lang === 'ar' ? 'غير مسجل' : 'Not registered')}
                                     </div>
                                 </div>
 
@@ -1443,6 +1455,28 @@ const FinanceReports = ({ ledger = [], shipments = [], organizations = [], onOpe
             {activeReport === 'revenue' && renderDailyRevenue()}
             {activeReport === 'balances' && renderOrgBalances()}
             {activeReport === 'rates' && renderExchangeRates()}
+
+            <WhatsAppConfirmSendModal
+                isOpen={confirmStatementOpen}
+                onClose={() => setConfirmStatementOpen(false)}
+                onConfirm={handleExecuteSendWhatsapp}
+                previewPayload={{
+                    eventType: 'billing_statement',
+                    templateName: selectedTemplateName,
+                    recipientRole: 'billing',
+                    category: 'BILLING',
+                    messageAction: 'billing_statement'
+                }}
+                fallbackSummary={{
+                    recipientName: customRecipientName || selectedOrgForWhatsapp?.name || 'Organization Billing',
+                    recipientPhone: customRecipientPhone || selectedOrgForWhatsapp?.billingWhatsappNumber || '',
+                    recipientRole: 'billing',
+                    templateName: selectedTemplateName,
+                    ruleLabel: 'billing_statement',
+                    category: 'BILLING'
+                }}
+                title={lang === 'ar' ? 'تأكيد إرسال كشف الحساب عبر واتساب' : 'Confirm Statement WhatsApp Dispatch'}
+            />
         </div>
     );
 };

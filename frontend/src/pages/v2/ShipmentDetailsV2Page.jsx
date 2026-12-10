@@ -17,6 +17,7 @@ import TradeRouteDisplay from '../../components/common/TradeRouteDisplay';
 import ProofOfDeliveryModal from '../../components/ProofOfDeliveryModal';
 import NativeChatDrawer from '../../components/support/NativeChatDrawer';
 import ManualPaymentLinkModal from '../../components/shipments/ManualPaymentLinkModal';
+import { WhatsAppConfirmSendModal } from '../../components/whatsapp/operator';
 import MetricCardV2 from './components/MetricCardV2';
 import ErrorBannerV2 from './components/ErrorBannerV2';
 import ShipmentTimelineTabsV2 from './shipment-details/ShipmentTimelineTabsV2';
@@ -77,6 +78,7 @@ export const ShipmentDetailsV2Page = () => {
     const [resendingUpdate, setResendingUpdate] = useState(false);
     const [sendingLocationReq, setSendingLocationReq] = useState(false);
     const [startingEngagement, setStartingEngagement] = useState(false);
+    const [whatsappConfirmAction, setWhatsappConfirmAction] = useState(null);
     const [isSubmittingComment, setIsSubmittingComment] = useState(false);
     const [statusUpdating, setStatusUpdating] = useState(false);
 
@@ -394,61 +396,198 @@ export const ShipmentDetailsV2Page = () => {
         }
     };
 
-    const handleSendWhatsAppRole = async (recipientRole, forceSend = false) => {
+    const getWhatsAppPartyFallback = (role = 'sender') => {
+        const isReceiver = role === 'receiver' || role === 'consignee';
+        return {
+            recipientName: isReceiver
+                ? (shipment?.destination?.contactPerson || shipment?.destination?.name || shipment?.customerName || 'Receiver')
+                : (shipment?.origin?.contactPerson || shipment?.origin?.name || shipment?.organization?.name || 'Sender'),
+            recipientPhone: isReceiver
+                ? (shipment?.destination?.phone || shipment?.customerPhone || '')
+                : (shipment?.origin?.phone || shipment?.customerPhone || ''),
+            recipientRole: isReceiver ? 'receiver' : 'sender'
+        };
+    };
+
+    const handleWhatsAppDispatchResult = async (res, successMsg) => {
+        if (res?.queued || res?.dispatchStatus === 'QUEUED') {
+            enqueueSnackbar(res?.message || (isRTL ? 'تمت جدولة إشعار واتساب لساعات الهدوء' : 'WhatsApp notification queued for quiet hours'), { variant: 'info' });
+        } else {
+            enqueueSnackbar(res?.message || successMsg, { variant: 'success' });
+        }
+        setWhatsappConfirmAction(null);
+        await loadShipmentData();
+    };
+
+    const handleSendWhatsAppRole = (recipientRole, isRetry = false) => {
         if (!isPlatformOps || !shipment?.trackingNumber) return;
-        setSendingWhatsAppRole(recipientRole);
-        try {
-            await whatsappService.sendRoleNotification(shipment.trackingNumber, {
-                recipientRole,
+        const party = getWhatsAppPartyFallback(recipientRole);
+        setWhatsappConfirmAction({
+            title: isRetry
+                ? (isRTL ? `تأكيد إعادة إرسال إشعار ${recipientRole}` : `Confirm Retry WhatsApp (${recipientRole})`)
+                : (isRTL ? `تأكيد إرسال إشعار ${recipientRole}` : `Confirm Send WhatsApp (${recipientRole})`),
+            isResend: Boolean(isRetry),
+            previewPayload: {
+                shipmentId: shipment.id,
+                trackingNumber: shipment.trackingNumber,
                 eventType: 'shipment_created',
-                forceSend
-            });
-            enqueueSnackbar(isRTL ? `تم إرسال إشعار واتساب إلى ${recipientRole}` : `WhatsApp notification sent to ${recipientRole}`, { variant: 'success' });
-            await loadShipmentData();
-        } catch (err) {
-            enqueueSnackbar(err?.response?.data?.error || err?.message || 'WhatsApp dispatch failed', { variant: 'error' });
-        } finally {
-            setSendingWhatsAppRole(null);
-        }
+                recipientRole: party.recipientRole,
+                category: 'SHIPMENT_LIFECYCLE'
+            },
+            fallbackSummary: {
+                ...party,
+                templateName: 'shipment_confirmation_2',
+                ruleLabel: 'shipment_created',
+                category: 'SHIPMENT_LIFECYCLE',
+                requiresReason: Boolean(isRetry)
+            },
+            onExecute: async ({ operatorReason, quietHoursExceptionRequested, confirmed }) => {
+                setSendingWhatsAppRole(recipientRole);
+                try {
+                    const res = await whatsappService.sendRoleNotification(shipment.trackingNumber, {
+                        recipientRole: party.recipientRole,
+                        eventType: 'shipment_created',
+                        force: false,
+                        isResend: Boolean(isRetry),
+                        operatorReason,
+                        quietHoursExceptionRequested,
+                        confirmed
+                    });
+                    await handleWhatsAppDispatchResult(
+                        res,
+                        isRTL ? `تم إرسال إشعار واتساب إلى ${recipientRole}` : `WhatsApp notification sent to ${recipientRole}`
+                    );
+                } finally {
+                    setSendingWhatsAppRole(null);
+                }
+            }
+        });
     };
 
-    const handleResendUpdate = async () => {
+    const handleResendUpdate = () => {
         if (!shipment?.trackingNumber) return;
-        setResendingUpdate(true);
-        try {
-            await whatsappService.resendShipmentUpdate(shipment.trackingNumber);
-            enqueueSnackbar(isRTL ? 'تم إرسال تحديث التتبع عبر واتساب' : 'Tracking update dispatched via WhatsApp!', { variant: 'success' });
-        } catch (err) {
-            enqueueSnackbar(err?.response?.data?.error || err?.message || 'Failed dispatching update', { variant: 'error' });
-        } finally {
-            setResendingUpdate(false);
-        }
+        const party = getWhatsAppPartyFallback('sender');
+        setWhatsappConfirmAction({
+            title: isRTL ? 'تأكيد إعادة إرسال تحديث التتبع' : 'Confirm Resend Tracking Update',
+            isResend: true,
+            previewPayload: {
+                shipmentId: shipment.id,
+                trackingNumber: shipment.trackingNumber,
+                eventType: 'shipment_created',
+                templateName: 'shipment_confirmation_2',
+                recipientRole: 'sender',
+                category: 'SHIPMENT_LIFECYCLE',
+                messageAction: 'resend_update'
+            },
+            fallbackSummary: {
+                ...party,
+                templateName: 'shipment_confirmation_2',
+                ruleLabel: 'shipment_created',
+                category: 'SHIPMENT_LIFECYCLE',
+                requiresReason: true
+            },
+            onExecute: async ({ operatorReason, quietHoursExceptionRequested, confirmed }) => {
+                setResendingUpdate(true);
+                try {
+                    const res = await whatsappService.sendRoleNotification(shipment.trackingNumber, {
+                        eventType: 'shipment_created',
+                        templateName: 'shipment_confirmation_2',
+                        recipientRole: 'sender',
+                        force: false,
+                        isResend: true,
+                        operatorReason,
+                        quietHoursExceptionRequested,
+                        confirmed
+                    });
+                    await handleWhatsAppDispatchResult(
+                        res,
+                        isRTL ? 'تم إرسال تحديث التتبع عبر واتساب' : 'Tracking update dispatched via WhatsApp!'
+                    );
+                } finally {
+                    setResendingUpdate(false);
+                }
+            }
+        });
     };
 
-    const handleRequestLocationPin = async () => {
+    const handleRequestLocationPin = () => {
         if (!shipment?.trackingNumber) return;
-        setSendingLocationReq(true);
-        try {
-            await whatsappService.sendLocationRequest(shipment.trackingNumber);
-            enqueueSnackbar(isRTL ? 'تم إرسال طلب تحديد الموقع للمستلم' : 'GPS location request sent to consignee!', { variant: 'success' });
-        } catch (err) {
-            enqueueSnackbar(err?.response?.data?.error || err?.message || 'Failed sending location request', { variant: 'error' });
-        } finally {
-            setSendingLocationReq(false);
-        }
+        const party = getWhatsAppPartyFallback('receiver');
+        setWhatsappConfirmAction({
+            title: isRTL ? 'تأكيد إرسال طلب الموقع (GPS)' : 'Confirm GPS Location Request',
+            previewPayload: {
+                shipmentId: shipment.id,
+                trackingNumber: shipment.trackingNumber,
+                eventType: 'location_request',
+                templateName: 'location_request_v1',
+                recipientRole: 'receiver',
+                category: 'STAFF_ACTION',
+                messageAction: 'location_request'
+            },
+            fallbackSummary: {
+                ...party,
+                templateName: 'location_request_v1',
+                ruleLabel: 'location_request',
+                category: 'STAFF_ACTION'
+            },
+            onExecute: async ({ operatorReason, quietHoursExceptionRequested, confirmed }) => {
+                setSendingLocationReq(true);
+                try {
+                    const res = await whatsappService.sendLocationRequest(shipment.trackingNumber, {
+                        force: false,
+                        operatorReason,
+                        quietHoursExceptionRequested,
+                        confirmed
+                    });
+                    await handleWhatsAppDispatchResult(
+                        res,
+                        isRTL ? 'تم إرسال طلب تحديد الموقع للمستلم' : 'GPS location request sent to consignee!'
+                    );
+                } finally {
+                    setSendingLocationReq(false);
+                }
+            }
+        });
     };
 
-    const handleStartWhatsAppEngagement = async () => {
+    const handleStartWhatsAppEngagement = () => {
         if (!shipment?.trackingNumber) return;
-        setStartingEngagement(true);
-        try {
-            await whatsappService.startCustomerEngagement(shipment.trackingNumber);
-            enqueueSnackbar(isRTL ? 'تم بدء محادثة واتساب الرسمية' : 'WhatsApp template engagement initiated!', { variant: 'success' });
-        } catch (err) {
-            enqueueSnackbar(err?.response?.data?.error || err?.message || 'Failed starting engagement', { variant: 'error' });
-        } finally {
-            setStartingEngagement(false);
-        }
+        const party = getWhatsAppPartyFallback('receiver');
+        setWhatsappConfirmAction({
+            title: isRTL ? 'تأكيد بدء محادثة واتساب الرسمية' : 'Confirm Customer Engagement WhatsApp',
+            previewPayload: {
+                shipmentId: shipment.id,
+                trackingNumber: shipment.trackingNumber,
+                eventType: 'customer_engagement',
+                templateName: 'customer_inquiry_start',
+                recipientRole: 'receiver',
+                category: 'STAFF_ACTION',
+                messageAction: 'customer_engagement'
+            },
+            fallbackSummary: {
+                ...party,
+                templateName: 'customer_inquiry_start',
+                ruleLabel: 'customer_engagement',
+                category: 'STAFF_ACTION'
+            },
+            onExecute: async ({ operatorReason, quietHoursExceptionRequested, confirmed }) => {
+                setStartingEngagement(true);
+                try {
+                    const res = await whatsappService.startCustomerEngagement(shipment.trackingNumber, {
+                        force: false,
+                        operatorReason,
+                        quietHoursExceptionRequested,
+                        confirmed
+                    });
+                    await handleWhatsAppDispatchResult(
+                        res,
+                        isRTL ? 'تم بدء محادثة واتساب الرسمية' : 'WhatsApp template engagement initiated!'
+                    );
+                } finally {
+                    setStartingEngagement(false);
+                }
+            }
+        });
     };
 
     const handleDelete = async () => {
@@ -1299,6 +1438,16 @@ export const ShipmentDetailsV2Page = () => {
                 onClose={() => setIsPaymentModalOpen(false)}
                 shipment={shipment}
                 onSuccess={loadShipmentData}
+            />
+
+            <WhatsAppConfirmSendModal
+                isOpen={Boolean(whatsappConfirmAction)}
+                onClose={() => setWhatsappConfirmAction(null)}
+                onConfirm={(ctx) => whatsappConfirmAction?.onExecute?.(ctx)}
+                previewPayload={whatsappConfirmAction?.previewPayload}
+                fallbackSummary={whatsappConfirmAction?.fallbackSummary}
+                title={whatsappConfirmAction?.title}
+                isResend={Boolean(whatsappConfirmAction?.isResend)}
             />
 
             <NativeChatDrawer

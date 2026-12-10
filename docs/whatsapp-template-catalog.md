@@ -1,21 +1,28 @@
 # Target Logistics — Official Meta WhatsApp Template Catalog
 
-**Version:** 1.0.0  
-**Effective Date:** 2026-10-24  
+**Version:** 2.0.0  
+**Effective Date:** 2026-12-08  
 **Status:** Authoritative Production Catalog  
-**Channels:** Meta Cloud API WhatsApp & Chatwoot Single-Channel Inbox (`inbox.mawthook.io`)  
+**Channels:** Meta Cloud API WhatsApp & Chatwoot (`inbox.mawthook.io` Account `1`, Inbox `2` `+96596749435`)  
+**Code Source of Truth:** `backend/src/services/whatsAppConfig.service.js` (`APPROVED_TEMPLATES_CATALOG`, `ALLOWED_VARIABLE_SOURCES`) and `backend/src/services/whatsappPolicyEngine.service.js`
 
 ---
 
 ## 1. Overview & Guidelines
 
 - **Meta Categories**:
-  - All automated milestone and operational notifications use the **UTILITY** category.
+  - All automated milestone, staff-action, billing, and support notifications use the **UTILITY** category.
   - Authentication codes (2FA / OTP) use the **AUTHENTICATION** category.
 - **Bilingual Coverage**:
-  - All 17 templates are fully bilingual: English (`en_US`) and Kuwait Arabic (`ar`).
-- **Production addendum**:
-  - A live Chatwoot inbox export also confirmed `shipment_confirmation_2` in English (`en_US`). Its approved copy and variable mapping are recorded below; Arabic approval was not present in the supplied export.
+  - Core `target_*`, `payment_request_v1`, `location_request_v1`, `customer_inquiry_start`, `return_portal_v1`, `account_statement_v1`, `invoice_notification_v1`, and `otptargetlogin` templates support English (`en_US`) and Arabic (`ar`).
+- **Production addendum (`shipment_confirmation_2`)**:
+  - A live Chatwoot inbox export confirmed `shipment_confirmation_2` in English (`en_US`), which is the active automatic shipper lifecycle template.
+- **Semantic Variable Mapping Contracts**:
+  - Every template in `APPROVED_TEMPLATES_CATALOG` (exposed via `GET /api/settings/whatsapp/templates` and the Settings UI `TemplatePickerModal`) declares:
+    - `compatibleCategories`: `SHIPMENT_LIFECYCLE`, `STAFF_ACTION`, `BILLING`, `SUPPORT`, or `AUTH_OTP`.
+    - `compatibleEvents` and `compatibleRoles` (canonical roles: `sender`, `receiver`, `billing_contact`, `individual`, `auth`).
+    - `headerVariables` and `requiredVariables`: each slot specifies `index`, `key`, `label`, `defaultSource` (from `ALLOWED_VARIABLE_SOURCES`), `required`, and optional `allowExplicitPlaceholder` / `forbiddenSourcePrefixes`.
+  - **Shipper vs. Receiver Isolation (`forbiddenSourcePrefixes`)**: `shipment_confirmation_2` body slots `{{3}}` (`receiverName`, `defaultSource: 'receiver.name'`, `allowExplicitPlaceholder: '[receiver name]'`) and `{{4}}` (`receiverPhone`, `defaultSource: 'receiver.phone'`, `allowExplicitPlaceholder: '[receiver telephone]'`) enforce `forbiddenSourcePrefixes: ['shipper.']`. Both `whatsAppConfig.service.js` and `whatsappPolicyEngine.service.js` reject mappings that bind shipper fields to receiver slots (`BLOCK_INVALID_VARS`).
 - **Variable Placeholders**:
   - Parameter placeholders in message bodies use sequential indexes starting at `{{1}}` without gaps.
   - Dynamic URL buttons that take a single variable use `{{1}}` representing the URL suffix or security token.
@@ -632,8 +639,9 @@
 
 ### 17. `otptargetlogin`
 - **Category:** `AUTHENTICATION`
-- **Events:** `auth_otp_login`
-- **Recipients:** User / Staff / Customer (`individual`)
+- **Compatible Categories:** `AUTH_OTP`
+- **Events:** `auth_otp`, `auth_otp_login`, `receiver_location_otp`
+- **Recipients:** User / Staff / Customer (`individual`, `auth`, `receiver`, `sender`)
 - **Header:** None
 - **English Body (`en_US`):**
   ```text
@@ -644,8 +652,50 @@
   {{1}} هو رمز التحقق الخاص بك لمنصة تارجت للخدمات اللوجستية. لدواعي الأمان لا تشارك هذا الرمز مع أحد.
   ```
 - **Variables:**
-  1. `{{1}}`: 6-digit numeric OTP
+  1. `{{1}}`: 6-digit numeric OTP (`defaultSource: 'auth.otpCode'`, redacted in logs, previews, audit reveals, and CSV exports)
 - **Button:** Copy Code Button ("Copy Code" / "نسخ الرمز")
+
+---
+
+### 18. `account_statement_v1`
+- **Category:** `UTILITY`
+- **Compatible Categories:** `BILLING`
+- **Events:** `billing_statement`, `account_statement`
+- **Recipients:** Billing Contact / Shipper (`billing_contact`, `sender`)
+- **Header:** None
+- **English Body (`en_US`):**
+  ```text
+  Hello {{1}},
+
+  Your Target Logistics account statement for {{2}} is ready.
+
+  Balance: {{3}}
+  ```
+- **Languages:** `en_US`, `ar`
+- **Variables:**
+  1. `{{1}}`: Organization / Contact Name (`defaultSource: 'billing.organizationName'`)
+  2. `{{2}}`: Statement Period (`defaultSource: 'billing.period'`)
+  3. `{{3}}`: Balance / Amount (`defaultSource: 'billing.amount'`)
+
+---
+
+### 19. `invoice_notification_v1`
+- **Category:** `UTILITY`
+- **Compatible Categories:** `BILLING`
+- **Events:** `billing_invoice`, `invoice_notification`
+- **Recipients:** Billing Contact / Shipper (`billing_contact`, `sender`)
+- **Header:** None
+- **English Body (`en_US`):**
+  ```text
+  Hello {{1}},
+
+  Invoice {{2}} has been issued for {{3}}.
+  ```
+- **Languages:** `en_US`, `ar`
+- **Variables:**
+  1. `{{1}}`: Organization / Contact Name (`defaultSource: 'billing.organizationName'`)
+  2. `{{2}}`: Invoice Number (`defaultSource: 'billing.invoiceNumber'`)
+  3. `{{3}}`: Total Amount (`defaultSource: 'billing.amount'`)
 
 ---
 

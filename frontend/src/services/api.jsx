@@ -1661,7 +1661,15 @@ export const settingsService = {
       console.error('Error testing carrier connection:', error);
       throw error;
     }
-  }
+  },
+
+  getWhatsAppSettings: async () => whatsappService.getSettings(),
+  updateWhatsAppSettings: async (payload) => whatsappService.updateSettings(payload),
+  updateWhatsAppRules: async (payload) => whatsappService.updateRules(payload),
+  getWhatsAppRevisions: async (limit = 25) => whatsappService.getRevisions(limit),
+  getWhatsAppTemplates: async () => whatsappService.getTemplates(),
+  validateWhatsAppCredentials: async (payload = {}) => whatsappService.validateCredentials(payload),
+  previewWhatsAppPolicy: async (payload = {}) => whatsappService.previewPolicy(payload)
 };
 
 export const publicCheckoutService = {
@@ -1687,6 +1695,88 @@ export const publicCheckoutService = {
 };
 
 export const whatsappService = {
+  // Settings
+  getSettings: async () => {
+    try {
+      const response = await api.get('settings/whatsapp');
+      return response.data;
+    } catch (error) {
+      console.error('Error fetching WhatsApp settings:', error);
+      throw error;
+    }
+  },
+
+  updateSettings: async (payload) => {
+    try {
+      const response = await api.put('settings/whatsapp', payload);
+      return response.data;
+    } catch (error) {
+      console.error('Error updating WhatsApp settings:', error);
+      throw error;
+    }
+  },
+
+  updateRules: async (payload) => {
+    try {
+      const response = await api.put('settings/whatsapp/rules', payload);
+      return response.data;
+    } catch (error) {
+      console.error('Error updating WhatsApp rules:', error);
+      throw error;
+    }
+  },
+
+  getRevisions: async (limit = 25) => {
+    try {
+      const response = await api.get('settings/whatsapp/revisions', { params: { limit } });
+      return response.data;
+    } catch (error) {
+      console.error('Error fetching WhatsApp revisions:', error);
+      throw error;
+    }
+  },
+
+  getTemplates: async () => {
+    try {
+      const response = await api.get('settings/whatsapp/templates');
+      return response.data;
+    } catch (error) {
+      console.error('Error fetching WhatsApp templates:', error);
+      throw error;
+    }
+  },
+
+  getMetaTemplates: async () => {
+    try {
+      const response = await api.get('whatsapp/templates');
+      return response.data;
+    } catch (error) {
+      console.error('Error fetching Meta WhatsApp templates:', error);
+      throw error;
+    }
+  },
+
+  validateCredentials: async (payload = {}) => {
+    try {
+      const response = await api.post('settings/whatsapp/validate-credentials', payload);
+      return response.data;
+    } catch (error) {
+      console.error('Error validating WhatsApp credentials:', error);
+      throw error;
+    }
+  },
+
+  previewPolicy: async (payload = {}) => {
+    try {
+      const response = await api.post('settings/whatsapp/preview-policy', payload);
+      return response.data;
+    } catch (error) {
+      console.error('Error previewing WhatsApp policy:', error);
+      throw error;
+    }
+  },
+
+  // Logs & Reports
   getLogs: async (params = {}) => {
     try {
       const response = await api.get('admin/whatsapp/logs', { params });
@@ -1697,12 +1787,97 @@ export const whatsappService = {
     }
   },
 
-  resendNotification: async (logId) => {
+  getLogById: async (id) => {
     try {
-      const response = await api.post(`admin/whatsapp/resend/${logId}`);
+      const response = await api.get(`admin/whatsapp/logs/${id}`);
+      return response.data;
+    } catch (error) {
+      console.error('Error fetching WhatsApp log details:', error);
+      throw error;
+    }
+  },
+
+  revealLog: async (id, payload = {}) => {
+    try {
+      const response = await api.post(`admin/whatsapp/logs/${id}/reveal`, payload);
+      return response.data;
+    } catch (error) {
+      console.error('Error revealing WhatsApp log:', error);
+      throw error;
+    }
+  },
+
+  exportLogsCsv: async (params = {}) => {
+    try {
+      const response = await api.get('admin/whatsapp/logs/export', {
+        params,
+        responseType: 'blob'
+      });
+      return response.data;
+    } catch (error) {
+      console.error('Error exporting WhatsApp logs CSV:', error);
+      throw error;
+    }
+  },
+
+  getReportSummary: async (params = {}) => {
+    try {
+      const response = await api.get('admin/whatsapp/reports/summary', { params });
+      return response.data;
+    } catch (error) {
+      console.error('Error fetching WhatsApp report summary:', error);
+      throw error;
+    }
+  },
+
+  // Actions & Approvals
+  resendLog: async (id, payload = {}) => {
+    try {
+      const response = await api.post(`admin/whatsapp/logs/${id}/resend`, payload);
+      return response.data;
+    } catch (error) {
+      console.error('Error resending WhatsApp log:', error);
+      throw error;
+    }
+  },
+
+  resendNotification: async (logId, payload = {}) => {
+    try {
+      const response = await api.post(`admin/whatsapp/resend/${logId}`, payload);
       return response.data;
     } catch (error) {
       console.error('Error resending WhatsApp log :', error);
+      throw error;
+    }
+  },
+
+  dispatchQueued: async (payload = 200) => {
+    try {
+      const body = typeof payload === 'number' ? { limit: payload } : (payload || {});
+      const response = await api.post('admin/whatsapp/dispatch-queued', body);
+      return response.data;
+    } catch (error) {
+      console.error('Error dispatching queued WhatsApp notifications:', error);
+      throw error;
+    }
+  },
+
+  manualSend: async (payload = {}) => {
+    try {
+      const response = await api.post('admin/whatsapp/manual-send', payload);
+      return response.data;
+    } catch (error) {
+      console.error('Error sending manual WhatsApp notification:', error);
+      throw error;
+    }
+  },
+
+  sendRoleNotification: async (trackingNumber, payload = {}) => {
+    try {
+      const response = await api.post(`shipments/${trackingNumber}/whatsapp/send`, payload);
+      return response.data;
+    } catch (error) {
+      console.error('Error sending role WhatsApp notification for shipment:', error);
       throw error;
     }
   },
@@ -1779,16 +1954,6 @@ export const whatsappService = {
     }
   },
 
-  getTemplates: async () => {
-    try {
-      const response = await api.get('whatsapp/templates');
-      return response.data;
-    } catch (error) {
-      console.error('Error fetching WhatsApp templates:', error);
-      throw error;
-    }
-  },
-
   syncTelemetry: async () => {
     try {
       const response = await api.post('admin/whatsapp/sync-telemetry');
@@ -1799,12 +1964,73 @@ export const whatsappService = {
     }
   },
 
-  dispatchQueued: async (limit = 200) => {
+  listFallbackApprovals: async (params = {}) => {
     try {
-      const response = await api.post('admin/whatsapp/dispatch-queued', { limit });
+      const response = await api.get('admin/whatsapp/fallback-approvals', { params });
       return response.data;
     } catch (error) {
-      console.error('Error dispatching queued WhatsApp notifications:', error);
+      console.error('Error listing WhatsApp fallback approvals:', error);
+      throw error;
+    }
+  },
+
+  approveFallback: async (id, payload = {}) => {
+    try {
+      const response = await api.post(`admin/whatsapp/fallback-approvals/${id}/approve`, payload);
+      return response.data;
+    } catch (error) {
+      console.error('Error approving WhatsApp fallback:', error);
+      throw error;
+    }
+  },
+
+  rejectFallback: async (id, payload = {}) => {
+    try {
+      const response = await api.post(`admin/whatsapp/fallback-approvals/${id}/reject`, payload);
+      return response.data;
+    } catch (error) {
+      console.error('Error rejecting WhatsApp fallback:', error);
+      throw error;
+    }
+  },
+
+  // Alerts
+  listAlerts: async (params = {}) => {
+    try {
+      const response = await api.get('admin/whatsapp/alerts', { params });
+      return response.data;
+    } catch (error) {
+      console.error('Error listing WhatsApp alerts:', error);
+      throw error;
+    }
+  },
+
+  acknowledgeAlert: async (id, payload = {}) => {
+    try {
+      const response = await api.post(`admin/whatsapp/alerts/${id}/acknowledge`, payload);
+      return response.data;
+    } catch (error) {
+      console.error('Error acknowledging WhatsApp alert:', error);
+      throw error;
+    }
+  },
+
+  resolveAlert: async (id, payload = {}) => {
+    try {
+      const response = await api.post(`admin/whatsapp/alerts/${id}/resolve`, payload);
+      return response.data;
+    } catch (error) {
+      console.error('Error resolving WhatsApp alert:', error);
+      throw error;
+    }
+  },
+
+  sweepAlerts: async () => {
+    try {
+      const response = await api.post('admin/whatsapp/alerts/sweep');
+      return response.data;
+    } catch (error) {
+      console.error('Error sweeping WhatsApp alerts:', error);
       throw error;
     }
   }
