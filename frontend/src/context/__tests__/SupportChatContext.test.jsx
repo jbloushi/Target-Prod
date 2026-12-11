@@ -123,6 +123,7 @@ describe('SupportChatContext & Provider', () => {
             selectConversation,
             sendMessage,
             toggleConversationStatus,
+            sendLocationRequest,
             windowStatus,
             loadingMessages
         } = useSupportChat();
@@ -165,6 +166,16 @@ describe('SupportChatContext & Provider', () => {
                     onClick={() => toggleConversationStatus(101, 'resolved')}
                 >
                     Resolve 101
+                </button>
+                <button
+                    data-testid="request-location-btn"
+                    onClick={() => sendLocationRequest('TRG-KW-101', '+965 99887766', 'Nawaf', {
+                        operatorReason: 'Customer requested pin',
+                        quietHoursExceptionRequested: true,
+                        confirmed: true
+                    })}
+                >
+                    Request Location
                 </button>
             </div>
         );
@@ -571,5 +582,34 @@ describe('SupportChatContext & Provider', () => {
         expect(screen.getByTestId('loading-messages').textContent).toBe('false');
 
         vi.useRealTimers();
+    });
+
+    it('forwards quiet-hours exception options in sendLocationRequest to supportChatService.requestLocation', async () => {
+        supportChatService.requestLocation.mockResolvedValueOnce({ success: true });
+
+        render(
+            <SupportChatProvider>
+                <TestConsumer />
+            </SupportChatProvider>
+        );
+
+        await waitFor(() => {
+            expect(screen.getByTestId('conversations-count').textContent).toBe('2');
+        });
+
+        await act(async () => {
+            screen.getByTestId('request-location-btn').click();
+        });
+
+        await waitFor(() => {
+            expect(supportChatService.requestLocation).toHaveBeenCalledWith({
+                trackingNumber: 'TRG-KW-101',
+                phone: '+965 99887766',
+                name: 'Nawaf',
+                operatorReason: 'Customer requested pin',
+                quietHoursExceptionRequested: true,
+                confirmed: true
+            });
+        });
     });
 });

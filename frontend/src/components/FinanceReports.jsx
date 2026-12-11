@@ -1461,6 +1461,7 @@ const FinanceReports = ({ ledger = [], shipments = [], organizations = [], onOpe
                 onClose={() => setConfirmStatementOpen(false)}
                 onConfirm={handleExecuteSendWhatsapp}
                 previewPayload={{
+                    organizationId: selectedOrgForWhatsapp?.id,
                     eventType: 'billing_statement',
                     templateName: selectedTemplateName,
                     recipientRole: 'billing',

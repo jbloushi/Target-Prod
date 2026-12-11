@@ -587,13 +587,13 @@ const ShipmentDetailsPage = () => {
             previewPayload: {
                 shipmentId: shipment.id,
                 trackingNumber: shipment.trackingNumber,
-                eventType: 'payment_request',
+                eventType: 'manual_payment_request',
                 templateName: 'payment_request_v1',
                 recipientRole: party.recipientRole,
                 category: 'STAFF_ACTION',
-                messageAction: 'payment_link'
+                messageAction: 'manual_payment_request'
             },
-            fallbackSummary: { ...party, templateName: 'payment_request_v1', ruleLabel: 'payment_request', category: 'STAFF_ACTION' },
+            fallbackSummary: { ...party, templateName: 'payment_request_v1', ruleLabel: 'manual_payment_request', category: 'STAFF_ACTION' },
             onExecute: async ({ operatorReason, quietHoursExceptionRequested, confirmed }) => {
                 setSendingPaymentLink(true);
                 try {

@@ -4,6 +4,7 @@ import { useAuth } from '../../../context/AuthContext';
 import { useLanguage } from '../../../context/LanguageContext';
 import { whatsappService } from '../../../services/api';
 import { CAPABILITIES } from '../../../utils/capabilities';
+import { canUserBypassQuietHours } from '../../../utils/kuwaitQuietHours';
 import NativeChatDrawer from '../../support/NativeChatDrawer';
 import WhatsAppReportKpiHeader from './WhatsAppReportKpiHeader';
 import WhatsAppLogsTableAndCards from './WhatsAppLogsTableAndCards';
@@ -219,16 +220,27 @@ export const WhatsAppLogsDashboard = ({ variant = 'v1' }) => {
     const handleResendSubmit = async (id, payload) => {
         setResending(true);
         try {
-            if (typeof whatsappService.resendLog === 'function') {
-                await whatsappService.resendLog(id, payload);
+            const res = typeof whatsappService.resendLog === 'function'
+                ? await whatsappService.resendLog(id, payload)
+                : await whatsappService.resendNotification(id, payload);
+            if (res?.queued || res?.dispatchStatus === 'QUEUED') {
+                enqueueSnackbar(
+                    res?.message || (isAr ? 'تمت جدولة إعادة الإرسال لساعات الهدوء' : 'Notification resend queued for Kuwait quiet hours'),
+                    { variant: 'info' }
+                );
             } else {
-                await whatsappService.resendNotification(id, payload);
+                enqueueSnackbar(
+                    res?.message || (isAr ? 'تمت إعادة الإرسال بنجاح' : 'Notification resent successfully'),
+                    { variant: 'success' }
+                );
             }
-            enqueueSnackbar(isAr ? 'تمت إعادة الإرسال بنجاح' : 'Notification resent successfully', { variant: 'success' });
             setResendModalLog(null);
             fetchLogsAndSummary(pagination.page);
         } catch (err) {
-            enqueueSnackbar(err?.response?.data?.error || err?.message || 'Resend failed', { variant: 'error' });
+            enqueueSnackbar(
+                err?.response?.data?.reason || err?.response?.data?.error || err?.message || 'Resend failed',
+                { variant: 'error' }
+            );
         } finally {
             setResending(false);
         }
@@ -662,6 +674,7 @@ export const WhatsAppLogsDashboard = ({ variant = 'v1' }) => {
                 submitting={resending}
                 lang={lang}
                 isRTL={isRTL}
+                canBypassQuietHours={canUserBypassQuietHours(auth, resendModalLog?.messageCategory || 'SHIPMENT_LIFECYCLE')}
             />
 
             {chatwootDrawerLog && (

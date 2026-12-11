@@ -3,7 +3,12 @@ import PropTypes from 'prop-types';
 import { whatsappService } from '../../../services/api';
 import { useLanguage } from '../../../context/LanguageContext';
 import { useAuth } from '../../../context/AuthContext';
-import { CAPABILITIES } from '../../../utils/capabilities';
+import {
+    KUWAIT_QUIET_HOURS_WINDOW,
+    KUWAIT_TIMEZONE,
+    canUserBypassQuietHours,
+    isKuwaitQuietHoursNow
+} from '../../../utils/kuwaitQuietHours';
 
 /**
  * Mask a phone number for safe operator preview display (e.g. +965****4433).
@@ -38,7 +43,7 @@ export const WhatsAppConfirmSendModal = ({
     canBypassQuietHours: canBypassProp
 }) => {
     const { t, isRTL } = useLanguage();
-    const { can, isAdmin, isManager, isAccounting } = useAuth();
+    const auth = useAuth() || {};
 
     const [loadingPreview, setLoadingPreview] = useState(false);
     const [preview, setPreview] = useState(null);
@@ -55,10 +60,8 @@ export const WhatsAppConfirmSendModal = ({
 
     const canBypassQuietHours = useMemo(() => {
         if (typeof canBypassProp === 'boolean') return canBypassProp;
-        if (can?.(CAPABILITIES.MANAGE_SYSTEM_SETTINGS) || isAdmin || isManager) return true;
-        if (effectiveCategory === 'BILLING' && isAccounting) return true;
-        return false;
-    }, [canBypassProp, can, isAdmin, isManager, isAccounting, effectiveCategory]);
+        return canUserBypassQuietHours(auth, effectiveCategory);
+    }, [canBypassProp, auth, effectiveCategory]);
 
     const serializedPayload = JSON.stringify(previewPayload || {});
 
@@ -136,10 +139,13 @@ export const WhatsAppConfirmSendModal = ({
 
     const matchedRule = preview?.eventType || previewPayload?.eventType || fallbackSummary?.ruleLabel || '—';
     const isBlocked = preview?.decision === 'BLOCKED' || String(preview?.outcome || '').startsWith('BLOCK_');
-    const isQuietHours = preview?.decision === 'WAIT_QUIET_HOURS' || Boolean(preview?.quietHours?.active);
+    const isQuietHours = preview
+        ? (preview.decision === 'WAIT_QUIET_HOURS' || Boolean(preview.quietHours?.active))
+        : isKuwaitQuietHoursNow();
+    const effectiveQuietHoursBypass = Boolean(quietHoursExceptionRequested && canBypassQuietHours);
     const requiresReason = Boolean(
         isResend ||
-        quietHoursExceptionRequested ||
+        effectiveQuietHoursBypass ||
         preview?.requiresReason ||
         fallbackSummary?.requiresReason
     );
@@ -337,12 +343,12 @@ export const WhatsAppConfirmSendModal = ({
                             <div className="font-bold text-slate-900 dark:text-white">
                                 {isBlocked
                                     ? (isRTL ? 'محظور' : 'Blocked')
-                                    : (isQuietHours && !quietHoursExceptionRequested
+                                    : (isQuietHours && !effectiveQuietHoursBypass
                                         ? (isRTL ? 'مجدول (ساعات الهدوء)' : 'Queued (Quiet Hours)')
                                         : (isRTL ? 'فوري' : 'Immediate'))}
                             </div>
                             <div className="text-[10px] text-slate-500 dark:text-slate-400 mt-0.5">
-                                {preview?.quietHours?.timezone || 'Asia/Kuwait'} ({preview?.quietHours?.window || '22:00-08:00'})
+                                {preview?.quietHours?.timezone || KUWAIT_TIMEZONE} ({preview?.quietHours?.window || KUWAIT_QUIET_HOURS_WINDOW})
                             </div>
                         </div>
                     </div>

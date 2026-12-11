@@ -853,9 +853,9 @@ export const financeService = {
     }
   },
 
-  sendInvoiceWhatsApp: async (invoiceId) => {
+  sendInvoiceWhatsApp: async (invoiceId, payload = {}) => {
     try {
-      const response = await api.post(`finance/invoices/${invoiceId}/send-whatsapp`);
+      const response = await api.post(`finance/invoices/${invoiceId}/send-whatsapp`, payload);
       return response.data;
     } catch (error) {
       console.error('Error sending invoice WhatsApp:', error);
@@ -1892,12 +1892,14 @@ export const whatsappService = {
     }
   },
 
-  resendShipmentUpdate: async (trackingNumber) => {
+  resendShipmentUpdate: async (trackingNumber, payload = {}) => {
     try {
       const response = await api.post(`shipments/${trackingNumber}/whatsapp/send`, {
         eventType: 'shipment_created',
         templateName: 'shipment_confirmation_2',
-        force: true
+        force: true,
+        isResend: true,
+        ...payload
       });
       return response.data;
     } catch (error) {

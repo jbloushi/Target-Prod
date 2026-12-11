@@ -1,5 +1,5 @@
 import React from 'react';
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import ManualPaymentLinkModal from './ManualPaymentLinkModal';
 import api, { whatsappService } from '../../services/api';
@@ -65,6 +65,10 @@ describe('ManualPaymentLinkModal Component', () => {
                 }
             }
         });
+    });
+
+    afterEach(() => {
+        vi.useRealTimers();
     });
 
     it('renders null when isOpen is false', () => {
@@ -325,5 +329,114 @@ describe('ManualPaymentLinkModal Component', () => {
             ).toBeInTheDocument();
             expect(onCloseMock).not.toHaveBeenCalled();
         });
+    });
+
+    it('calls previewPolicy with manual_payment_request and forwards quiet-hours exception bypass when authorized', async () => {
+        whatsappService.previewPolicy.mockResolvedValueOnce({
+            success: true,
+            preview: {
+                decision: 'WAIT_QUIET_HOURS',
+                outcome: 'DEFER_QUIET_HOURS',
+                eventType: 'manual_payment_request',
+                deliveryRecipient: {
+                    role: 'receiver',
+                    normalizedRole: 'receiver',
+                    name: 'Ahmad Al-Consignee',
+                    phoneMasked: '+965****2233'
+                },
+                sender: { provider: 'CHATWOOT', inboxId: '2' },
+                template: { name: 'payment_request_v1', language: 'en_US' },
+                quietHours: { active: true, timezone: 'Asia/Kuwait', window: '22:00-08:00' }
+            }
+        });
+        api.post.mockResolvedValueOnce({
+            status: 200,
+            data: { success: true, message: 'Sent immediately' }
+        });
+
+        render(
+            <ManualPaymentLinkModal
+                isOpen={true}
+                onClose={vi.fn()}
+                shipment={mockShipment}
+                canBypassQuietHours={true}
+            />
+        );
+
+        await waitFor(() => {
+            expect(whatsappService.previewPolicy).toHaveBeenCalledWith(
+                expect.objectContaining({
+                    eventType: 'manual_payment_request',
+                    messageAction: 'manual_payment_request',
+                    category: 'STAFF_ACTION'
+                })
+            );
+            expect(screen.getByTestId('payment-quiet-hours-banner')).toBeInTheDocument();
+        });
+
+        fireEvent.change(screen.getByTestId('custom-payment-url-input'), {
+            target: { value: 'https://target.ottu.com/checkout/urgent_123' }
+        });
+        fireEvent.click(screen.getByTestId('payment-quiet-hours-exception-checkbox'));
+
+        expect(screen.getByTestId('submit-payment-link-btn')).toBeDisabled();
+
+        fireEvent.change(screen.getByTestId('payment-operator-reason-input'), {
+            target: { value: 'Customer requested immediate link' }
+        });
+        expect(screen.getByTestId('submit-payment-link-btn')).not.toBeDisabled();
+
+        fireEvent.click(screen.getByTestId('submit-payment-link-btn'));
+
+        await waitFor(() => {
+            expect(api.post).toHaveBeenCalledWith(
+                'shipments/TRG-PL-2026-999/whatsapp/payment-link',
+                {
+                    customPaymentUrl: 'https://target.ottu.com/checkout/urgent_123',
+                    amount: '14.500',
+                    recipientRole: 'consignee',
+                    confirmed: true,
+                    operatorReason: 'Customer requested immediate link',
+                    quietHoursExceptionRequested: true
+                }
+            );
+        });
+    });
+
+    it('falls back to Asia/Kuwait quiet hours when previewPolicy returns 403 and hides override for unauthorized users', async () => {
+        vi.useFakeTimers({ toFake: ['Date'] });
+        vi.setSystemTime(new Date('2026-12-11T20:30:00.000Z')); // 23:30 Asia/Kuwait
+
+        whatsappService.previewPolicy.mockRejectedValue({
+            response: { status: 403, data: { error: 'Forbidden' } }
+        });
+
+        const { unmount } = render(
+            <ManualPaymentLinkModal
+                isOpen={true}
+                onClose={vi.fn()}
+                shipment={mockShipment}
+                canBypassQuietHours={true}
+            />
+        );
+
+        await waitFor(() => {
+            expect(screen.getByTestId('payment-quiet-hours-exception-checkbox')).toBeInTheDocument();
+        });
+        unmount();
+
+        render(
+            <ManualPaymentLinkModal
+                isOpen={true}
+                onClose={vi.fn()}
+                shipment={mockShipment}
+                canBypassQuietHours={false}
+            />
+        );
+
+        await waitFor(() => {
+            expect(screen.getByTestId('payment-quiet-hours-banner')).toBeInTheDocument();
+        });
+        expect(screen.queryByTestId('payment-quiet-hours-exception-checkbox')).not.toBeInTheDocument();
     });
 });

@@ -2,6 +2,8 @@ import React, { useState, useEffect, useMemo } from 'react';
 import PropTypes from 'prop-types';
 import { useSnackbar } from 'notistack';
 import api, { whatsappService } from '../../services/api';
+import { useAuth } from '../../context/AuthContext';
+import { canUserBypassQuietHours, isKuwaitQuietHoursNow } from '../../utils/kuwaitQuietHours';
 import { maskPhoneForDisplay } from '../whatsapp/operator';
 
 /**
@@ -17,9 +19,15 @@ export const ManualPaymentLinkModal = ({
     shipment,
     trackingNumber: propTrackingNumber,
     defaultRole = 'consignee',
-    defaultAmount
+    defaultAmount,
+    canBypassQuietHours: canBypassProp
 }) => {
     const { enqueueSnackbar } = useSnackbar();
+    const auth = useAuth();
+    const canBypassQuietHours = useMemo(() => {
+        if (typeof canBypassProp === 'boolean') return canBypassProp;
+        return canUserBypassQuietHours(auth, 'STAFF_ACTION');
+    }, [canBypassProp, auth]);
 
     const effectiveTrackingNumber = shipment?.trackingNumber || propTrackingNumber || '';
     const currency = shipment?.currency || 'KWD';
@@ -82,11 +90,11 @@ export const ManualPaymentLinkModal = ({
         whatsappService.previewPolicy({
             shipmentId: shipment?.id,
             trackingNumber: effectiveTrackingNumber,
-            eventType: 'payment_request',
+            eventType: 'manual_payment_request',
             templateName: 'payment_request_v1',
             recipientRole: recipientRole === 'shipper' || recipientRole === 'sender' ? 'sender' : 'receiver',
             category: 'STAFF_ACTION',
-            messageAction: 'payment_link'
+            messageAction: 'manual_payment_request'
         }).then((res) => {
             if (!cancelled) setPolicyPreview(res?.preview || res || null);
         }).catch(() => {
@@ -199,8 +207,11 @@ export const ManualPaymentLinkModal = ({
     };
 
     const isPolicyBlocked = policyPreview?.decision === 'BLOCKED' || String(policyPreview?.outcome || '').startsWith('BLOCK_');
-    const isQuietHours = policyPreview?.decision === 'WAIT_QUIET_HOURS' || Boolean(policyPreview?.quietHours?.active);
-    const requiresReason = Boolean(quietHoursExceptionRequested || policyPreview?.requiresReason);
+    const isQuietHours = policyPreview
+        ? (policyPreview.decision === 'WAIT_QUIET_HOURS' || Boolean(policyPreview.quietHours?.active))
+        : isKuwaitQuietHoursNow();
+    const effectiveQuietHoursBypass = Boolean(quietHoursExceptionRequested && canBypassQuietHours);
+    const requiresReason = Boolean(effectiveQuietHoursBypass || policyPreview?.requiresReason);
 
     const handleSubmit = async (e) => {
         e?.preventDefault();
@@ -244,7 +255,7 @@ export const ManualPaymentLinkModal = ({
                 recipientRole,
                 confirmed: true,
                 ...(operatorReason.trim() ? { operatorReason: operatorReason.trim() } : {}),
-                ...(quietHoursExceptionRequested ? { quietHoursExceptionRequested: true } : {})
+                ...(effectiveQuietHoursBypass ? { quietHoursExceptionRequested: true } : {})
             };
 
             const response = await api.post(
@@ -498,7 +509,7 @@ export const ManualPaymentLinkModal = ({
                             <div>
                                 <span className="block text-[10px] font-bold uppercase text-slate-500 dark:text-slate-400">Matched Rule</span>
                                 <span className="font-mono font-bold text-slate-800 dark:text-slate-200">
-                                    {policyPreview?.eventType || 'payment_request'}
+                                    {policyPreview?.eventType || 'manual_payment_request'}
                                 </span>
                             </div>
                             <div>
@@ -508,7 +519,7 @@ export const ManualPaymentLinkModal = ({
                                         ? 'Checking...'
                                         : isPolicyBlocked
                                             ? 'Blocked'
-                                            : isQuietHours && !quietHoursExceptionRequested
+                                            : isQuietHours && !effectiveQuietHoursBypass
                                                 ? 'Queued (Quiet Hours)'
                                                 : 'Immediate'}
                                 </span>
@@ -525,25 +536,36 @@ export const ManualPaymentLinkModal = ({
                         )}
 
                         {!isPolicyBlocked && isQuietHours && (
-                            <div className="p-2.5 rounded-lg bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 text-amber-800 dark:text-amber-200 text-[11px] space-y-1.5">
+                            <div
+                                data-testid="payment-quiet-hours-banner"
+                                className="p-2.5 rounded-lg bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 text-amber-800 dark:text-amber-200 text-[11px] space-y-1.5"
+                            >
                                 <div className="font-semibold">
                                     Quiet hours active ({policyPreview?.quietHours?.window || '22:00-08:00'} Asia/Kuwait). Message will be queued unless overridden.
                                 </div>
-                                <label className="flex items-center gap-2 cursor-pointer select-none font-bold">
-                                    <input
-                                        type="checkbox"
-                                        checked={quietHoursExceptionRequested}
-                                        onChange={(e) => setQuietHoursExceptionRequested(e.target.checked)}
-                                        disabled={isSubmitting}
-                                    />
-                                    <span>Override quiet hours (requires reason)</span>
-                                </label>
+                                {canBypassQuietHours ? (
+                                    <label className="flex items-center gap-2 cursor-pointer select-none font-bold">
+                                        <input
+                                            type="checkbox"
+                                            data-testid="payment-quiet-hours-exception-checkbox"
+                                            checked={quietHoursExceptionRequested}
+                                            onChange={(e) => setQuietHoursExceptionRequested(e.target.checked)}
+                                            disabled={isSubmitting}
+                                        />
+                                        <span>Override quiet hours (send immediately)</span>
+                                    </label>
+                                ) : (
+                                    <p className="text-[11px] opacity-80">
+                                        You do not have permission to override quiet hours; message will be queued.
+                                    </p>
+                                )}
                             </div>
                         )}
 
                         {requiresReason && (
                             <input
                                 type="text"
+                                data-testid="payment-operator-reason-input"
                                 value={operatorReason}
                                 onChange={(e) => setOperatorReason(e.target.value)}
                                 placeholder="Operator reason (required for quiet-hours override)..."
@@ -608,7 +630,8 @@ ManualPaymentLinkModal.propTypes = {
     shipment: PropTypes.object,
     trackingNumber: PropTypes.string,
     defaultRole: PropTypes.oneOf(['consignee', 'shipper', 'receiver', 'sender']),
-    defaultAmount: PropTypes.oneOfType([PropTypes.string, PropTypes.number])
+    defaultAmount: PropTypes.oneOfType([PropTypes.string, PropTypes.number]),
+    canBypassQuietHours: PropTypes.bool
 };
 
 export default ManualPaymentLinkModal;

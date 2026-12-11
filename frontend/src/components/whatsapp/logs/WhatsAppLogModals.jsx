@@ -1,4 +1,6 @@
 import React, { useEffect, useState } from 'react';
+import { useAuth } from '../../../context/AuthContext';
+import { canUserBypassQuietHours, isKuwaitQuietHoursNow } from '../../../utils/kuwaitQuietHours';
 
 const PROVIDER_OPTIONS = [
     { value: 'CHATWOOT', label: 'Chatwoot (Inbox)' },
@@ -160,15 +162,23 @@ export const ResendLogModal = ({
     onSubmit,
     submitting = false,
     lang = 'en',
-    isRTL = false
+    isRTL = false,
+    canBypassQuietHours: canBypassProp
 }) => {
     const isAr = lang === 'ar';
+    const auth = useAuth();
+    const canBypassQuietHours = typeof canBypassProp === 'boolean'
+        ? canBypassProp
+        : canUserBypassQuietHours(auth, log?.messageCategory || 'SHIPMENT_LIFECYCLE');
     const [operatorReason, setOperatorReason] = useState('');
+    const [quietHoursExceptionRequested, setQuietHoursExceptionRequested] = useState(false);
     const [error, setError] = useState('');
+    const isQuietHours = isKuwaitQuietHoursNow();
 
     useEffect(() => {
         if (isOpen) {
             setOperatorReason('');
+            setQuietHoursExceptionRequested(false);
             setError('');
         }
     }, [isOpen, log?.id]);
@@ -182,7 +192,13 @@ export const ResendLogModal = ({
             return;
         }
         setError('');
-        await onSubmit?.(log.id, { operatorReason: operatorReason.trim() });
+        await onSubmit?.(log.id, {
+            operatorReason: operatorReason.trim(),
+            confirmed: true,
+            ...(quietHoursExceptionRequested && canBypassQuietHours
+                ? { quietHoursExceptionRequested: true }
+                : {})
+        });
     };
 
     return (
@@ -222,6 +238,41 @@ export const ResendLogModal = ({
                             {log.recipientPhoneMasked || log.recipientPhone || '****'}
                         </div>
                     </div>
+
+                    {isQuietHours && (
+                        <div
+                            data-testid="resend-quiet-hours-banner"
+                            className="rounded-lg border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 p-3 text-xs text-amber-800 dark:text-amber-200 space-y-1.5"
+                        >
+                            <div className="font-semibold">
+                                {isAr
+                                    ? 'ساعات الهدوء نشطة حالياً (22:00-08:00 بتوقيت الكويت). سيتم جدولة إعادة الإرسال ما لم يتم التجاوز.'
+                                    : 'Quiet hours active (22:00-08:00 Asia/Kuwait). Resend will be queued unless overridden.'}
+                            </div>
+                            {canBypassQuietHours ? (
+                                <label className="flex items-center gap-2 cursor-pointer select-none font-bold">
+                                    <input
+                                        type="checkbox"
+                                        data-testid="resend-quiet-hours-exception-checkbox"
+                                        checked={quietHoursExceptionRequested}
+                                        onChange={(e) => setQuietHoursExceptionRequested(e.target.checked)}
+                                        disabled={submitting}
+                                    />
+                                    <span>
+                                        {isAr
+                                            ? 'تجاوز ساعات الهدوء (إرسال فوري)'
+                                            : 'Override quiet hours (send immediately)'}
+                                    </span>
+                                </label>
+                            ) : (
+                                <p className="text-[11px] opacity-80">
+                                    {isAr
+                                        ? 'لا تملك صلاحية تجاوز ساعات الهدوء؛ سيتم جدولة الرسالة.'
+                                        : 'You do not have permission to override quiet hours; message will be queued.'}
+                                </p>
+                            )}
+                        </div>
+                    )}
 
                     <div>
                         <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">

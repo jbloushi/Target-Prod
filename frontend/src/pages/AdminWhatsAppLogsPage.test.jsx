@@ -1,5 +1,5 @@
 import React from 'react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import AdminWhatsAppLogsPage, { formatExactMessageCopy } from './AdminWhatsAppLogsPage';
@@ -224,6 +224,10 @@ describe('AdminWhatsAppLogsPage & V2 shared dashboard', () => {
         mocks.sweepAlerts.mockResolvedValue({ success: true, overdueQueueCount: 1, missingReceiptCount: 2 });
     });
 
+    afterEach(() => {
+        vi.useRealTimers();
+    });
+
     it('renders KPI summary header and filters logs when clicking a KPI card', async () => {
         render(
             <MemoryRouter>
@@ -311,8 +315,58 @@ describe('AdminWhatsAppLogsPage & V2 shared dashboard', () => {
 
         await waitFor(() => {
             expect(mocks.resendLog).toHaveBeenCalledWith('log-1', {
-                operatorReason: 'Retry after provider recovery'
+                operatorReason: 'Retry after provider recovery',
+                confirmed: true
             });
+        });
+    });
+
+    it('supports quiet-hours override in ResendLogModal and handles 202 queued resend status', async () => {
+        vi.useFakeTimers({ toFake: ['Date'] });
+        vi.setSystemTime(new Date('2026-12-11T20:30:00.000Z')); // 23:30 Asia/Kuwait
+
+        mocks.resendLog.mockResolvedValueOnce({
+            success: true,
+            queued: true,
+            dispatchStatus: 'QUEUED',
+            message: 'Resend queued for Kuwait quiet hours'
+        });
+
+        render(
+            <MemoryRouter>
+                <AdminWhatsAppLogsPage />
+            </MemoryRouter>
+        );
+
+        await waitFor(() => {
+            expect(screen.getByTestId('expand-log-log-1')).toBeInTheDocument();
+        });
+        fireEvent.click(screen.getByTestId('expand-log-log-1'));
+        await waitFor(() => {
+            expect(screen.getAllByTestId('log-detail-panel-log-1').length).toBeGreaterThan(0);
+        });
+
+        const panel = screen.getAllByTestId('log-detail-panel-log-1')[0];
+        fireEvent.click(within(panel).getByTestId('resend-btn-log-1'));
+
+        const resendModal = screen.getByTestId('resend-log-modal');
+        expect(within(resendModal).getByTestId('resend-quiet-hours-banner')).toBeInTheDocument();
+        fireEvent.click(within(resendModal).getByTestId('resend-quiet-hours-exception-checkbox'));
+        fireEvent.change(within(resendModal).getByPlaceholderText(/Enter reason for resending/i), {
+            target: { value: 'Urgent midnight resend' }
+        });
+        fireEvent.click(within(resendModal).getByRole('button', { name: /Confirm Resend/i }));
+
+        await waitFor(() => {
+            expect(mocks.resendLog).toHaveBeenCalledWith('log-1', {
+                operatorReason: 'Urgent midnight resend',
+                confirmed: true,
+                quietHoursExceptionRequested: true
+            });
+            expect(mocks.enqueueSnackbar).toHaveBeenCalledWith(
+                'Resend queued for Kuwait quiet hours',
+                { variant: 'info' }
+            );
         });
     });
 
