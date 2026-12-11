@@ -113,6 +113,10 @@ const AppRoutes = () => {
         <Route path="/returns" element={<PublicReturnPortalPage />} />
         <Route path="/returns/:trackingNumber" element={<PublicReturnPortalPage />} />
 
+        {/* Standalone Public Tracking Portal */}
+        <Route path="/track" element={<PublicTrackingLandingPage />} />
+        <Route path="/track/:trackingNumber" element={<PublicTrackingLandingPage />} />
+
         {/* Standalone Customer Self-Service GPS Pin Portal */}
         <Route path="/location" element={<PublicLocationPage />} />
         <Route path="/location/:token" element={<PublicLocationPage />} />
@@ -311,8 +315,6 @@ const AppRoutes = () => {
           } />
 
           {/* Public Routes */}
-          <Route path="track" element={<PublicTrackingLandingPage />} />
-          <Route path="track/:trackingNumber" element={<PublicTrackingLandingPage />} />
           <Route path="track/:trackingNumber/location" element={<PublicLocationPage />} />
           <Route path="shipments/:trackingNumber" element={<RedirectToShipment />} />
 
