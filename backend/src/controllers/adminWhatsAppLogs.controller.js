@@ -57,6 +57,88 @@ function handleServiceError(res, err, fallbackMessage = 'Operation failed') {
     return res.status(status).json({ success: false, error: message });
 }
 
+function hasQuietHoursBypass(req) {
+    const roleLower = String(req.user?.role || '').toLowerCase();
+    return Boolean(
+        req.user?.role && (
+            hasCapability(req.user.role, 'MANAGE_SYSTEM_SETTINGS') ||
+            ['admin', 'manager'].includes(roleLower)
+        )
+    );
+}
+
+function respondWithDispatchOutcome(
+    res,
+    result,
+    {
+        successPayload = { success: true, result },
+        defaultBlockedMessage = 'WhatsApp notification blocked by policy.',
+        defaultQueuedMessage = 'WhatsApp notification queued for Kuwait quiet hours.',
+        includeDataOnQueue = false
+    } = {}
+) {
+    if (Array.isArray(result?.results)) {
+        const firstEntry = result.results[0] || {};
+        const entryStatus = String(firstEntry.status || '').toUpperCase();
+        if (
+            entryStatus === 'QUEUED' ||
+            (result.skipped === true && ['QUIET_HOURS_SUPPRESSED', 'POLICY_LOOKUP_ERROR'].includes(result.reason))
+        ) {
+            return res.status(202).json({
+                success: true,
+                queued: true,
+                dispatchStatus: 'QUEUED',
+                queuedDueAt: firstEntry.queuedDueAt || null,
+                message: firstEntry.reasonMessage || defaultQueuedMessage,
+                result
+            });
+        }
+
+        if (result.skipped === true || ['SKIPPED', 'BLOCKED'].includes(entryStatus)) {
+            const reasonCode = firstEntry.reason || result.reason || 'WHATSAPP_POLICY_BLOCKED';
+            const blockReason = firstEntry.reasonMessage || defaultBlockedMessage;
+            const statusCode = reasonCode === 'QUIET_HOURS_EXCEPTION_DENIED' ? 403 : 422;
+            return res.status(statusCode).json({
+                success: false,
+                code: reasonCode,
+                error: blockReason,
+                reason: blockReason,
+                result
+            });
+        }
+
+        return res.json(successPayload);
+    }
+
+    const normalizedStatus = String(result?.status || '').toUpperCase();
+    if (normalizedStatus === 'QUEUED') {
+        return res.status(202).json({
+            success: true,
+            queued: true,
+            dispatchStatus: 'QUEUED',
+            queuedDueAt: result?.queuedDueAt || null,
+            message: result?.message || defaultQueuedMessage,
+            ...(includeDataOnQueue ? { data: result } : { result }),
+            policyDecision: result?.policyDecision || result
+        });
+    }
+
+    if (result?.allowed === false || result?.blocked === true || ['SKIPPED', 'BLOCKED'].includes(normalizedStatus)) {
+        const reasonCode = result?.reasonCode || result?.reason || result?.policyDecision?.reasonCode || 'WHATSAPP_POLICY_BLOCKED';
+        const blockReason = result?.message || result?.reasonMessage || result?.errorMessage || result?.policyDecision?.reason || defaultBlockedMessage;
+        const statusCode = reasonCode === 'QUIET_HOURS_EXCEPTION_DENIED' ? 403 : 422;
+        return res.status(statusCode).json({
+            success: false,
+            code: reasonCode,
+            error: blockReason,
+            reason: blockReason,
+            policyDecision: result?.policyDecision || result
+        });
+    }
+
+    return res.json(successPayload);
+}
+
 /**
  * GET /api/admin/whatsapp/logs
  * Query paginated WhatsApp notification history for admin audit center (masked by default).
@@ -354,6 +436,8 @@ async function resendNotification(req, res) {
     try {
         const { id } = req.params;
         const force = Boolean(req.body?.force);
+        const quietHoursExceptionRequested = Boolean(req.body?.quietHoursExceptionRequested);
+        const confirmed = Boolean(req.body?.confirmed);
         const operatorReason = String(req.body?.operatorReason || req.body?.reason || '').trim();
         const isV2Resend = Boolean(req.originalUrl?.includes('/logs/') || req.path?.includes('/logs/'));
 
@@ -397,9 +481,17 @@ async function resendNotification(req, res) {
             return res.status(404).json({ error: 'Associated shipment not found' });
         }
 
+        const hasBypass = hasQuietHoursBypass(req);
+        const hasActorOrExceptionContext = Boolean(
+            req.user?.id || operatorReason || quietHoursExceptionRequested || confirmed || isV2Resend
+        );
         const actorMeta = {
             ...(operatorReason ? { operatorReason } : {}),
-            ...(req.user?.id ? { initiatedById: req.user.id, initiatedByName: req.user.name || req.user.email || null } : {})
+            ...(req.user?.id ? { actorId: req.user.id, actorName: req.user.name || req.user.email || null } : {}),
+            ...(quietHoursExceptionRequested ? { quietHoursExceptionRequested: true } : {}),
+            ...(hasBypass ? { hasQuietHoursBypassPermission: true } : {}),
+            ...(confirmed ? { confirmed: true } : {}),
+            ...(hasActorOrExceptionContext ? { isConfirmedResend: true, trigger: 'MANUAL_STAFF' } : {})
         };
 
         const role = String(existing.recipientRole || '').toLowerCase();
@@ -435,7 +527,11 @@ async function resendNotification(req, res) {
             });
         }
 
-        return res.json({ success: true, result });
+        return respondWithDispatchOutcome(res, result, {
+            successPayload: { success: true, result },
+            defaultBlockedMessage: 'Resend notification blocked by WhatsApp policy.',
+            defaultQueuedMessage: 'Resend notification queued for Kuwait quiet hours.'
+        });
     } catch (err) {
         logger.error(`[Admin WhatsApp Resend Error] ${sanitizeErrorMessage(err.message)}`);
         return res.status(500).json({ error: sanitizeErrorMessage(err.message) });
@@ -458,7 +554,10 @@ async function manualSendNotification(req, res) {
             templateName,
             customMessage,
             force = false,
-            operatorReason
+            operatorReason,
+            reason,
+            quietHoursExceptionRequested = false,
+            confirmed = false
         } = req.body || {};
 
         if (!shipmentId && !trackingNumber) {
@@ -482,15 +581,11 @@ async function manualSendNotification(req, res) {
             return res.status(403).json({ success: false, error: 'Permission denied' });
         }
 
-        const isQuiet = typeof whatsAppConfigService.isQuietHours === 'function'
-            ? await whatsAppConfigService.isQuietHours().catch(() => false)
-            : false;
-
-        const cleanReason = String(operatorReason || '').trim();
-        if ((isQuiet || force) && !cleanReason) {
+        const cleanReason = String(operatorReason || reason || '').trim();
+        if (force && !cleanReason) {
             return res.status(400).json({
                 success: false,
-                error: 'operatorReason is required for quiet-hours or forced manual dispatch'
+                error: 'operatorReason is required for forced manual dispatch'
             });
         }
 
@@ -516,9 +611,14 @@ async function manualSendNotification(req, res) {
             return res.status(400).json({ success: false, error: 'Recipient phone number is missing' });
         }
 
+        const hasBypass = hasQuietHoursBypass(req);
         const actorMeta = {
             ...(cleanReason ? { operatorReason: cleanReason } : {}),
-            ...(req.user?.id ? { initiatedById: req.user.id, initiatedByName: req.user.name || req.user.email || null } : {})
+            ...(req.user?.id ? { actorId: req.user.id, actorName: req.user.name || req.user.email || null } : {}),
+            quietHoursExceptionRequested: Boolean(quietHoursExceptionRequested),
+            hasQuietHoursBypassPermission: hasBypass,
+            confirmed: Boolean(confirmed),
+            trigger: 'MANUAL_STAFF'
         };
 
         if (effectiveRole === 'sender' && chatwootNotificationService.isShipmentConfirmationEvent(eventType)) {
@@ -535,7 +635,11 @@ async function manualSendNotification(req, res) {
                 force: Boolean(force),
                 ...actorMeta
             });
-            return res.json({ success: true, result });
+            return respondWithDispatchOutcome(res, result, {
+                successPayload: { success: true, result },
+                defaultBlockedMessage: 'Manual WhatsApp notification blocked by policy.',
+                defaultQueuedMessage: 'Manual WhatsApp notification queued for Kuwait quiet hours.'
+            });
         }
 
         const result = await whatsappService.sendNotification({
@@ -551,7 +655,11 @@ async function manualSendNotification(req, res) {
             ...actorMeta
         });
 
-        return res.json({ success: true, result });
+        return respondWithDispatchOutcome(res, result, {
+            successPayload: { success: true, result },
+            defaultBlockedMessage: 'Manual WhatsApp notification blocked by policy.',
+            defaultQueuedMessage: 'Manual WhatsApp notification queued for Kuwait quiet hours.'
+        });
     } catch (err) {
         logger.error(`[Admin Manual Send Error] ${sanitizeErrorMessage(err.message)}`);
         return handleServiceError(res, err, 'Failed to dispatch manual WhatsApp notification');
@@ -565,7 +673,20 @@ async function manualSendNotification(req, res) {
 async function sendShipmentWhatsApp(req, res) {
     try {
         const { trackingNumber } = req.params;
-        const { recipientRole, recipientPhone, recipientName, eventType, templateName, customMessage, force, operatorReason } = req.body;
+        const {
+            recipientRole,
+            recipientPhone,
+            recipientName,
+            eventType,
+            templateName,
+            customMessage,
+            force,
+            operatorReason,
+            reason,
+            quietHoursExceptionRequested = false,
+            confirmed = false,
+            isResend = false
+        } = req.body || {};
 
         const shipment = await prisma.shipment.findFirst({
             where: { trackingNumber }
@@ -608,10 +729,19 @@ async function sendShipmentWhatsApp(req, res) {
             return res.status(400).json({ error: 'Recipient phone number is missing' });
         }
 
-        const cleanReason = String(operatorReason || '').trim();
+        const cleanReason = String(operatorReason || reason || '').trim();
+        const hasBypass = hasQuietHoursBypass(req);
+        const hasActorOrExceptionContext = Boolean(
+            req.user?.id || cleanReason || quietHoursExceptionRequested || confirmed || isResend
+        );
         const actorMeta = {
             ...(cleanReason ? { operatorReason: cleanReason } : {}),
-            ...(req.user?.id ? { initiatedById: req.user.id, initiatedByName: req.user.name || req.user.email || null } : {})
+            ...(req.user?.id ? { actorId: req.user.id, actorName: req.user.name || req.user.email || null } : {}),
+            ...(quietHoursExceptionRequested ? { quietHoursExceptionRequested: true } : {}),
+            ...(hasBypass ? { hasQuietHoursBypassPermission: true } : {}),
+            ...(confirmed ? { confirmed: true } : {}),
+            ...(isResend ? { isConfirmedResend: true } : {}),
+            ...(hasActorOrExceptionContext ? { trigger: 'MANUAL_STAFF' } : {})
         };
 
         const requestedEvent = eventType || 'out_for_delivery';
@@ -626,7 +756,11 @@ async function sendShipmentWhatsApp(req, res) {
                 force: Boolean(force),
                 ...actorMeta
             });
-            return res.json({ success: true, result });
+            return respondWithDispatchOutcome(res, result, {
+                successPayload: { success: true, result },
+                defaultBlockedMessage: 'Shipment WhatsApp notification blocked by policy.',
+                defaultQueuedMessage: 'Shipment WhatsApp notification queued for Kuwait quiet hours.'
+            });
         }
 
         const result = await whatsappService.sendNotification({
@@ -642,7 +776,11 @@ async function sendShipmentWhatsApp(req, res) {
             ...actorMeta
         });
 
-        return res.json({ success: true, result });
+        return respondWithDispatchOutcome(res, result, {
+            successPayload: { success: true, result },
+            defaultBlockedMessage: 'Shipment WhatsApp notification blocked by policy.',
+            defaultQueuedMessage: 'Shipment WhatsApp notification queued for Kuwait quiet hours.'
+        });
     } catch (err) {
         logger.error(`[Shipment WhatsApp Send Error] ${sanitizeErrorMessage(err.message)}`);
         return res.status(500).json({ error: sanitizeErrorMessage(err.message) });
@@ -1299,7 +1437,18 @@ async function updateWhatsAppConfig(req, res) {
 async function sendManualPaymentLinkNotice(req, res) {
     try {
         const { trackingNumber } = req.params;
-        const { customPaymentUrl, paymentUrl, amount, recipientRole, recipientPhone, currency = 'KWD', operatorReason } = req.body || {};
+        const {
+            customPaymentUrl,
+            paymentUrl,
+            amount,
+            recipientRole,
+            recipientPhone,
+            currency = 'KWD',
+            operatorReason,
+            reason,
+            quietHoursExceptionRequested = false,
+            confirmed = false
+        } = req.body || {};
 
         const effectivePaymentUrl = customPaymentUrl || paymentUrl;
 
@@ -1353,6 +1502,8 @@ async function sendManualPaymentLinkNotice(req, res) {
 
         const role = (recipientRole === 'sender' || recipientRole === 'shipper') ? 'sender' : 'receiver';
         const finalAmount = effectiveAmount || Number(shipment.remainingBalance || shipment.price || 0).toFixed(3);
+        const cleanOperatorReason = String(operatorReason || reason || '').trim() || null;
+        const hasBypass = hasQuietHoursBypass(req);
 
         const result = await whatsappService.sendPaymentLinkNotification({
             shipment,
@@ -1361,14 +1512,23 @@ async function sendManualPaymentLinkNotice(req, res) {
             paymentLink: trimmedUrl,
             amount: finalAmount,
             currency: shipment.currency || currency,
-            ...(operatorReason ? { operatorReason: String(operatorReason).trim() } : {}),
-            ...(req.user?.id ? { initiatedById: req.user.id, initiatedByName: req.user.name || req.user.email || null } : {})
+            ...(cleanOperatorReason ? { operatorReason: cleanOperatorReason } : {}),
+            quietHoursExceptionRequested: Boolean(quietHoursExceptionRequested),
+            hasQuietHoursBypassPermission: hasBypass,
+            confirmed: Boolean(confirmed),
+            trigger: 'MANUAL_STAFF',
+            ...(req.user?.id ? { actorId: req.user.id, actorName: req.user.name || req.user.email || null } : {})
         });
 
-        return res.json({
-            success: true,
-            message: 'Payment link notification dispatched',
-            data: result
+        return respondWithDispatchOutcome(res, result, {
+            successPayload: {
+                success: true,
+                message: 'Payment link notification dispatched',
+                data: result
+            },
+            defaultBlockedMessage: 'Payment link notification blocked by WhatsApp policy.',
+            defaultQueuedMessage: 'Payment link notification queued for Kuwait quiet hours.',
+            includeDataOnQueue: true
         });
     } catch (err) {
         logger.error(`[sendManualPaymentLinkNotice Error] ${sanitizeErrorMessage(err.message)}`);

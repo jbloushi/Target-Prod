@@ -995,27 +995,27 @@ exports.requestLocation = async (req, res) => {
         });
 
         const normalizedStatus = String(sendResult?.status || '').toUpperCase();
+        if (normalizedStatus === 'QUEUED') {
+            return res.status(202).json({
+                success: true,
+                queued: true,
+                message: sendResult?.reason || sendResult?.message || 'Location request queued for Kuwait quiet hours.',
+                dispatchStatus: 'QUEUED',
+                queuedDueAt: sendResult?.queuedDueAt || null,
+                locationToken: shipment.locationToken,
+                policyDecision: sendResult?.policyDecision || sendResult
+            });
+        }
+
         if (sendResult?.allowed === false || sendResult?.blocked === true || ['SKIPPED', 'BLOCKED'].includes(normalizedStatus)) {
             const reasonCode = sendResult?.reasonCode || sendResult?.policyDecision?.reasonCode || 'WHATSAPP_POLICY_BLOCKED';
-            const blockReason = sendResult?.reason || sendResult?.errorMessage || sendResult?.policyDecision?.reason || 'Location request blocked by WhatsApp policy.';
+            const blockReason = sendResult?.reason || sendResult?.message || sendResult?.errorMessage || sendResult?.policyDecision?.reason || 'Location request blocked by WhatsApp policy.';
             const statusCode = reasonCode === 'QUIET_HOURS_EXCEPTION_DENIED' ? 403 : 422;
             return res.status(statusCode).json({
                 success: false,
                 code: reasonCode,
                 error: blockReason,
                 reason: blockReason,
-                policyDecision: sendResult?.policyDecision || sendResult
-            });
-        }
-
-        if (normalizedStatus === 'QUEUED') {
-            return res.status(202).json({
-                success: true,
-                queued: true,
-                message: sendResult?.reason || 'Location request queued for Kuwait quiet hours.',
-                dispatchStatus: 'QUEUED',
-                queuedDueAt: sendResult?.queuedDueAt || null,
-                locationToken: shipment.locationToken,
                 policyDecision: sendResult?.policyDecision || sendResult
             });
         }

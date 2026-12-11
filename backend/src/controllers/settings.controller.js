@@ -533,6 +533,8 @@ exports.previewWhatsAppPolicy = async (req, res) => {
         const {
             shipmentId = null,
             trackingNumber = null,
+            organizationId = null,
+            billingContext = null,
             eventType = 'shipment_created',
             recipientRole = 'sender',
             category = null,
@@ -544,6 +546,8 @@ exports.previewWhatsAppPolicy = async (req, res) => {
         const preview = await whatsappPolicyEngineService.previewEffectivePolicy({
             shipmentId,
             trackingNumber,
+            organizationId,
+            billingContext,
             eventType,
             recipientRole,
             category,

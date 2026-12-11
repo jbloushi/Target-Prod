@@ -17,6 +17,7 @@ const DEFAULT_STAFF_ACTIONS_POLICY = {
     payment_link: {
         enabled: true,
         recipientRole: 'sender',
+        allowedRoles: ['sender', 'receiver'],
         templateName: 'payment_request_v1',
         language: 'en_US',
         requiresReason: false,
@@ -1356,7 +1357,10 @@ class WhatsAppConfigService {
                 }
             });
             if (Array.isArray(rows)) {
-                matchingRows = rows;
+                matchingRows = rows.filter(r =>
+                    String(r?.eventType || '').trim() === cleanEvent &&
+                    aliases.includes(normalizeRecipientRole(r?.recipientRole))
+                );
             }
         } else {
             const requestedClean = String(recipientRole || '').trim().toLowerCase();

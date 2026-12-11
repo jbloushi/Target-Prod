@@ -448,4 +448,240 @@ describe('whatsappPolicyEngineService & config normalization', () => {
         expect(serialized).not.toContain('482910');
         expect(serialized).toContain('[REDACTED_OTP]');
     });
+
+    test('Organization lookup without phone field avoids POLICY_LOOKUP_ERROR for org-owned shipments and BILLING org lookup', async () => {
+        prisma.whatsAppConfig.findFirst.mockResolvedValue(makeConfig());
+        prisma.whatsAppEventRule.findMany.mockResolvedValue([
+            {
+                id: 'r-created-1',
+                category: 'SHIPMENT_LIFECYCLE',
+                eventType: 'shipment_created',
+                recipientRole: 'sender',
+                templateName: 'shipment_confirmation_2',
+                language: 'en_US',
+                enabled: true
+            }
+        ]);
+        prisma.organization.findUnique.mockImplementation(async ({ select }) => {
+            if (select && Object.prototype.hasOwnProperty.call(select, 'phone')) {
+                throw new Error("Unknown field `phone` for select statement on model `Organization`");
+            }
+            return {
+                id: 'org-1',
+                name: 'Org One',
+                billingContactName: 'Billing Lead',
+                billingWhatsappNumber: '+96590001122',
+                type: 'BUSINESS',
+                allowedCarriers: null,
+                markup: null
+            };
+        });
+
+        const orgShipment = makeShipment({ organization: undefined, organizationId: 'org-1' });
+        const shipRes = await whatsappPolicyEngineService.evaluatePolicy({
+            shipment: orgShipment,
+            eventType: 'shipment_created',
+            recipientRole: 'sender',
+            now: new Date('2026-12-08T09:00:00Z')
+        });
+        expect(shipRes.allowed).toBe(true);
+        expect(shipRes.reasonCode).not.toBe('POLICY_LOOKUP_ERROR');
+
+        const billingRes = await whatsappPolicyEngineService.evaluatePolicy({
+            category: 'BILLING',
+            eventType: 'account_statement',
+            recipientRole: 'billing',
+            organizationId: 'org-1',
+            templateName: 'account_statement_v1',
+            billingContext: {
+                period: '12 Dec 2026',
+                amount: '15.000 KWD'
+            },
+            now: new Date('2026-12-08T09:00:00Z')
+        });
+        expect(billingRes.allowed).toBe(true);
+        expect(billingRes.deliveryRecipient.phoneMasked).toBe('****1122');
+    });
+
+    test('STAFF_ACTION manual_payment_request is allowed when enabled even while SHIPMENT_LIFECYCLE payment_link_ready is disabled, and blocked when manual_payment_request is disabled', async () => {
+        const lifecycleDisabledRule = {
+            id: 'r-lc-pay',
+            category: 'SHIPMENT_LIFECYCLE',
+            eventType: 'payment_link_ready',
+            recipientRole: 'sender',
+            templateName: 'payment_request_v1',
+            language: 'en_US',
+            enabled: false
+        };
+        const staffEnabledRule = {
+            id: 'r-staff-pay',
+            category: 'STAFF_ACTION',
+            eventType: 'manual_payment_request',
+            recipientRole: 'sender',
+            templateName: 'payment_request_v1',
+            language: 'en_US',
+            enabled: true
+        };
+
+        prisma.whatsAppConfig.findFirst.mockResolvedValue(makeConfig({
+            staffActionsPolicy: {
+                manual_payment_request: { enabled: true },
+                payment_link: {
+                    enabled: true,
+                    recipientRole: 'sender',
+                    allowedRoles: ['sender', 'receiver'],
+                    templateName: 'payment_request_v1',
+                    language: 'en_US'
+                }
+            }
+        }));
+        prisma.whatsAppEventRule.findMany.mockResolvedValue([lifecycleDisabledRule, staffEnabledRule]);
+
+        const daytime = new Date('2026-12-08T09:00:00Z'); // 12:00 Asia/Kuwait
+
+        // Automatic SHIPMENT_LIFECYCLE payment_link_ready remains blocked (even with force=true)
+        const autoLifecycle = await whatsappPolicyEngineService.evaluatePolicy({
+            shipment: makeShipment(),
+            eventType: 'payment_link_ready',
+            recipientRole: 'sender',
+            force: true,
+            now: daytime
+        });
+        expect(autoLifecycle.allowed).toBe(false);
+        expect(autoLifecycle.outcome).toBe('BLOCK_DISABLED');
+
+        // Manual STAFF_ACTION payment_link_ready (manual_payment_request) is ALLOWED for sender and receiver
+        const manualSender = await whatsappPolicyEngineService.evaluatePolicy({
+            category: 'STAFF_ACTION',
+            eventType: 'payment_link_ready',
+            messageAction: 'manual_payment_request',
+            shipment: makeShipment(),
+            recipientRole: 'sender',
+            templateName: 'payment_request_v1',
+            customMessage: { paymentLink: 'https://pay.ottu.com/sess/1', amount: '25.500 KWD' },
+            now: daytime
+        });
+        expect(manualSender.allowed).toBe(true);
+        expect(manualSender.outcome).toBe('ALLOW');
+
+        const manualReceiver = await whatsappPolicyEngineService.evaluatePolicy({
+            category: 'STAFF_ACTION',
+            eventType: 'payment_link_ready',
+            messageAction: 'manual_payment_request',
+            shipment: makeShipment(),
+            recipientRole: 'receiver',
+            templateName: 'payment_request_v1',
+            customMessage: { paymentLink: 'https://pay.ottu.com/sess/2', amount: '25.500 KWD' },
+            now: daytime
+        });
+        expect(manualReceiver.allowed).toBe(true);
+        expect(manualReceiver.outcome).toBe('ALLOW');
+
+        // Blocked if staffActionsPolicy.manual_payment_request is disabled
+        prisma.whatsAppConfig.findFirst.mockResolvedValue(makeConfig({
+            staffActionsPolicy: {
+                manual_payment_request: { enabled: false },
+                payment_link: { enabled: true, allowedRoles: ['sender', 'receiver'] }
+            }
+        }));
+        const disabledStaffPolicy = await whatsappPolicyEngineService.evaluatePolicy({
+            category: 'STAFF_ACTION',
+            eventType: 'payment_link_ready',
+            messageAction: 'manual_payment_request',
+            shipment: makeShipment(),
+            recipientRole: 'sender',
+            force: true,
+            now: daytime
+        });
+        expect(disabledStaffPolicy.allowed).toBe(false);
+        expect(disabledStaffPolicy.outcome).toBe('BLOCK_DISABLED');
+    });
+
+    test('quiet-hours exception bypass works across STAFF_ACTION, BILLING, SUPPORT, and manual SHIPMENT_LIFECYCLE with role/reason/confirmation gates', async () => {
+        prisma.whatsAppConfig.findFirst.mockResolvedValue(makeConfig({
+            staffActionsPolicy: {
+                quiet_hours_exception: { enabled: true, requiresPermission: true, requiresReason: true, requiresConfirmation: true },
+                payment_link: { enabled: true, allowedRoles: ['sender', 'receiver'], templateName: 'payment_request_v1' }
+            }
+        }));
+        prisma.whatsAppEventRule.findMany.mockResolvedValue([
+            {
+                id: 'r-created',
+                category: 'SHIPMENT_LIFECYCLE',
+                eventType: 'shipment_created',
+                recipientRole: 'sender',
+                templateName: 'shipment_confirmation_2',
+                language: 'en_US',
+                enabled: true
+            },
+            {
+                id: 'r-pay',
+                category: 'STAFF_ACTION',
+                eventType: 'manual_payment_request',
+                recipientRole: 'sender',
+                templateName: 'payment_request_v1',
+                language: 'en_US',
+                enabled: true
+            }
+        ]);
+
+        const quietTime = new Date('2026-12-08T20:30:00Z'); // 23:30 Asia/Kuwait
+
+        // BILLING quiet-hours bypass authorized vs unauthorized
+        const billingDenied = await whatsappPolicyEngineService.evaluatePolicy({
+            category: 'BILLING',
+            eventType: 'billing_invoice',
+            templateName: 'invoice_notification_v1',
+            recipientRole: 'billing_contact',
+            recipientPhone: '+96590000001',
+            billingContext: {
+                organizationName: 'Org One',
+                invoiceNumber: 'INV-1',
+                amount: '20.000 KWD'
+            },
+            quietHoursExceptionRequested: true,
+            hasQuietHoursBypassPermission: false,
+            operatorReason: 'Urgent invoice',
+            confirmed: true,
+            now: quietTime
+        });
+        expect(billingDenied.allowed).toBe(false);
+        expect(billingDenied.reasonCode).toBe('QUIET_HOURS_EXCEPTION_DENIED');
+
+        const billingAllowed = await whatsappPolicyEngineService.evaluatePolicy({
+            category: 'BILLING',
+            eventType: 'billing_invoice',
+            templateName: 'invoice_notification_v1',
+            recipientRole: 'billing_contact',
+            recipientPhone: '+96590000001',
+            billingContext: {
+                organizationName: 'Org One',
+                invoiceNumber: 'INV-1',
+                amount: '20.000 KWD'
+            },
+            quietHoursExceptionRequested: true,
+            hasQuietHoursBypassPermission: true,
+            operatorReason: 'Urgent invoice requested by client',
+            confirmed: true,
+            now: quietTime
+        });
+        expect(billingAllowed.allowed).toBe(true);
+        expect(billingAllowed.quietHours.bypassed).toBe(true);
+
+        // Manual SHIPMENT_LIFECYCLE bypass authorized vs automatic trigger without exception
+        const manualLifecycleAllowed = await whatsappPolicyEngineService.evaluatePolicy({
+            category: 'SHIPMENT_LIFECYCLE',
+            eventType: 'shipment_created',
+            shipment: makeShipment(),
+            recipientRole: 'sender',
+            quietHoursExceptionRequested: true,
+            hasQuietHoursBypassPermission: true,
+            operatorReason: 'Customer requested immediate dispatch confirmation',
+            confirmed: true,
+            trigger: 'MANUAL_STAFF',
+            now: quietTime
+        });
+        expect(manualLifecycleAllowed.allowed).toBe(true);
+        expect(manualLifecycleAllowed.quietHours.bypassed).toBe(true);
+    });
 });

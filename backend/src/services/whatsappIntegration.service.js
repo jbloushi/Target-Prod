@@ -771,10 +771,12 @@ class WhatsAppIntegrationService {
         };
         const ruleEvent = EVENT_ALIASES[String(rawRuleEvent).toLowerCase()] || rawRuleEvent;
 
+        const customObj = (customMessage && typeof customMessage === 'object') ? customMessage : {};
         const policyDecision = preEvaluatedPolicy || await whatsappPolicyEngine.evaluatePolicy({
             shipment,
             shipmentId: shipment?.id || null,
             trackingNumber: shipment?.trackingNumber || null,
+            organizationId: shipment?.organizationId || null,
             eventType: ruleEvent,
             recipientRole: role,
             recipientPhone: recipientPhone || null,
@@ -794,6 +796,9 @@ class WhatsAppIntegrationService {
             actorName: actorName || null,
             trigger: trigger || (existingLogId ? 'QUEUED_DRAIN' : 'AUTOMATIC'),
             provider: optionsProvider || null,
+            paymentLink: customObj.paymentLink || null,
+            locationUrl: customObj.locationUrl || null,
+            amount: customObj.amount ?? null,
             customMessage: customMessage || null,
             force: Boolean(force)
         });
@@ -801,8 +806,11 @@ class WhatsAppIntegrationService {
         if (!policyDecision.allowed) {
             const isDeferred = policyDecision.outcome === 'DEFER_QUIET_HOURS' || policyDecision.outcome === 'DEFER_LOOKUP_ERROR';
             return {
+                allowed: false,
                 status: isDeferred ? 'QUEUED' : 'SKIPPED',
                 reason: policyDecision.reasonCode,
+                reasonCode: policyDecision.reasonCode,
+                policyDecision,
                 logId: policyDecision.logId || null,
                 decisionId: policyDecision.decisionId || null,
                 alreadySent: policyDecision.outcome === 'BLOCK_DUPLICATE',
@@ -1658,7 +1666,22 @@ class WhatsAppIntegrationService {
     /**
      * Send Account Statement summary via WhatsApp using approved template 'account_statement_v1'
      */
-    async sendStatementNotification({ organization, recipientPhone, recipientName = null, summary = {}, currency = 'KWD', templateName = null, customDate = null, actorId = null, actorName = null, operatorReason = null }) {
+    async sendStatementNotification({
+        organization,
+        recipientPhone,
+        recipientName = null,
+        summary = {},
+        currency = 'KWD',
+        templateName = null,
+        customDate = null,
+        actorId = null,
+        actorName = null,
+        operatorReason = null,
+        confirmed = false,
+        quietHoursExceptionRequested = false,
+        hasQuietHoursBypassPermission = false,
+        trigger = 'MANUAL'
+    }) {
         const rawPhone = recipientPhone || organization?.billingWhatsappNumber || organization?.members?.[0]?.phone;
         const normalizedTarget = normalizePhone(rawPhone, '965');
         const phone = resolveRecipientPhone(rawPhone, '965');
@@ -1680,26 +1703,36 @@ class WhatsAppIntegrationService {
             recipientPhone: rawPhone,
             recipientName: contactName,
             organization,
+            organizationId: organization?.id || null,
             templateName: chosenTemplate,
             billingContext: {
                 phone: rawPhone,
                 contactName,
+                organizationName: orgName,
                 orgName,
+                period: today,
+                amount: `${netBal} ${cur}`,
                 netBalance: netBal,
                 currency: cur,
                 asOfDate: today
             },
             operatorReason,
+            confirmed: confirmed === true,
+            quietHoursExceptionRequested: quietHoursExceptionRequested === true,
+            hasQuietHoursBypassPermission: hasQuietHoursBypassPermission === true,
             actorId,
             actorName,
-            trigger: 'MANUAL'
+            trigger: trigger || 'MANUAL'
         });
 
         if (!policyDecision.allowed) {
             const isDeferred = policyDecision.outcome === 'DEFER_QUIET_HOURS' || policyDecision.outcome === 'DEFER_LOOKUP_ERROR';
             return {
+                allowed: false,
                 status: isDeferred ? 'QUEUED' : 'SKIPPED',
                 reason: policyDecision.reasonCode,
+                reasonCode: policyDecision.reasonCode,
+                policyDecision,
                 logId: policyDecision.logId || null,
                 decisionId: policyDecision.decisionId || null,
                 queuedDueAt: policyDecision.queuedDueAt || null,
@@ -1769,7 +1802,20 @@ www.target-kw.com | +965 6965 6563`;
     /**
      * Send Invoice notification via WhatsApp using approved template 'invoice_notification_v1'
      */
-    async sendInvoiceNotification({ invoice, organization, recipientPhone, recipientName = null, templateName = null, actorId = null, actorName = null, operatorReason = null }) {
+    async sendInvoiceNotification({
+        invoice,
+        organization,
+        recipientPhone,
+        recipientName = null,
+        templateName = null,
+        actorId = null,
+        actorName = null,
+        operatorReason = null,
+        confirmed = false,
+        quietHoursExceptionRequested = false,
+        hasQuietHoursBypassPermission = false,
+        trigger = 'MANUAL'
+    }) {
         const rawPhone = recipientPhone || organization?.billingWhatsappNumber || organization?.members?.[0]?.phone;
         const normalizedTarget = normalizePhone(rawPhone, '965');
         const phone = resolveRecipientPhone(rawPhone, '965');
@@ -1792,26 +1838,36 @@ www.target-kw.com | +965 6965 6563`;
             recipientPhone: rawPhone,
             recipientName: contactName,
             organization,
+            organizationId: organization?.id || null,
+            invoiceId: invoice?.id || null,
             templateName: chosenTemplate,
             billingContext: {
                 phone: rawPhone,
                 contactName,
+                organizationName: orgName,
                 orgName,
                 invoiceNumber: invNum,
+                amount: `${total} ${cur}`,
                 totalAmount: `${total} ${cur}`,
                 dueDate
             },
             operatorReason,
+            confirmed: confirmed === true,
+            quietHoursExceptionRequested: quietHoursExceptionRequested === true,
+            hasQuietHoursBypassPermission: hasQuietHoursBypassPermission === true,
             actorId,
             actorName,
-            trigger: 'MANUAL'
+            trigger: trigger || 'MANUAL'
         });
 
         if (!policyDecision.allowed) {
             const isDeferred = policyDecision.outcome === 'DEFER_QUIET_HOURS' || policyDecision.outcome === 'DEFER_LOOKUP_ERROR';
             return {
+                allowed: false,
                 status: isDeferred ? 'QUEUED' : 'SKIPPED',
                 reason: policyDecision.reasonCode,
+                reasonCode: policyDecision.reasonCode,
+                policyDecision,
                 logId: policyDecision.logId || null,
                 decisionId: policyDecision.decisionId || null,
                 queuedDueAt: policyDecision.queuedDueAt || null,
@@ -2291,7 +2347,8 @@ www.target-kw.com | +965 6965 6563`;
         actorName = null,
         confirmed = false,
         quietHoursExceptionRequested = false,
-        hasQuietHoursBypassPermission = false
+        hasQuietHoursBypassPermission = false,
+        trigger = 'MANUAL_STAFF'
     }) {
         const formattedAmount = `${Number(amount || 0).toFixed(3)} ${currency}`;
         return await this.sendNotification({
@@ -2309,7 +2366,7 @@ www.target-kw.com | +965 6965 6563`;
             confirmed,
             quietHoursExceptionRequested,
             hasQuietHoursBypassPermission,
-            trigger: 'MANUAL',
+            trigger: trigger || 'MANUAL_STAFF',
             customMessage: {
                 paymentLink,
                 amount: formattedAmount

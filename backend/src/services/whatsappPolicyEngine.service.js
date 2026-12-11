@@ -15,6 +15,7 @@ const KNOWN_COUNTRY_CODES = ['965', '966', '971', '974', '973', '968', '20'];
 const STAFF_ACTION_EVENT_TO_POLICY_KEY = {
     manual_payment_request: 'payment_link',
     payment_link: 'payment_link',
+    payment_request: 'payment_link',
     location_request: 'location_request',
     manual_location_request: 'location_request',
     return_portal: 'return_link',
@@ -22,9 +23,18 @@ const STAFF_ACTION_EVENT_TO_POLICY_KEY = {
     return_link: 'return_link',
     confirmed_resend: 'confirmed_resend',
     resend: 'confirmed_resend',
+    resend_update: 'confirmed_resend',
     customer_engagement: 'customer_engagement',
     reopen_session: 'customer_engagement',
     customer_inquiry: 'customer_engagement'
+};
+
+const STAFF_POLICY_KEY_TO_RULE_EVENT = {
+    payment_link: 'manual_payment_request',
+    location_request: 'location_request',
+    return_link: 'return_portal',
+    confirmed_resend: 'confirmed_resend',
+    customer_engagement: 'customer_engagement'
 };
 
 const OTP_EVENTS = new Set([
@@ -175,7 +185,7 @@ function resolveShipmentParties(shipment) {
 
     const shipperCountryCode = origin.phoneCountryCode || docs.senderPhoneCountryCode || '965';
     const shipperPhone = normalizeE164Phone(
-        origin.phone || docs.senderPhone || shipment.shipperPhone || shipment.organization?.phone || shipment.user?.phone || shipment.customer?.phone || null,
+        origin.phone || docs.senderPhone || shipment.shipperPhone || shipment.organization?.billingWhatsappNumber || shipment.organization?.phone || shipment.user?.phone || shipment.customer?.phone || null,
         shipperCountryCode
     );
 
@@ -237,7 +247,7 @@ function inferMessageCategory(ctx) {
  * Delivery recipient (`recipient.*`), shipper party (`shipper.*`), and receiver party (`receiver.*`)
  * are strictly isolated.
  */
-function buildSemanticSourceMap({ shipment, parties, deliveryRecipient, ctx, now }) {
+function buildSemanticSourceMap({ shipment, org = null, parties, deliveryRecipient, ctx, now }) {
     const baseUrl = String(config.publicTrackingBaseUrl || config.frontendUrl || 'https://target-kw.com').replace(/\/+$/, '');
     const trackingNumber = String(shipment?.trackingNumber || ctx.trackingNumber || '').trim();
     const carrierCode = String(shipment?.carrierCode || 'DGR').trim();
@@ -247,10 +257,23 @@ function buildSemanticSourceMap({ shipment, parties, deliveryRecipient, ctx, now
     const route = [originLabel, destLabel].filter(Boolean).join(' → ') || (destLabel ? `Kuwait → ${destLabel}` : '');
 
     const currency = shipment?.currency || ctx.currency || 'KWD';
-    const rawDue = ctx.amount !== undefined && ctx.amount !== null
-        ? Number(ctx.amount)
-        : Number(shipment?.remainingBalance ?? shipment?.price ?? 0);
-    const amountDue = Number.isFinite(rawDue) ? `${rawDue.toFixed(3)} ${currency}` : '';
+    const customMsg = (ctx.customMessage && typeof ctx.customMessage === 'object') ? ctx.customMessage : {};
+    const effectivePaymentLink = ctx.paymentLink || customMsg.paymentLink || null;
+    const effectiveLocationUrl = ctx.locationUrl || customMsg.locationUrl || null;
+    const rawAmountInput = ctx.amount ?? customMsg.amount;
+    let amountDue = '';
+    if (rawAmountInput !== undefined && rawAmountInput !== null && String(rawAmountInput).trim() !== '') {
+        const numericDue = Number(rawAmountInput);
+        if (Number.isFinite(numericDue)) {
+            amountDue = `${numericDue.toFixed(3)} ${currency}`;
+        } else {
+            const trimmedAmt = String(rawAmountInput).trim();
+            amountDue = Number.isFinite(parseFloat(trimmedAmt)) ? trimmedAmt : '';
+        }
+    } else {
+        const fallbackDue = Number(shipment?.remainingBalance ?? shipment?.price ?? 0);
+        amountDue = Number.isFinite(fallbackDue) ? `${fallbackDue.toFixed(3)} ${currency}` : '';
+    }
 
     const rawSettled = ctx.amountSettled !== undefined && ctx.amountSettled !== null
         ? Number(ctx.amountSettled)
@@ -272,7 +295,7 @@ function buildSemanticSourceMap({ shipment, parties, deliveryRecipient, ctx, now
         'shipment.status': String(shipment?.status || ctx.eventType || '').replace(/_/g, ' '),
         'shipment.updatedAt': formatDateEnGb(shipment?.updatedAt || now, true),
         'shipment.publicTrackingLink': trackingNumber ? `${baseUrl}/track/${encodeURIComponent(trackingNumber)}` : '',
-        'shipment.publicPaymentLink': ctx.paymentLink || (trackingNumber ? `${baseUrl}/pay/${encodeURIComponent(trackingNumber)}` : ''),
+        'shipment.publicPaymentLink': effectivePaymentLink || (trackingNumber ? `${baseUrl}/pay/${encodeURIComponent(trackingNumber)}` : ''),
         'shipment.amountDue': amountDue,
         'shipment.amountSettled': amountSettled,
         'shipment.paymentReference': String(ctx.paymentReference || trackingNumber || ''),
@@ -300,7 +323,7 @@ function buildSemanticSourceMap({ shipment, parties, deliveryRecipient, ctx, now
         'shipment.handoverTimestamp': formatDateEnGb(now, true),
         'shipment.handedTo': String(ctx.handedTo || parties.shipper.name || 'Origin'),
         'shipment.returnValidityWindow': String(ctx.returnValidityWindow || '7 days'),
-        'shipment.locationUrl': String(ctx.locationUrl || (trackingNumber ? `${baseUrl}/location/${encodeURIComponent(trackingNumber)}` : '')),
+        'shipment.locationUrl': String(effectiveLocationUrl || (trackingNumber ? `${baseUrl}/location/${encodeURIComponent(trackingNumber)}` : '')),
 
         'shipper.name': parties.shipper.name,
         'shipper.phone': parties.shipper.phone ? parties.shipper.phone.replace(/\D/g, '') : '',
@@ -314,11 +337,17 @@ function buildSemanticSourceMap({ shipment, parties, deliveryRecipient, ctx, now
 
         'support.teamName': String(ctx.supportTeam || ctx.actorName || 'Customer Support'),
 
-        'billing.contactName': String(billing.contactName || deliveryRecipient.name || 'Billing Contact'),
-        'billing.organizationName': String(billing.organizationName || shipment?.organization?.name || deliveryRecipient.name || ''),
+        'billing.contactName': String(billing.contactName || org?.billingContactName || deliveryRecipient.name || 'Billing Contact'),
+        'billing.organizationName': String(billing.organizationName || billing.orgName || org?.name || shipment?.organization?.name || deliveryRecipient.name || ''),
         'billing.invoiceNumber': String(billing.invoiceNumber || ctx.invoiceNumber || ''),
-        'billing.period': String(billing.period || ''),
-        'billing.amount': String(billing.amount || ctx.amount || ''),
+        'billing.period': String(billing.period || billing.asOfDate || ''),
+        'billing.amount': String(
+            billing.amount ||
+            billing.totalAmount ||
+            (billing.netBalance !== undefined && billing.netBalance !== null ? `${billing.netBalance} ${billing.currency || currency}` : '') ||
+            ctx.amount ||
+            ''
+        ),
         'billing.documentUrl': String(billing.documentUrl || ''),
 
         'auth.otpCode': ctx.otp !== undefined && ctx.otp !== null ? String(ctx.otp).trim() : ''
@@ -541,6 +570,14 @@ class WhatsAppPolicyEngineService {
         const category = inferMessageCategory(ctx);
         const eventType = String(ctx.eventType || ctx.messageAction || 'unknown').trim();
         const normalizedRole = whatsAppConfigService.normalizeRecipientRole(requestedRole) || requestedRole;
+        const staffActionKey = category === 'STAFF_ACTION'
+            ? (
+                STAFF_ACTION_EVENT_TO_POLICY_KEY[String(ctx.messageAction || '').trim().toLowerCase()] ||
+                STAFF_ACTION_EVENT_TO_POLICY_KEY[String(eventType || '').trim().toLowerCase()] ||
+                null
+            )
+            : null;
+        const canonicalStaffRuleEvent = staffActionKey ? (STAFF_POLICY_KEY_TO_RULE_EVENT[staffActionKey] || null) : null;
 
         let appWaConfig;
         let effectiveRule = null;
@@ -564,17 +601,39 @@ class WhatsAppPolicyEngineService {
                 }
             }
 
-            if (!org && shipment?.organizationId && typeof prisma?.organization?.findUnique === 'function') {
+            const targetOrgId = shipment?.organizationId || ctx.organizationId || null;
+            if (!org && targetOrgId && typeof prisma?.organization?.findUnique === 'function') {
                 org = await prisma.organization.findUnique({
-                    where: { id: shipment.organizationId },
-                    select: { id: true, name: true, phone: true, type: true, allowedCarriers: true, markup: true }
+                    where: { id: targetOrgId },
+                    select: {
+                        id: true,
+                        name: true,
+                        billingContactName: true,
+                        billingWhatsappNumber: true,
+                        type: true,
+                        allowedCarriers: true,
+                        markup: true
+                    }
                 });
             }
 
-            if (category === 'SHIPMENT_LIFECYCLE' || category === 'STAFF_ACTION') {
-                effectiveRule = await whatsAppConfigService.getEffectiveRule(eventType, normalizedRole);
+            if (category === 'STAFF_ACTION') {
+                if (canonicalStaffRuleEvent) {
+                    effectiveRule = await whatsAppConfigService.getEffectiveRule(canonicalStaffRuleEvent, normalizedRole);
+                    if (!effectiveRule && eventType && eventType !== canonicalStaffRuleEvent) {
+                        const directRule = await whatsAppConfigService.getEffectiveRule(eventType, normalizedRole);
+                        if (directRule && String(directRule.category || '').trim().toUpperCase() !== 'SHIPMENT_LIFECYCLE') {
+                            effectiveRule = directRule;
+                        }
+                    }
+                } else {
+                    effectiveRule = await whatsAppConfigService.getEffectiveRule(eventType, normalizedRole);
+                    if (!effectiveRule && ctx.isConfirmedResend) {
+                        effectiveRule = await whatsAppConfigService.getEffectiveRule('confirmed_resend', normalizedRole);
+                    }
+                }
             } else {
-                // Optional override rule row in DB for OTP/BILLING/SUPPORT if admin configured one
+                // SHIPMENT_LIFECYCLE or optional override rule row in DB for OTP/BILLING/SUPPORT
                 effectiveRule = await whatsAppConfigService.getEffectiveRule(eventType, normalizedRole);
             }
         } catch (lookupErr) {
@@ -634,8 +693,8 @@ class WhatsAppPolicyEngineService {
             resolvedRecipientPhone = parties.receiver.phone;
             resolvedRecipientName = resolvedRecipientName || parties.receiver.name;
         } else if (category === 'BILLING') {
-            resolvedRecipientPhone = normalizeE164Phone(ctx.billingContext?.phone || org?.phone || null, '965');
-            resolvedRecipientName = resolvedRecipientName || ctx.billingContext?.contactName || org?.name || '';
+            resolvedRecipientPhone = normalizeE164Phone(ctx.billingContext?.phone || org?.billingWhatsappNumber || org?.phone || null, '965');
+            resolvedRecipientName = resolvedRecipientName || ctx.billingContext?.contactName || org?.billingContactName || org?.name || '';
         }
 
         if (!resolvedRecipientName) {
@@ -846,8 +905,20 @@ class WhatsAppPolicyEngineService {
             selectedTemplateName = selectedTemplateName || effectiveRule?.templateName || supportPolicy.inquiryTemplateName || 'customer_inquiry_start';
             selectedLanguage = selectedLanguage || effectiveRule?.language || supportPolicy.language || appWaConfig.defaultLanguage || 'en_US';
         } else if (category === 'STAFF_ACTION') {
-            const actionKey = STAFF_ACTION_EVENT_TO_POLICY_KEY[String(ctx.messageAction || eventType).toLowerCase()] || null;
-            const actionPolicy = actionKey ? appWaConfig.staffActionsPolicy?.[actionKey] : null;
+            const actionKey = staffActionKey
+                || STAFF_ACTION_EVENT_TO_POLICY_KEY[String(ctx.messageAction || eventType).toLowerCase()]
+                || (ctx.isConfirmedResend ? 'confirmed_resend' : null);
+            const primaryActionPolicy = actionKey ? appWaConfig.staffActionsPolicy?.[actionKey] : null;
+            const aliasActionPolicy = (canonicalStaffRuleEvent && canonicalStaffRuleEvent !== actionKey)
+                ? appWaConfig.staffActionsPolicy?.[canonicalStaffRuleEvent]
+                : null;
+            const actionPolicy = (aliasActionPolicy && primaryActionPolicy)
+                ? {
+                    ...primaryActionPolicy,
+                    ...aliasActionPolicy,
+                    enabled: primaryActionPolicy.enabled !== false && aliasActionPolicy.enabled !== false
+                }
+                : (aliasActionPolicy || primaryActionPolicy);
 
             if (!effectiveRule && !actionPolicy) {
                 return finishBlockOrDefer({
@@ -865,22 +936,36 @@ class WhatsAppPolicyEngineService {
                     decisionLabel: 'BLOCKED',
                     status: 'SKIPPED',
                     reasonCode: 'EVENT_RULE_DISABLED',
-                    reason: `Staff action rule '${eventType}' -> '${normalizedRole}' is disabled.`,
+                    reason: `Staff action rule '${effectiveRule.eventType || eventType}' -> '${normalizedRole}' is disabled.`,
                     extra: { legacyConflict: effectiveRule.legacyConflict || null }
                 });
             }
 
+            if (actionPolicy && actionPolicy.enabled === false) {
+                return finishBlockOrDefer({
+                    outcome: 'BLOCK_DISABLED',
+                    decisionLabel: 'BLOCKED',
+                    status: 'SKIPPED',
+                    reasonCode: 'EVENT_RULE_DISABLED',
+                    reason: `Staff action '${actionKey || canonicalStaffRuleEvent || eventType}' is disabled in WhatsApp settings.`
+                });
+            }
+
             if (!effectiveRule && actionPolicy) {
-                if (actionPolicy.enabled === false) {
-                    return finishBlockOrDefer({
-                        outcome: 'BLOCK_DISABLED',
-                        decisionLabel: 'BLOCKED',
-                        status: 'SKIPPED',
-                        reasonCode: 'EVENT_RULE_DISABLED',
-                        reason: `Staff action '${actionKey}' is disabled in WhatsApp settings.`
-                    });
-                }
-                if (actionPolicy.recipientRole && whatsAppConfigService.normalizeRecipientRole(actionPolicy.recipientRole) !== normalizedRole) {
+                if (Array.isArray(actionPolicy.allowedRoles) && actionPolicy.allowedRoles.length > 0) {
+                    const allowedNormalized = actionPolicy.allowedRoles
+                        .map(r => whatsAppConfigService.normalizeRecipientRole(r))
+                        .filter(Boolean);
+                    if (allowedNormalized.length > 0 && !allowedNormalized.includes(normalizedRole)) {
+                        return finishBlockOrDefer({
+                            outcome: 'BLOCK_DISABLED',
+                            decisionLabel: 'BLOCKED',
+                            status: 'SKIPPED',
+                            reasonCode: 'EVENT_RULE_DISABLED',
+                            reason: `Staff action '${actionKey}' is only enabled for recipient roles [${allowedNormalized.join(', ')}], not '${normalizedRole}'.`
+                        });
+                    }
+                } else if (actionPolicy.recipientRole && whatsAppConfigService.normalizeRecipientRole(actionPolicy.recipientRole) !== normalizedRole) {
                     return finishBlockOrDefer({
                         outcome: 'BLOCK_DISABLED',
                         decisionLabel: 'BLOCKED',
@@ -1016,6 +1101,7 @@ class WhatsAppPolicyEngineService {
 
             const sourceMap = buildSemanticSourceMap({
                 shipment,
+                org,
                 parties,
                 deliveryRecipient: {
                     normalizedRole,
@@ -1173,7 +1259,7 @@ class WhatsAppPolicyEngineService {
             } else if (category === 'SUPPORT' && isFreeTextSupportReply && appWaConfig.supportPolicy?.quietHoursAppliesToTemplates !== false) {
                 quietHoursBypassed = true;
                 quietHoursBypassReason = 'ACTIVE_24H_SUPPORT_CONVERSATION';
-            } else if (category === 'STAFF_ACTION' && (ctx.quietHoursExceptionRequested === true || ctx.bypassQuietHours === true)) {
+            } else if (category !== 'AUTH_OTP' && (ctx.quietHoursExceptionRequested === true || ctx.bypassQuietHours === true)) {
                 const exceptionPolicy = appWaConfig.staffActionsPolicy?.quiet_hours_exception || {};
                 const hasPerm = ctx.hasQuietHoursBypassPermission === true;
                 const cleanReason = String(ctx.operatorReason || ctx.reason || '').trim();
@@ -1374,6 +1460,8 @@ class WhatsAppPolicyEngineService {
         shipmentId = null,
         trackingNumber = null,
         shipment: providedShipment = null,
+        organizationId = null,
+        billingContext = null,
         eventType = 'shipment_created',
         recipientRole = 'sender',
         category = null,
@@ -1419,6 +1507,8 @@ class WhatsAppPolicyEngineService {
             shipment,
             shipmentId,
             trackingNumber,
+            organizationId,
+            billingContext,
             eventType,
             recipientRole,
             category: effectiveCategory,

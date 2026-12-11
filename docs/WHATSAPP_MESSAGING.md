@@ -166,6 +166,7 @@ Backend Jest suites (run from `backend/` via `node ./node_modules/jest/bin/jest.
 - `adminWhatsAppLogStatus.test.js`
 - `whatsappTemplateCatalogParity.test.js`
 - `whatsappRouter.test.js`
+- `whatsappPaymentQuietBypass.test.js`
 
 Frontend Vitest suites (run from `frontend/` via `npx vitest run`):
 - `src/utils/whatsappLogStatus.test.js`

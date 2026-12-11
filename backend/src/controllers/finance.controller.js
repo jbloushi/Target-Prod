@@ -1593,9 +1593,21 @@ exports.sendStatementNotification = async (req, res) => {
         });
 
         const normalizedStatus = String(result?.status || '').toUpperCase();
+        if (normalizedStatus === 'QUEUED') {
+            return res.status(202).json({
+                success: true,
+                queued: true,
+                message: result?.reason || result?.message || 'Account statement notification queued for Kuwait quiet hours.',
+                dispatchStatus: 'QUEUED',
+                queuedDueAt: result?.queuedDueAt || null,
+                policyDecision: result?.policyDecision || result,
+                data: result
+            });
+        }
+
         if (result?.allowed === false || result?.blocked === true || ['SKIPPED', 'BLOCKED'].includes(normalizedStatus)) {
             const reasonCode = result?.reasonCode || result?.policyDecision?.reasonCode || 'BILLING_POLICY_BLOCKED';
-            const blockReason = result?.reason || result?.errorMessage || result?.policyDecision?.reason || 'Account statement WhatsApp notification blocked by billing policy.';
+            const blockReason = result?.reason || result?.message || result?.errorMessage || result?.policyDecision?.reason || 'Account statement WhatsApp notification blocked by billing policy.';
             const statusCode = reasonCode === 'QUIET_HOURS_EXCEPTION_DENIED' ? 403 : 422;
             return res.status(statusCode).json({
                 success: false,
@@ -1603,18 +1615,6 @@ exports.sendStatementNotification = async (req, res) => {
                 error: blockReason,
                 reason: blockReason,
                 policyDecision: result?.policyDecision || result
-            });
-        }
-
-        if (normalizedStatus === 'QUEUED') {
-            return res.status(202).json({
-                success: true,
-                queued: true,
-                message: result?.reason || 'Account statement notification queued for Kuwait quiet hours.',
-                dispatchStatus: 'QUEUED',
-                queuedDueAt: result?.queuedDueAt || null,
-                policyDecision: result?.policyDecision || result,
-                data: result
             });
         }
 
@@ -1702,26 +1702,26 @@ exports.sendInvoiceWhatsApp = async (req, res) => {
         });
 
         const normalizedStatus = String(result?.status || '').toUpperCase();
+        if (normalizedStatus === 'QUEUED') {
+            return res.status(202).json({
+                success: true,
+                queued: true,
+                message: result?.reason || result?.message || `Invoice ${invoice.invoiceNumber} WhatsApp notification queued for Kuwait quiet hours.`,
+                dispatchStatus: 'QUEUED',
+                queuedDueAt: result?.queuedDueAt || null,
+                policyDecision: result?.policyDecision || result
+            });
+        }
+
         if (result?.allowed === false || result?.blocked === true || ['SKIPPED', 'BLOCKED'].includes(normalizedStatus)) {
             const reasonCode = result?.reasonCode || result?.policyDecision?.reasonCode || 'BILLING_POLICY_BLOCKED';
-            const blockReason = result?.reason || result?.errorMessage || result?.policyDecision?.reason || 'Invoice WhatsApp notification blocked by billing policy.';
+            const blockReason = result?.reason || result?.message || result?.errorMessage || result?.policyDecision?.reason || 'Invoice WhatsApp notification blocked by billing policy.';
             const statusCode = reasonCode === 'QUIET_HOURS_EXCEPTION_DENIED' ? 403 : 422;
             return res.status(statusCode).json({
                 success: false,
                 code: reasonCode,
                 error: blockReason,
                 reason: blockReason,
-                policyDecision: result?.policyDecision || result
-            });
-        }
-
-        if (normalizedStatus === 'QUEUED') {
-            return res.status(202).json({
-                success: true,
-                queued: true,
-                message: result?.reason || `Invoice ${invoice.invoiceNumber} WhatsApp notification queued for Kuwait quiet hours.`,
-                dispatchStatus: 'QUEUED',
-                queuedDueAt: result?.queuedDueAt || null,
                 policyDecision: result?.policyDecision || result
             });
         }
