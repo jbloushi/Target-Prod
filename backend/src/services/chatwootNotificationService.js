@@ -2193,7 +2193,6 @@ class ChatwootNotificationService {
                 dedupeKey: policyDecision.dedupeKey || null,
                 configVersion: policyDecision.configVersion || null,
                 ruleVersion: policyDecision.ruleVersion || null,
-                intendedProvider: 'CHATWOOT',
                 intendedSenderId: policyDecision.intendedSender?.senderId || cw.expectedSenderId || null,
                 intendedSenderPhone: policyDecision.intendedSender?.senderPhoneMasked || null,
                 intendedInboxId: cw.inboxId || policyDecision.intendedSender?.inboxId || null,

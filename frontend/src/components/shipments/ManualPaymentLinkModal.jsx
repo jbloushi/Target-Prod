@@ -18,7 +18,7 @@ export const ManualPaymentLinkModal = ({
     onSuccess,
     shipment,
     trackingNumber: propTrackingNumber,
-    defaultRole = 'consignee',
+    defaultRole = 'shipper',
     defaultAmount,
     canBypassQuietHours: canBypassProp
 }) => {
@@ -67,7 +67,7 @@ export const ManualPaymentLinkModal = ({
     useEffect(() => {
         if (isOpen) {
             setAmount(initialAmount);
-            setRecipientRole(defaultRole || 'consignee');
+            setRecipientRole(defaultRole || 'shipper');
             setUrlError('');
             setAmountError('');
             setErrorMessage('');

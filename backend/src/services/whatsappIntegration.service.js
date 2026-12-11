@@ -1010,7 +1010,6 @@ class WhatsAppIntegrationService {
             dedupeKey: policyDecision.dedupeKey || null,
             configVersion: policyDecision.configVersion || null,
             ruleVersion: policyDecision.ruleVersion || null,
-            intendedProvider: provider,
             intendedSenderId: intendedSenderObj.senderId,
             intendedSenderPhone: intendedSenderObj.senderPhone,
             intendedInboxId: intendedSenderObj.inboxId,

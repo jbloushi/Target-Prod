@@ -105,14 +105,14 @@ describe('ManualPaymentLinkModal Component', () => {
             />
         );
 
-        // Initially consignee
-        expect(screen.getAllByText('Ahmad Al-Consignee').length).toBeGreaterThanOrEqual(1);
-
-        // Switch to shipper
-        const roleSelect = screen.getByTestId('recipient-role-select');
-        fireEvent.change(roleSelect, { target: { value: 'shipper' } });
-
+        // Initially shipper
         expect(screen.getAllByText('Salem Al-Shipper').length).toBeGreaterThanOrEqual(1);
+
+        // Switch to consignee
+        const roleSelect = screen.getByTestId('recipient-role-select');
+        fireEvent.change(roleSelect, { target: { value: 'consignee' } });
+
+        expect(screen.getAllByText('Ahmad Al-Consignee').length).toBeGreaterThanOrEqual(1);
     });
 
     it('validates URL field and rejects non-HTTP/HTTPS URLs', async () => {
@@ -215,7 +215,7 @@ describe('ManualPaymentLinkModal Component', () => {
                 {
                     customPaymentUrl: 'https://target.ottu.com/checkout/tok_live_abc',
                     amount: '14.500',
-                    recipientRole: 'consignee',
+                    recipientRole: 'shipper',
                     confirmed: true
                 }
             );
@@ -394,7 +394,7 @@ describe('ManualPaymentLinkModal Component', () => {
                 {
                     customPaymentUrl: 'https://target.ottu.com/checkout/urgent_123',
                     amount: '14.500',
-                    recipientRole: 'consignee',
+                    recipientRole: 'shipper',
                     confirmed: true,
                     operatorReason: 'Customer requested immediate link',
                     quietHoursExceptionRequested: true
