@@ -235,13 +235,145 @@ function buildApprovedTemplateContent(templateName, context, templateParams) {
     ].join('\n');
 }
 
-function buildSyncedTemplatePayload(templateName, eventType, context, target, customMessage = null) {
+function countTemplatePlaceholders(text) {
+    if (!text || typeof text !== 'string') return 0;
+    const matches = text.match(/\{\{\s*(\d+)\s*\}\}/g);
+    if (!matches || matches.length === 0) return 0;
+    let maxIdx = 0;
+    for (const m of matches) {
+        const num = Number(m.replace(/[^\d]/g, ''));
+        if (Number.isFinite(num) && num > maxIdx) maxIdx = num;
+    }
+    return maxIdx;
+}
+
+function adaptTemplateParamsToInboxSchema(templateName, inboxTemplate, {
+    headerValue = null,
+    bodyValues = [],
+    defaultBodyCount = null,
+    buttonUrlValue = null,
+    includeDefaultButton = false,
+    defaultLanguage = 'en_US',
+    defaultCategory = 'UTILITY'
+}) {
+    const language = inboxTemplate?.language || defaultLanguage;
+    const category = inboxTemplate?.category || defaultCategory;
+    const components = Array.isArray(inboxTemplate?.components) ? inboxTemplate.components : null;
+
+    const processedParams = {};
+    let bodyCount = defaultBodyCount || bodyValues.length;
+
+    if (components) {
+        const headerComp = components.find((c) => String(c?.type || '').toUpperCase() === 'HEADER');
+        if (headerComp && String(headerComp.format || 'TEXT').toUpperCase() === 'TEXT' && countTemplatePlaceholders(headerComp.text) > 0 && headerValue) {
+            processedParams.header = { '1': String(headerValue) };
+        }
+
+        const bodyComp = components.find((c) => String(c?.type || '').toUpperCase() === 'BODY');
+        const schemaBodyCount = bodyComp ? countTemplatePlaceholders(bodyComp.text) : 0;
+        if (schemaBodyCount > 0) {
+            bodyCount = schemaBodyCount;
+        } else if (bodyComp) {
+            bodyCount = 0;
+        }
+
+        const buttonsComp = components.find((c) => String(c?.type || '').toUpperCase() === 'BUTTONS');
+        const dynamicButtons = [];
+        if (buttonsComp && Array.isArray(buttonsComp.buttons)) {
+            buttonsComp.buttons.forEach((btn) => {
+                if (String(btn?.type || '').toUpperCase() === 'URL' && typeof btn.url === 'string' && /\{\{\s*1\s*\}\}/.test(btn.url)) {
+                    const prefix = btn.url.split(/\{\{\s*1\s*\}\}/)[0] || '';
+                    let param = String(buttonUrlValue || '');
+                    if (prefix && param.startsWith(prefix)) {
+                        param = param.slice(prefix.length);
+                    }
+                    dynamicButtons.push({ type: 'url', parameter: param });
+                }
+            });
+        }
+        if (dynamicButtons.length > 0) {
+            processedParams.buttons = dynamicButtons;
+        }
+    } else {
+        if (headerValue) {
+            processedParams.header = { '1': String(headerValue) };
+        }
+        if (includeDefaultButton && buttonUrlValue) {
+            processedParams.buttons = [{ type: 'url', parameter: String(buttonUrlValue) }];
+        }
+    }
+
+    const finalBodyValues = [];
+    if (bodyCount > 0) {
+        const bodyObj = {};
+        for (let i = 0; i < bodyCount; i += 1) {
+            const val = bodyValues[i] !== undefined && bodyValues[i] !== null ? String(bodyValues[i]) : '';
+            bodyObj[String(i + 1)] = val;
+            finalBodyValues.push(val);
+        }
+        processedParams.body = bodyObj;
+    }
+
+    return {
+        name: templateName,
+        category,
+        language,
+        processed_params: processedParams,
+        parameters: finalBodyValues
+    };
+}
+
+function buildSyncedTemplatePayload(templateName, eventType, context, target, customMessage = null, inboxTemplate = null) {
     const routeLine = [context.origin, context.destination].filter(Boolean).join(' \u2192 ') || 'Kuwait City, KW \u2192 Destination';
     const estDelivery = context.estimatedDeliveryDisplay || 'Scheduled';
     const statusLabel = DEFAULT_EVENT_CONTENT[eventType] || context.currentStatus || eventType || 'Shipment Update';
     const updatedAt = context.currentStatusDatetimeDisplay || formatDisplayDate(new Date(), true);
     const trackingLink = context.publicTrackingLink || `https://target-kw.com/track/${context.trackingNumber}`;
     const displayTracking = String(context.trackingNumber || 'TRG-SHIPMENT');
+
+    if (templateName === 'payment_request_v1') {
+        const recipientName = target?.name || context.recipientName || 'Valued Customer';
+        const amountDue = customMessage?.amount || context.amountDue || '0.000 KWD';
+        const issueDate = context.shipmentDateDisplay || formatDisplayDate(context.currentStatusDatetime || new Date(), false) || formatDisplayDate(new Date(), false);
+        const paymentLink = customMessage?.paymentLink || context.publicPaymentLink || `https://target-kw.com/pay/${encodeURIComponent(displayTracking)}`;
+        return adaptTemplateParamsToInboxSchema('payment_request_v1', inboxTemplate, {
+            headerValue: displayTracking,
+            bodyValues: [recipientName, displayTracking, amountDue, issueDate, paymentLink],
+            defaultBodyCount: 4,
+            buttonUrlValue: paymentLink,
+            includeDefaultButton: true,
+            defaultLanguage: 'en_US',
+            defaultCategory: 'UTILITY'
+        });
+    }
+
+    if (templateName === 'location_request_v1') {
+        const recipientName = target?.name || context.recipientName || 'Valued Consignee';
+        const locationUrl = customMessage?.locationUrl || context.locationUrl || `${trackingLink}/location`;
+        return adaptTemplateParamsToInboxSchema('location_request_v1', inboxTemplate, {
+            headerValue: displayTracking,
+            bodyValues: [recipientName, displayTracking, locationUrl],
+            defaultBodyCount: 3,
+            buttonUrlValue: locationUrl,
+            includeDefaultButton: false,
+            defaultLanguage: 'en_US',
+            defaultCategory: 'UTILITY'
+        });
+    }
+
+    if (templateName === 'return_portal_v1') {
+        const recipientName = target?.name || context.recipientName || 'Valued Customer';
+        const returnUrl = customMessage?.returnUrl || context.returnUrl || `https://target-kw.com/returns/${encodeURIComponent(displayTracking)}`;
+        return adaptTemplateParamsToInboxSchema('return_portal_v1', inboxTemplate, {
+            headerValue: displayTracking,
+            bodyValues: [recipientName, displayTracking, returnUrl],
+            defaultBodyCount: 3,
+            buttonUrlValue: returnUrl,
+            includeDefaultButton: false,
+            defaultLanguage: 'en_US',
+            defaultCategory: 'UTILITY'
+        });
+    }
 
     if (templateName === 'shipment_confirmation_2') {
         const dateOnly = context.shipmentDateDisplay || formatDisplayDate(context.currentStatusDatetime || new Date(), false) || formatDisplayDate(new Date(), false);
@@ -1764,12 +1896,20 @@ class ChatwootNotificationService {
             }
         }
 
+        const matchedInboxTemplate = Array.isArray(syncedTemplates)
+            ? (syncedTemplates.find(t => t.name === effectiveTemplateName && String(t.language || '').toLowerCase() === 'en_us')
+                || syncedTemplates.find(t => t.name === effectiveTemplateName))
+            : null;
+
         if (
             effectiveTemplateName === 'new_shipment_created' ||
             effectiveTemplateName === 'shipment_confirmation_2' ||
-            effectiveTemplateName === 'shipment_tracking_quick'
+            effectiveTemplateName === 'shipment_tracking_quick' ||
+            effectiveTemplateName === 'payment_request_v1' ||
+            effectiveTemplateName === 'location_request_v1' ||
+            effectiveTemplateName === 'return_portal_v1'
         ) {
-            const syncedParams = buildSyncedTemplatePayload(effectiveTemplateName, eventType, context, target, customMessage);
+            const syncedParams = buildSyncedTemplatePayload(effectiveTemplateName, eventType, context, target, customMessage, matchedInboxTemplate);
             return {
                 templateName: syncedParams.name,
                 payload: {
