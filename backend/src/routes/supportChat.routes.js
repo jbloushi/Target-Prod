@@ -8,6 +8,9 @@ router.use(authController.protect);
 // Inbox threads, private notes and SSE are internal staff data.
 router.use(authController.restrictTo('admin', 'staff', 'manager', 'accounting'));
 
+// WhatsApp Approved Templates (Live synced from Chatwoot Inbox)
+router.get('/templates', supportChatController.getTemplates);
+
 // Conversations & Thread Operations
 router.get('/conversations', supportChatController.getConversations);
 router.get('/conversations/:id', supportChatController.getConversationById);

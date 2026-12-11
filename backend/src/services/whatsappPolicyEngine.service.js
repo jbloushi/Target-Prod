@@ -497,6 +497,301 @@ function resolveAndValidateTemplateVariables({ templateContract, rule, sourceMap
     };
 }
 
+function extractIndexedPlaceholders(text) {
+    if (!text || typeof text !== 'string') return [];
+    const indices = new Set();
+    const regex = /\{\{\s*(\d+)\s*\}\}/g;
+    let match;
+    while ((match = regex.exec(text)) !== null) {
+        const num = Number(match[1]);
+        if (Number.isFinite(num) && num > 0) indices.add(num);
+    }
+    return Array.from(indices).sort((a, b) => a - b);
+}
+
+function buildLiveTemplateContract(liveTpl) {
+    if (!liveTpl || !liveTpl.name) return null;
+    const components = Array.isArray(liveTpl.components) ? liveTpl.components : [];
+    const headerComp = components.find(c => String(c?.type || '').toUpperCase() === 'HEADER');
+    const bodyComp = components.find(c => String(c?.type || '').toUpperCase() === 'BODY');
+    const footerComp = components.find(c => String(c?.type || '').toUpperCase() === 'FOOTER');
+    const buttonsComp = components.find(c => String(c?.type || '').toUpperCase() === 'BUTTONS');
+
+    const headerText = typeof liveTpl.headerText === 'string'
+        ? liveTpl.headerText
+        : (headerComp && String(headerComp.format || 'TEXT').toUpperCase() === 'TEXT' ? (headerComp.text || null) : null);
+    const bodyText = typeof liveTpl.bodyText === 'string'
+        ? liveTpl.bodyText
+        : (bodyComp?.text || '');
+    const footerText = typeof liveTpl.footerText === 'string'
+        ? liveTpl.footerText
+        : (footerComp?.text || null);
+
+    const headerVariables = Array.isArray(liveTpl.headerFields)
+        ? liveTpl.headerFields.map(f => ({
+            index: Number(f.index),
+            key: f.key || `header_${f.index}`,
+            label: f.label || `Header {{${f.index}}}`,
+            required: true
+        }))
+        : extractIndexedPlaceholders(headerText).map(idx => ({
+            index: idx,
+            key: `header_${idx}`,
+            label: `Header {{${idx}}}`,
+            required: true
+        }));
+
+    const requiredVariables = Array.isArray(liveTpl.bodyFields)
+        ? liveTpl.bodyFields.map(f => ({
+            index: Number(f.index),
+            key: f.key || `body_${f.index}`,
+            label: f.label || `Body {{${f.index}}}`,
+            required: true
+        }))
+        : extractIndexedPlaceholders(bodyText).map(idx => ({
+            index: idx,
+            key: `body_${idx}`,
+            label: `Body {{${idx}}}`,
+            required: true
+        }));
+
+    const buttons = Array.isArray(liveTpl.buttonFields)
+        ? liveTpl.buttonFields.map(b => ({
+            index: Number(b.index || 1),
+            buttonIndex: Number(b.buttonIndex || 0),
+            type: 'URL',
+            subType: b.subType || 'url',
+            url: b.url || '{{1}}',
+            text: b.text || 'Open Link',
+            key: b.key || 'button_url'
+        }))
+        : (Array.isArray(buttonsComp?.buttons)
+            ? buttonsComp.buttons
+                .filter(btn => String(btn?.type || '').toUpperCase() === 'URL' && /\{\{\s*\d+\s*\}\}/.test(String(btn.url || '')))
+                .map((btn, idx) => ({
+                    index: 1,
+                    buttonIndex: idx,
+                    type: 'URL',
+                    subType: 'url',
+                    url: btn.url,
+                    text: btn.text || 'Open Link',
+                    key: `button_${idx + 1}`
+                }))
+            : []);
+
+    const lang = String(liveTpl.language || 'en_US');
+    return {
+        name: String(liveTpl.name),
+        status: String(liveTpl.status || 'APPROVED').toUpperCase(),
+        category: String(liveTpl.category || 'UTILITY').toUpperCase(),
+        languages: Array.isArray(liveTpl.languages) && liveTpl.languages.length > 0 ? liveTpl.languages : [lang],
+        headerVariables,
+        requiredVariables,
+        buttons,
+        headerText,
+        body: { [lang]: bodyText },
+        footerText,
+        isLiveInboxTemplate: true
+    };
+}
+
+function readSlotMapValue(slotSource, slotIndex) {
+    if (!slotSource) return '';
+    if (Array.isArray(slotSource)) {
+        const val = slotSource[slotIndex - 1];
+        return val !== undefined && val !== null ? String(val).trim() : '';
+    }
+    if (typeof slotSource === 'object') {
+        const val = slotSource[String(slotIndex)] ?? slotSource[slotIndex];
+        return val !== undefined && val !== null ? String(val).trim() : '';
+    }
+    return '';
+}
+
+function resolveSupportOperatorTemplateVariables({ templateContract, ctx, language }) {
+    const rawParams = ctx.templateParams;
+    const headerSlots = Array.isArray(templateContract.headerVariables) ? templateContract.headerVariables : [];
+    const bodySlots = Array.isArray(templateContract.requiredVariables) ? templateContract.requiredVariables : [];
+    const dynamicButtons = (templateContract.buttons || []).filter(btn =>
+        String(btn?.type || '').toUpperCase() === 'URL' && /\{\{\s*\d+\s*\}\}/.test(String(btn?.url || ''))
+    );
+
+    const isArrayParams = Array.isArray(rawParams);
+    const hasStructuredKeys = Boolean(
+        rawParams &&
+        typeof rawParams === 'object' &&
+        !isArrayParams &&
+        (rawParams.header !== undefined || rawParams.body !== undefined || rawParams.buttons !== undefined)
+    );
+
+    const headerMap = {};
+    const bodyMap = {};
+    const buttonValues = [];
+
+    if (isArrayParams) {
+        let cursor = 0;
+        if (templateContract.isLiveInboxTemplate || rawParams.length >= headerSlots.length + bodySlots.length) {
+            for (const hVar of headerSlots) {
+                headerMap[String(hVar.index)] = rawParams[cursor] !== undefined && rawParams[cursor] !== null
+                    ? String(rawParams[cursor]).trim()
+                    : '';
+                cursor += 1;
+            }
+            for (const bVar of bodySlots) {
+                bodyMap[String(bVar.index)] = rawParams[cursor] !== undefined && rawParams[cursor] !== null
+                    ? String(rawParams[cursor]).trim()
+                    : '';
+                cursor += 1;
+            }
+            for (let i = 0; i < dynamicButtons.length; i += 1) {
+                buttonValues.push(rawParams[cursor] !== undefined && rawParams[cursor] !== null ? String(rawParams[cursor]).trim() : '');
+                cursor += 1;
+            }
+        } else {
+            // Legacy flat array without live schema: validate non-empty provided entries
+            rawParams.forEach((val, idx) => {
+                bodyMap[String(idx + 1)] = val !== undefined && val !== null ? String(val).trim() : '';
+            });
+            if (rawParams.length === 0 && (headerSlots.length + bodySlots.length) > 0) {
+                return {
+                    valid: false,
+                    errorReason: `Missing required template variables for '${templateContract.name}'.`,
+                    missingVariables: ['templateParams'],
+                    headerResolved: [],
+                    bodyResolved: [],
+                    buttonResolved: []
+                };
+            }
+            const emptyIdx = rawParams.findIndex(val => val === null || val === undefined || String(val).trim() === '');
+            if (emptyIdx !== -1) {
+                return {
+                    valid: false,
+                    errorReason: `Empty template parameter at position ${emptyIdx + 1} for '${templateContract.name}'.`,
+                    missingVariables: [`param[${emptyIdx + 1}]`],
+                    headerResolved: [],
+                    bodyResolved: [],
+                    buttonResolved: []
+                };
+            }
+            const renderedPreview = redactOtpPayload(
+                templateContract.body?.[language] || templateContract.body?.en_US || Object.values(templateContract.body || {})[0] || ''
+            );
+            return {
+                valid: true,
+                missingVariables: [],
+                headerResolved: [],
+                bodyResolved: rawParams.map((val, idx) => ({
+                    index: idx + 1,
+                    key: `param_${idx + 1}`,
+                    source: 'operator',
+                    value: redactOtpPayload(redactSecrets(String(val).trim()))
+                })),
+                buttonResolved: [],
+                dispatchParameters: {
+                    header: [],
+                    body: rawParams.map(v => String(v ?? '').trim()),
+                    buttons: []
+                },
+                renderedPreview
+            };
+        }
+    } else if (rawParams && typeof rawParams === 'object') {
+        const hSource = ctx.headerParams || (hasStructuredKeys ? rawParams.header : null);
+        const bSource = hasStructuredKeys ? rawParams.body : rawParams;
+        const btnSource = ctx.buttonParams || (hasStructuredKeys ? rawParams.buttons : null);
+
+        for (const hVar of headerSlots) {
+            headerMap[String(hVar.index)] = readSlotMapValue(hSource, hVar.index);
+        }
+        for (const bVar of bodySlots) {
+            bodyMap[String(bVar.index)] = readSlotMapValue(bSource, bVar.index);
+        }
+        if (Array.isArray(btnSource)) {
+            dynamicButtons.forEach((_, idx) => {
+                const entry = btnSource[idx];
+                const val = (entry && typeof entry === 'object') ? (entry.parameter ?? entry.value ?? '') : entry;
+                buttonValues.push(val !== undefined && val !== null ? String(val).trim() : '');
+            });
+        } else if (btnSource && typeof btnSource === 'object') {
+            dynamicButtons.forEach((b, idx) => {
+                const val = btnSource[String(idx + 1)] ?? btnSource[String(b.index || 1)] ?? btnSource.parameter ?? '';
+                buttonValues.push(val !== undefined && val !== null ? String(val).trim() : '');
+            });
+        }
+    }
+
+    const missingVariables = [];
+    const headerResolved = headerSlots.map(hVar => {
+        const val = headerMap[String(hVar.index)] || '';
+        if (!val) missingVariables.push(`header.{{${hVar.index}}}`);
+        return {
+            index: hVar.index,
+            key: hVar.key || `header_${hVar.index}`,
+            source: 'operator',
+            value: redactOtpPayload(redactSecrets(val)),
+            dispatchValue: val
+        };
+    });
+
+    const bodyResolved = bodySlots.map(bVar => {
+        const val = bodyMap[String(bVar.index)] || '';
+        if (!val) missingVariables.push(`body.{{${bVar.index}}}`);
+        return {
+            index: bVar.index,
+            key: bVar.key || `body_${bVar.index}`,
+            source: 'operator',
+            value: redactOtpPayload(redactSecrets(val)),
+            dispatchValue: val
+        };
+    });
+
+    const buttonResolved = dynamicButtons.map((btn, idx) => {
+        const val = buttonValues[idx] || '';
+        if (!val) missingVariables.push(`button[${idx}]`);
+        return {
+            index: idx + 1,
+            type: 'URL',
+            source: 'operator',
+            value: redactOtpPayload(redactSecrets(val)),
+            dispatchValue: val
+        };
+    });
+
+    if (missingVariables.length > 0) {
+        return {
+            valid: false,
+            errorReason: `Missing or invalid required template variables for '${templateContract.name}': ${missingVariables.join(', ')}`,
+            missingVariables,
+            headerResolved: headerResolved.map(({ dispatchValue, ...rest }) => rest),
+            bodyResolved: bodyResolved.map(({ dispatchValue, ...rest }) => rest),
+            buttonResolved: buttonResolved.map(({ dispatchValue, ...rest }) => rest)
+        };
+    }
+
+    let renderedPreview = templateContract.body?.[language]
+        || templateContract.body?.en_US
+        || Object.values(templateContract.body || {})[0]
+        || '';
+    for (const item of bodyResolved) {
+        renderedPreview = renderedPreview.replace(new RegExp(`\\{\\{\\s*${item.index}\\s*\\}\\}`, 'g'), item.value);
+    }
+    renderedPreview = redactOtpPayload(renderedPreview);
+
+    return {
+        valid: true,
+        missingVariables: [],
+        headerResolved: headerResolved.map(({ dispatchValue, ...rest }) => rest),
+        bodyResolved: bodyResolved.map(({ dispatchValue, ...rest }) => rest),
+        buttonResolved: buttonResolved.map(({ dispatchValue, ...rest }) => rest),
+        dispatchParameters: {
+            header: headerResolved.map(h => h.dispatchValue),
+            body: bodyResolved.map(b => b.dispatchValue),
+            buttons: buttonResolved.map(b => b.dispatchValue)
+        },
+        renderedPreview
+    };
+}
+
 function computeTransitionSignature(shipment, eventType, ctx) {
     if (ctx.transitionKey) return String(ctx.transitionKey).trim();
     if (ctx.trackingEventId) return String(ctx.trackingEventId).trim();
@@ -1056,7 +1351,7 @@ class WhatsAppPolicyEngineService {
         }
 
         // 7. Validate Delivery Recipient & Semantic Template Variables
-        if (!ctx.isInternalNote && ctx.private !== true) {
+        if (!ctx.isInternalNote && ctx.private !== true && !(category === 'SUPPORT' && ctx.conversationId && !ctx.recipientPhone)) {
             if (!resolvedRecipientPhone) {
                 return finishBlockOrDefer({
                     outcome: 'BLOCK_INVALID_VARS',
@@ -1074,7 +1369,29 @@ class WhatsAppPolicyEngineService {
         const isFreeTextSupportReply = category === 'SUPPORT' && (ctx.isFreeText === true || ctx.isInternalNote === true || ctx.private === true);
 
         if (!isFreeTextSupportReply) {
-            const templateContract = whatsAppConfigService.getTemplateContract(selectedTemplateName);
+            if (category === 'SUPPORT' && selectedTemplateName === 'otptargetlogin') {
+                return finishBlockOrDefer({
+                    outcome: 'BLOCK_INVALID_VARS',
+                    decisionLabel: 'BLOCKED',
+                    status: 'SKIPPED',
+                    reasonCode: 'AUTH_TEMPLATE_FORBIDDEN',
+                    reason: 'Authentication OTP templates cannot be sent from Support Chat.',
+                    templateName: selectedTemplateName,
+                    templateLanguage: selectedLanguage
+                });
+            }
+
+            let templateContract = null;
+            if (category === 'SUPPORT' && eventType === 'support_template' && ctx.liveInboxTemplate) {
+                const liveStatus = String(ctx.liveInboxTemplate.status || 'APPROVED').toUpperCase();
+                if (liveStatus === 'APPROVED' && ctx.liveInboxTemplate.name !== 'otptargetlogin') {
+                    templateContract = buildLiveTemplateContract(ctx.liveInboxTemplate);
+                }
+            }
+            if (!templateContract) {
+                templateContract = whatsAppConfigService.getTemplateContract(selectedTemplateName);
+            }
+
             if (!templateContract || templateContract.status !== 'APPROVED') {
                 return finishBlockOrDefer({
                     outcome: 'BLOCK_INVALID_VARS',
@@ -1085,6 +1402,21 @@ class WhatsAppPolicyEngineService {
                     templateName: selectedTemplateName,
                     templateLanguage: selectedLanguage
                 });
+            }
+
+            if (Array.isArray(templateContract.languages) && selectedLanguage && !templateContract.languages.includes(selectedLanguage)) {
+                if (category === 'SUPPORT') {
+                    const lowerLang = selectedLanguage.toLowerCase();
+                    const matchedLang = templateContract.languages.find(l => l.toLowerCase() === lowerLang)
+                        || (lowerLang === 'en'
+                            ? (templateContract.languages.find(l => l === 'en_US')
+                                || templateContract.languages.find(l => l === 'en_GB')
+                                || templateContract.languages.find(l => l.toLowerCase().startsWith('en_')))
+                            : null);
+                    if (matchedLang) {
+                        selectedLanguage = matchedLang;
+                    }
+                }
             }
 
             if (Array.isArray(templateContract.languages) && selectedLanguage && !templateContract.languages.includes(selectedLanguage)) {
@@ -1112,13 +1444,24 @@ class WhatsAppPolicyEngineService {
                 now
             });
 
-            const varResolution = resolveAndValidateTemplateVariables({
-                templateContract,
-                rule: effectiveRule,
-                sourceMap,
-                language: selectedLanguage,
-                ctx: { ...ctx, dryRun }
-            });
+            const hasOperatorTemplateParams = category === 'SUPPORT'
+                && eventType === 'support_template'
+                && ctx.templateParams !== undefined
+                && ctx.templateParams !== null;
+
+            const varResolution = hasOperatorTemplateParams
+                ? resolveSupportOperatorTemplateVariables({
+                    templateContract,
+                    ctx,
+                    language: selectedLanguage
+                })
+                : resolveAndValidateTemplateVariables({
+                    templateContract,
+                    rule: effectiveRule,
+                    sourceMap,
+                    language: selectedLanguage,
+                    ctx: { ...ctx, dryRun }
+                });
 
             if (!varResolution.valid) {
                 return finishBlockOrDefer({

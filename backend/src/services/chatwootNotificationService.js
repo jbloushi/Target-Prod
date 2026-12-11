@@ -175,6 +175,7 @@ let cachedDbCredentials = {
 let cachedInboxTemplates = {
     inboxId: null,
     templates: null,
+    cachedAt: null,
     expiresAt: 0
 };
 
@@ -245,6 +246,238 @@ function countTemplatePlaceholders(text) {
         if (Number.isFinite(num) && num > maxIdx) maxIdx = num;
     }
     return maxIdx;
+}
+
+function extractPlaceholderIndices(text) {
+    if (!text || typeof text !== 'string') return [];
+    const indices = new Set();
+    const regex = /\{\{\s*(\d+)\s*\}\}/g;
+    let match;
+    while ((match = regex.exec(text)) !== null) {
+        const num = Number(match[1]);
+        if (Number.isFinite(num) && num > 0) indices.add(num);
+    }
+    return Array.from(indices).sort((a, b) => a - b);
+}
+
+const HINT_DEFAULT_LABELS = {
+    contact: 'Contact Name',
+    tracking: 'Tracking Number',
+    amount: 'Amount Due',
+    paymentUrl: 'Payment Link',
+    locationUrl: 'Location Link',
+    trackingUrl: 'Tracking Link',
+    destination: 'Destination / Route',
+    date: 'Date / Time',
+    text: 'Value'
+};
+
+const HINT_DEFAULT_KEYS = {
+    contact: 'recipientName',
+    tracking: 'trackingNumber',
+    amount: 'amountDue',
+    paymentUrl: 'paymentUrl',
+    locationUrl: 'locationUrl',
+    trackingUrl: 'trackingUrl',
+    destination: 'destination',
+    date: 'date',
+    text: 'text'
+};
+
+function inferFieldHintFromText(text, index, slotKind = 'body', templateName = '', catalogSlot = null) {
+    if (slotKind === 'button') {
+        const combined = `${text || ''} ${templateName || ''}`.toLowerCase();
+        if (/pay|payment|checkout/.test(combined)) return 'paymentUrl';
+        if (/location|pin|gps|map/.test(combined)) return 'locationUrl';
+        if (/track|receipt|return/.test(combined)) return 'trackingUrl';
+        if (catalogSlot?.defaultSource === 'shipment.locationUrl') return 'locationUrl';
+        if (catalogSlot?.defaultSource === 'shipment.publicPaymentLink') return 'paymentUrl';
+        return 'trackingUrl';
+    }
+
+    const tokenRegex = new RegExp(`\\{\\{\\s*${index}\\s*\\}\\}`);
+    const lines = String(text || '').split(/\r?\n/);
+    const matchingLine = lines.find(line => tokenRegex.test(line)) || '';
+    const lineLower = matchingLine.toLowerCase();
+    const tplLower = String(templateName || '').toLowerCase();
+
+    if (slotKind === 'header') {
+        if (/amount|kwd|due|cod/.test(lineLower)) return 'amount';
+        if (/hello|hi|dear|name|customer/.test(lineLower)) return 'contact';
+        if (/date|time|window/.test(lineLower)) return 'date';
+        if (/destination|city|route/.test(lineLower)) return 'destination';
+        return 'tracking';
+    }
+
+    // Check explicit URL/link intents first so "Track Order: {{5}}" or "Payment link: {{4}}" don't get misclassified as plain tracking
+    if (/\/pay\/|(payment|pay|checkout)\s*(link|url)/.test(lineLower)) return 'paymentUrl';
+    if (/\/location|(location|pin|gps|map)\s*(link|url)/.test(lineLower)) return 'locationUrl';
+    if (/\/track\/|track\s*order|(track|tracking)\s*(link|url)/.test(lineLower)) return 'trackingUrl';
+    if (/https?:\/\/\S*$/.test(lineLower.split(tokenRegex)[0] || '')) {
+        if (/pay/.test(lineLower)) return 'paymentUrl';
+        if (/location/.test(lineLower)) return 'locationUrl';
+        return 'trackingUrl';
+    }
+
+    if (/(amount|kwd|cod|due|balance|price|fee|settled|total)/.test(lineLower)) return 'amount';
+    if (/(tracking|shipment|parcel|order|awb|pickup\s*ref|invoice|bill|reference|رقم التتبع)/.test(lineLower)) return 'tracking';
+    if (/(hello|hi|dear|customer|consignee|recipient|shipper|name|received\s*by|signee|customer\s*care|agent|team|مرحباً|عزيزي)/.test(lineLower)) return 'contact';
+    if (/(destination|city|area|address|route|facility|location|خط السير)/.test(lineLower)) return 'destination';
+    if (/(date|time|window|deadline|timestamp|delivered|arrival|eta|estimated|scheduled|valid\s*until|موعد)/.test(lineLower)) return 'date';
+
+    // Secondary inference from catalog defaultSource if live line was ambiguous
+    const src = String(catalogSlot?.defaultSource || '');
+    if (src === 'shipment.publicPaymentLink') return 'paymentUrl';
+    if (src === 'shipment.locationUrl') return 'locationUrl';
+    if (src === 'shipment.publicTrackingLink') return 'trackingUrl';
+    if (src === 'shipment.amountDue' || src === 'shipment.amountSettled' || src === 'billing.amount') return 'amount';
+    if (src === 'shipment.trackingNumber' || src === 'shipment.invoiceReference' || src === 'shipment.pickupReference' || src === 'shipment.carrierAwb') return 'tracking';
+    if (src.endsWith('.name') || src === 'support.teamName' || src === 'shipment.driverName' || src === 'shipment.podRecipientName') return 'contact';
+    if (src === 'shipment.route' || src === 'shipment.destinationCity' || src === 'shipment.deliveryLocation' || src === 'receiver.cityArea' || src === 'shipment.pickupAddress') return 'destination';
+    if (src.includes('Date') || src.includes('Window') || src.includes('Timestamp') || src.includes('Delivery') || src.includes('Deadline') || src.includes('Arrival')) return 'date';
+    if (/location/.test(tplLower) && /link|url/.test(String(text || '').toLowerCase())) return 'locationUrl';
+
+    return 'text';
+}
+
+function inferTemplateFieldMeta(text, index, slotKind, templateName, catalogSlot = null) {
+    const hint = inferFieldHintFromText(text, index, slotKind, templateName, catalogSlot);
+    const key = catalogSlot?.key || `${HINT_DEFAULT_KEYS[hint] || 'field'}_${index}`;
+    const label = catalogSlot?.label || `${HINT_DEFAULT_LABELS[hint] || 'Field'} (${index})`;
+    return {
+        index,
+        key,
+        label,
+        placeholder: `{{${index}}}`,
+        hint
+    };
+}
+
+function normalizeInboxTemplate(tpl, catalogContract = null) {
+    if (!tpl || !tpl.name) return null;
+    const components = Array.isArray(tpl.components) ? tpl.components : [];
+    const headerComp = components.find(c => String(c?.type || '').toUpperCase() === 'HEADER');
+    const bodyComp = components.find(c => String(c?.type || '').toUpperCase() === 'BODY');
+    const footerComp = components.find(c => String(c?.type || '').toUpperCase() === 'FOOTER');
+    const buttonsComp = components.find(c => String(c?.type || '').toUpperCase() === 'BUTTONS');
+
+    const headerFormat = String(headerComp?.format || 'TEXT').toUpperCase();
+    const headerText = (headerComp && headerFormat === 'TEXT' && typeof headerComp.text === 'string')
+        ? headerComp.text
+        : (typeof tpl.headerText === 'string' ? tpl.headerText : null);
+    const bodyText = (bodyComp && typeof bodyComp.text === 'string')
+        ? bodyComp.text
+        : (typeof tpl.bodyText === 'string' ? tpl.bodyText : (typeof tpl.body === 'string' ? tpl.body : ''));
+    const footerText = (footerComp && typeof footerComp.text === 'string')
+        ? footerComp.text
+        : (typeof tpl.footerText === 'string' ? tpl.footerText : null);
+
+    const catalogHeaderSlots = Array.isArray(catalogContract?.headerVariables) ? catalogContract.headerVariables : [];
+    const catalogBodySlots = Array.isArray(catalogContract?.requiredVariables) ? catalogContract.requiredVariables : [];
+    const catalogButtons = Array.isArray(catalogContract?.buttons) ? catalogContract.buttons : [];
+
+    const headerIndices = extractPlaceholderIndices(headerText);
+    const headerFields = headerIndices.map(idx => {
+        const catSlot = catalogHeaderSlots.length === headerIndices.length
+            ? catalogHeaderSlots.find(v => Number(v.index) === idx)
+            : null;
+        return inferTemplateFieldMeta(headerText, idx, 'header', tpl.name, catSlot);
+    });
+
+    const bodyIndices = extractPlaceholderIndices(bodyText);
+    const bodyFields = bodyIndices.map(idx => {
+        const catSlot = catalogBodySlots.length === bodyIndices.length
+            ? catalogBodySlots.find(v => Number(v.index) === idx)
+            : null;
+        return inferTemplateFieldMeta(bodyText, idx, 'body', tpl.name, catSlot);
+    });
+
+    const buttonFields = [];
+    const rawButtons = Array.isArray(buttonsComp?.buttons) ? buttonsComp.buttons : [];
+    rawButtons.forEach((btn, btnIdx) => {
+        if (String(btn?.type || '').toUpperCase() === 'URL' && typeof btn.url === 'string' && /\{\{\s*\d+\s*\}\}/.test(btn.url)) {
+            const catBtn = catalogButtons[btnIdx] || catalogButtons.find(b => String(b?.type || '').toUpperCase() === 'URL') || null;
+            const hint = inferFieldHintFromText(`${btn.url} ${btn.text || ''}`, 1, 'button', tpl.name, catBtn);
+            buttonFields.push({
+                index: 1,
+                buttonIndex: btnIdx,
+                subType: 'url',
+                text: btn.text || 'Open Link',
+                url: btn.url,
+                key: HINT_DEFAULT_KEYS[hint] || `button_${btnIdx + 1}`,
+                label: btn.text ? `${btn.text} URL` : (HINT_DEFAULT_LABELS[hint] || 'Button URL'),
+                hint
+            });
+        }
+    });
+
+    return {
+        name: String(tpl.name),
+        language: String(tpl.language || 'en_US'),
+        category: String(tpl.category || 'UTILITY').toUpperCase(),
+        status: String(tpl.status || 'APPROVED').toUpperCase(),
+        headerText,
+        bodyText,
+        footerText,
+        headerFields,
+        bodyFields,
+        buttonFields,
+        components
+    };
+}
+
+function normalizeCatalogTemplate(catalogTpl) {
+    if (!catalogTpl || !catalogTpl.name) return null;
+    const lang = Array.isArray(catalogTpl.languages) && catalogTpl.languages.length > 0
+        ? catalogTpl.languages[0]
+        : 'en_US';
+    const bodyText = catalogTpl.body?.[lang] || catalogTpl.body?.en_US || Object.values(catalogTpl.body || {})[0] || '';
+    const hasHeader = Array.isArray(catalogTpl.headerVariables) && catalogTpl.headerVariables.length > 0;
+    const headerText = hasHeader ? (catalogTpl.headerText || '{{1}}') : null;
+    const components = [];
+    if (headerText) {
+        components.push({ type: 'HEADER', format: 'TEXT', text: headerText });
+    }
+    components.push({ type: 'BODY', text: bodyText });
+    if (Array.isArray(catalogTpl.buttons) && catalogTpl.buttons.length > 0) {
+        components.push({
+            type: 'BUTTONS',
+            buttons: catalogTpl.buttons.map(b => ({ ...b }))
+        });
+    }
+    return normalizeInboxTemplate({
+        name: catalogTpl.name,
+        language: lang,
+        category: catalogTpl.category || 'UTILITY',
+        status: catalogTpl.status || 'APPROVED',
+        components
+    }, catalogTpl);
+}
+
+function renderNormalizedTemplateContent(normalizedTemplate, processedParams = {}) {
+    if (!normalizedTemplate) return '';
+    const parts = [];
+    const substitute = (text, map) => {
+        if (!text) return '';
+        let out = String(text);
+        if (map && typeof map === 'object') {
+            for (const [k, v] of Object.entries(map)) {
+                out = out.replace(new RegExp(`\\{\\{\\s*${k}\\s*\\}\\}`, 'g'), String(v ?? ''));
+            }
+        }
+        return out;
+    };
+
+    if (normalizedTemplate.headerText) {
+        parts.push(substitute(normalizedTemplate.headerText, processedParams.header));
+    }
+    if (normalizedTemplate.bodyText) {
+        parts.push(substitute(normalizedTemplate.bodyText, processedParams.body));
+    }
+    if (normalizedTemplate.footerText) {
+        parts.push(normalizedTemplate.footerText);
+    }
+    return parts.filter(Boolean).join('\n\n').trim() || `[Meta Template: ${normalizedTemplate.name}]`;
 }
 
 function adaptTemplateParamsToInboxSchema(templateName, inboxTemplate, {
@@ -903,7 +1136,12 @@ class ChatwootNotificationService {
             dbEnabled: null,
             expiresAt: 0
         };
-        cachedInboxTemplates.expiresAt = 0;
+        cachedInboxTemplates = {
+            inboxId: null,
+            templates: null,
+            cachedAt: null,
+            expiresAt: 0
+        };
         cachedInboxMetaConfig = {
             inboxId: null,
             config: null,
@@ -912,12 +1150,14 @@ class ChatwootNotificationService {
         };
     }
 
-    async getInboxTemplates() {
+    async getInboxTemplates(options = {}) {
+        const forceRefresh = typeof options === 'boolean' ? options : Boolean(options?.forceRefresh);
         if ((!process.env.JEST_WORKER_ID && process.env.NODE_ENV !== 'test') || isPlaceholderToken(config.chatwoot?.apiAccessToken)) {
             await this.refreshDbCredentialsIfNeeded();
         }
         const cw = getChatwootConfig();
         if (
+            !forceRefresh &&
             cachedInboxTemplates.expiresAt > Date.now() &&
             cachedInboxTemplates.inboxId === String(cw.inboxId) &&
             Array.isArray(cachedInboxTemplates.templates)
@@ -950,6 +1190,7 @@ class ChatwootNotificationService {
                         cachedInboxTemplates = {
                             inboxId: String(cw.inboxId),
                             templates: approved,
+                            cachedAt: new Date().toISOString(),
                             expiresAt: Date.now() + 5 * 60 * 1000
                         };
                         return approved;
@@ -958,6 +1199,14 @@ class ChatwootNotificationService {
             }
         } catch (_) {}
         return null;
+    }
+
+    getInboxTemplatesMeta() {
+        const cw = getChatwootConfig();
+        return {
+            inboxId: cachedInboxTemplates.inboxId || (cw.inboxId ? String(cw.inboxId) : null),
+            cachedAt: cachedInboxTemplates.cachedAt || null
+        };
     }
 
     async getInboxMetaConfig() {
@@ -2616,12 +2865,20 @@ class ChatwootNotificationService {
 const service = new ChatwootNotificationService();
 service.CANONICAL_EVENT_TEMPLATES = CANONICAL_EVENT_TEMPLATES;
 service.APPROVED_META_TEMPLATES = APPROVED_META_TEMPLATES;
+service.normalizeInboxTemplate = normalizeInboxTemplate;
+service.normalizeCatalogTemplate = normalizeCatalogTemplate;
+service.renderNormalizedTemplateContent = renderNormalizedTemplateContent;
+service.getTemplateLanguage = getTemplateLanguage;
 service.checkCustomer24hWindow = service.checkCustomer24hWindow.bind(service);
 service.dispatchSingleNotification = service.dispatchSingleNotification.bind(service);
 
 module.exports = service;
 module.exports.CANONICAL_EVENT_TEMPLATES = CANONICAL_EVENT_TEMPLATES;
 module.exports.APPROVED_META_TEMPLATES = APPROVED_META_TEMPLATES;
+module.exports.normalizeInboxTemplate = normalizeInboxTemplate;
+module.exports.normalizeCatalogTemplate = normalizeCatalogTemplate;
+module.exports.renderNormalizedTemplateContent = renderNormalizedTemplateContent;
+module.exports.getTemplateLanguage = getTemplateLanguage;
 module.exports.buildShipmentNotificationContext = buildShipmentNotificationContext;
 module.exports.buildPlainContent = buildPlainContent;
 module.exports.buildMessagePayload = buildMessagePayload;

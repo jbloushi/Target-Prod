@@ -297,6 +297,243 @@ exports.get24hWindow = async (req, res) => {
 };
 
 /**
+ * Build structured Meta/Chatwoot template_params from operator input and normalized template schema.
+ */
+function buildSupportTemplateParams(normalizedTpl, rawTemplateParams, headerParams = null, buttonParams = null) {
+    const headerFields = Array.isArray(normalizedTpl?.headerFields) ? normalizedTpl.headerFields : [];
+    const bodyFields = Array.isArray(normalizedTpl?.bodyFields) ? normalizedTpl.bodyFields : [];
+    const buttonFields = Array.isArray(normalizedTpl?.buttonFields) ? normalizedTpl.buttonFields : [];
+
+    const processedParams = {};
+    const parameters = [];
+
+    if (Array.isArray(rawTemplateParams)) {
+        if (normalizedTpl && (headerFields.length > 0 || bodyFields.length > 0)) {
+            let cursor = 0;
+            if (headerFields.length > 0) {
+                const headerObj = {};
+                for (const hf of headerFields) {
+                    const val = rawTemplateParams[cursor] !== undefined && rawTemplateParams[cursor] !== null
+                        ? String(rawTemplateParams[cursor])
+                        : '';
+                    headerObj[String(hf.index)] = val;
+                    cursor += 1;
+                }
+                processedParams.header = headerObj;
+            }
+            if (bodyFields.length > 0) {
+                const bodyObj = {};
+                for (const bf of bodyFields) {
+                    const val = rawTemplateParams[cursor] !== undefined && rawTemplateParams[cursor] !== null
+                        ? String(rawTemplateParams[cursor])
+                        : '';
+                    bodyObj[String(bf.index)] = val;
+                    parameters.push(val);
+                    cursor += 1;
+                }
+                processedParams.body = bodyObj;
+            }
+            if (buttonFields.length > 0 && cursor < rawTemplateParams.length) {
+                const btns = [];
+                for (let i = 0; i < buttonFields.length && cursor < rawTemplateParams.length; i += 1) {
+                    btns.push({ type: 'url', parameter: String(rawTemplateParams[cursor] ?? '') });
+                    cursor += 1;
+                }
+                if (btns.length > 0) processedParams.buttons = btns;
+            }
+        } else {
+            const bodyObj = {};
+            rawTemplateParams.forEach((val, idx) => {
+                const strVal = String(val ?? '');
+                bodyObj[String(idx + 1)] = strVal;
+                parameters.push(strVal);
+            });
+            if (Object.keys(bodyObj).length > 0) {
+                processedParams.body = bodyObj;
+            }
+        }
+    } else if (rawTemplateParams && typeof rawTemplateParams === 'object') {
+        const hasStructured = rawTemplateParams.header !== undefined
+            || rawTemplateParams.body !== undefined
+            || rawTemplateParams.buttons !== undefined;
+
+        const rawHeader = headerParams || (hasStructured ? rawTemplateParams.header : null);
+        const rawBody = hasStructured ? rawTemplateParams.body : rawTemplateParams;
+        const rawButtons = buttonParams || (hasStructured ? rawTemplateParams.buttons : null);
+
+        if (rawHeader && typeof rawHeader === 'object') {
+            const headerObj = {};
+            if (Array.isArray(rawHeader)) {
+                rawHeader.forEach((val, idx) => { headerObj[String(idx + 1)] = String(val ?? ''); });
+            } else {
+                for (const [k, v] of Object.entries(rawHeader)) {
+                    headerObj[String(k)] = String(v ?? '');
+                }
+            }
+            if (Object.keys(headerObj).length > 0) {
+                processedParams.header = headerObj;
+            }
+        }
+
+        if (rawBody && typeof rawBody === 'object') {
+            const bodyObj = {};
+            if (Array.isArray(rawBody)) {
+                rawBody.forEach((val, idx) => {
+                    const strVal = String(val ?? '');
+                    bodyObj[String(idx + 1)] = strVal;
+                    parameters.push(strVal);
+                });
+            } else {
+                const sortedKeys = Object.keys(rawBody).sort((a, b) => Number(a) - Number(b));
+                for (const k of sortedKeys) {
+                    const strVal = String(rawBody[k] ?? '');
+                    bodyObj[String(k)] = strVal;
+                    parameters.push(strVal);
+                }
+            }
+            if (Object.keys(bodyObj).length > 0) {
+                processedParams.body = bodyObj;
+            }
+        }
+
+        if (rawButtons) {
+            const btns = [];
+            if (Array.isArray(rawButtons)) {
+                rawButtons.forEach((entry) => {
+                    if (entry && typeof entry === 'object') {
+                        btns.push({
+                            type: String(entry.type || 'url').toLowerCase(),
+                            parameter: String(entry.parameter ?? entry.value ?? '')
+                        });
+                    } else if (entry !== undefined && entry !== null) {
+                        btns.push({ type: 'url', parameter: String(entry) });
+                    }
+                });
+            } else if (typeof rawButtons === 'object') {
+                const sortedKeys = Object.keys(rawButtons).sort((a, b) => Number(a) - Number(b));
+                for (const k of sortedKeys) {
+                    const entry = rawButtons[k];
+                    if (entry && typeof entry === 'object') {
+                        btns.push({
+                            type: String(entry.type || 'url').toLowerCase(),
+                            parameter: String(entry.parameter ?? entry.value ?? '')
+                        });
+                    } else if (entry !== undefined && entry !== null) {
+                        btns.push({ type: 'url', parameter: String(entry) });
+                    }
+                }
+            }
+            if (btns.length > 0) {
+                processedParams.buttons = btns;
+            }
+        }
+    }
+
+    // Merge standalone headerParams / buttonParams when rawTemplateParams was array/missing
+    if (headerParams && !processedParams.header && typeof headerParams === 'object') {
+        const headerObj = {};
+        if (Array.isArray(headerParams)) {
+            headerParams.forEach((val, idx) => { headerObj[String(idx + 1)] = String(val ?? ''); });
+        } else {
+            for (const [k, v] of Object.entries(headerParams)) {
+                headerObj[String(k)] = String(v ?? '');
+            }
+        }
+        if (Object.keys(headerObj).length > 0) processedParams.header = headerObj;
+    }
+
+    if (buttonParams && !processedParams.buttons) {
+        const btns = [];
+        if (Array.isArray(buttonParams)) {
+            buttonParams.forEach((entry) => {
+                if (entry && typeof entry === 'object') {
+                    btns.push({ type: String(entry.type || 'url').toLowerCase(), parameter: String(entry.parameter ?? entry.value ?? '') });
+                } else if (entry !== undefined && entry !== null) {
+                    btns.push({ type: 'url', parameter: String(entry) });
+                }
+            });
+        } else if (typeof buttonParams === 'object') {
+            for (const val of Object.values(buttonParams)) {
+                if (val && typeof val === 'object') {
+                    btns.push({ type: String(val.type || 'url').toLowerCase(), parameter: String(val.parameter ?? val.value ?? '') });
+                } else if (val !== undefined && val !== null) {
+                    btns.push({ type: 'url', parameter: String(val) });
+                }
+            }
+        }
+        if (btns.length > 0) processedParams.buttons = btns;
+    }
+
+    return { processedParams, parameters };
+}
+
+/**
+ * GET /api/support/templates
+ * Sync live Meta-approved WhatsApp templates from configured Chatwoot Inbox (Inbox 2),
+ * excluding auth-only `otptargetlogin`, with optional `?refresh=true` cache busting.
+ */
+exports.getTemplates = async (req, res) => {
+    try {
+        const forceRefresh = req.query.refresh === 'true' || req.query.refresh === '1';
+        let liveTemplates = null;
+        try {
+            if (typeof chatwootService.getInboxTemplates === 'function') {
+                liveTemplates = await chatwootService.getInboxTemplates({ forceRefresh });
+            }
+        } catch (err) {
+            logger.warn(`[supportChat] getInboxTemplates failed: ${err.message}`);
+            liveTemplates = null;
+        }
+
+        const meta = typeof chatwootService.getInboxTemplatesMeta === 'function'
+            ? chatwootService.getInboxTemplatesMeta()
+            : { inboxId: null, cachedAt: null };
+
+        if (Array.isArray(liveTemplates)) {
+            const templates = liveTemplates
+                .filter(t => t && t.name && String(t.name).trim() !== 'otptargetlogin')
+                .filter(t => String(t.status || 'APPROVED').toUpperCase() === 'APPROVED')
+                .map(t => {
+                    const catalogContract = typeof whatsAppConfigService.getTemplateContract === 'function'
+                        ? whatsAppConfigService.getTemplateContract(t.name)
+                        : null;
+                    return chatwootService.normalizeInboxTemplate(t, catalogContract);
+                })
+                .filter(Boolean);
+
+            return res.status(200).json({
+                success: true,
+                source: 'chatwoot',
+                inboxId: meta.inboxId || null,
+                cachedAt: meta.cachedAt || new Date().toISOString(),
+                templates
+            });
+        }
+
+        const catalog = Array.isArray(whatsAppConfigService.APPROVED_TEMPLATES_CATALOG)
+            ? whatsAppConfigService.APPROVED_TEMPLATES_CATALOG
+            : [];
+        const templates = catalog
+            .filter(t => t && t.name && t.name !== 'otptargetlogin')
+            .filter(t => String(t.status || 'APPROVED').toUpperCase() === 'APPROVED')
+            .map(t => chatwootService.normalizeCatalogTemplate(t))
+            .filter(Boolean);
+
+        return res.status(200).json({
+            success: true,
+            source: 'fallback',
+            inboxId: meta.inboxId || null,
+            cachedAt: null,
+            warning: 'Chatwoot Inbox templates unavailable; showing approved catalog fallback.',
+            templates
+        });
+    } catch (err) {
+        logger.error('[supportChat] getTemplates error:', err);
+        return res.status(500).json({ success: false, error: err.message });
+    }
+};
+
+/**
  * POST /api/support/conversations/:id/messages
  * Send agent reply (free text or approved Meta template)
  * Enforces per-agent Chatwoot access token and 24-hour service window.
@@ -304,7 +541,20 @@ exports.get24hWindow = async (req, res) => {
 exports.sendMessage = async (req, res) => {
     try {
         const { id } = req.params;
-        const { content, isTemplate, templateName, templateParams, language, isPrivate, clientMessageId } = req.body;
+        const {
+            content,
+            isTemplate,
+            templateName,
+            templateParams,
+            headerParams,
+            buttonParams,
+            language,
+            isPrivate,
+            clientMessageId,
+            trackingNumber,
+            recipientPhone,
+            recipientName
+        } = req.body;
 
         if (isPrivate !== undefined && typeof isPrivate !== 'boolean') {
             return res.status(400).json({ success: false, error: 'isPrivate must be a boolean' });
@@ -363,14 +613,57 @@ exports.sendMessage = async (req, res) => {
 
         const effectiveIsTemplate = (isTemplateRequested || hasValidTemplateName) && !isExplicitlyFreeText && hasValidTemplateName;
 
-        // Validate template exists in approved catalog
-        const approvedTemplates = chatwootService.APPROVED_META_TEMPLATES;
-        if (effectiveIsTemplate && approvedTemplates && !approvedTemplates.has(sanitizedTemplateName)) {
+        if (effectiveIsTemplate && sanitizedTemplateName === 'otptargetlogin') {
             return res.status(400).json({
                 success: false,
-                code: 'INVALID_TEMPLATE_NAME',
-                error: `Template "${sanitizedTemplateName}" is not an approved Meta WhatsApp template.`
+                code: 'AUTH_TEMPLATE_FORBIDDEN',
+                error: 'Authentication OTP templates cannot be sent from Support Chat.'
             });
+        }
+
+        // Validate template against live Inbox 2 templates first, falling back to static catalog if offline
+        let syncedInboxTemplates = null;
+        let matchedLiveRaw = null;
+        let matchedLiveNormalized = null;
+
+        if (effectiveIsTemplate) {
+            if (typeof chatwootService.getInboxTemplates === 'function') {
+                syncedInboxTemplates = await chatwootService.getInboxTemplates();
+            }
+
+            if (Array.isArray(syncedInboxTemplates)) {
+                const matchingVariants = syncedInboxTemplates.filter(
+                    t => t && t.name === sanitizedTemplateName && String(t.status || 'APPROVED').toUpperCase() === 'APPROVED'
+                );
+                if (matchingVariants.length === 0) {
+                    return res.status(400).json({
+                        success: false,
+                        code: 'INVALID_TEMPLATE_NAME',
+                        error: `Template "${sanitizedTemplateName}" is not an approved Meta WhatsApp template in the active Inbox.`
+                    });
+                }
+                const reqLang = String(language || '').trim();
+                const reqLangLower = reqLang.toLowerCase();
+                matchedLiveRaw = (reqLang && matchingVariants.find(t => String(t.language || '').toLowerCase() === reqLangLower))
+                    || (reqLangLower === 'en' && matchingVariants.find(t => /^en[_-]?/i.test(String(t.language || ''))))
+                    || matchingVariants[0];
+
+                const catContract = typeof whatsAppConfigService.getTemplateContract === 'function'
+                    ? whatsAppConfigService.getTemplateContract(sanitizedTemplateName)
+                    : null;
+                matchedLiveNormalized = typeof chatwootService.normalizeInboxTemplate === 'function'
+                    ? chatwootService.normalizeInboxTemplate(matchedLiveRaw, catContract)
+                    : matchedLiveRaw;
+            } else {
+                const approvedTemplates = chatwootService.APPROVED_META_TEMPLATES;
+                if (approvedTemplates && !approvedTemplates.has(sanitizedTemplateName)) {
+                    return res.status(400).json({
+                        success: false,
+                        code: 'INVALID_TEMPLATE_NAME',
+                        error: `Template "${sanitizedTemplateName}" is not an approved Meta WhatsApp template.`
+                    });
+                }
+            }
         }
 
         // Check 24-hour customer service window for free-text messages (unless internal private note)
@@ -388,47 +681,61 @@ exports.sendMessage = async (req, res) => {
 
         // 3. Assemble payload for Chatwoot API
         let payload;
+        let effectiveLang = language || 'en_US';
         if (effectiveIsTemplate) {
-            let effectiveName = sanitizedTemplateName;
-            let effectiveLang = language || 'en';
-            let effectiveProcessedParams = (templateParams && typeof templateParams === 'object' && !Array.isArray(templateParams))
-                ? templateParams
-                : {};
+            const catContract = typeof whatsAppConfigService.getTemplateContract === 'function'
+                ? whatsAppConfigService.getTemplateContract(sanitizedTemplateName)
+                : null;
+            const fallbackNormalized = (!matchedLiveNormalized && catContract && typeof chatwootService.normalizeCatalogTemplate === 'function')
+                ? chatwootService.normalizeCatalogTemplate(catContract)
+                : null;
+            const schemaTemplate = matchedLiveNormalized || fallbackNormalized;
 
-            if (typeof chatwootService.getInboxTemplates === 'function') {
-                const synced = await chatwootService.getInboxTemplates();
-                if (Array.isArray(synced) && synced.length > 0 && !synced.some(t => t.name === effectiveName)) {
-                    if (synced.some(t => t.name === 'new_shipment_created')) {
-                        const arr = Array.isArray(templateParams) ? templateParams : [];
-                        const tracking = String(arr[1] || 'TRG-SHIPMENT');
-                        const dest = String(arr[2] || 'Kuwait');
-                        const statusNote = String(arr[3] || content || 'Customer Support Follow-up');
-                        effectiveName = 'new_shipment_created';
-                        effectiveLang = 'en';
-                        effectiveProcessedParams = {
-                            header: { '1': tracking },
-                            body: {
-                                '1': `Kuwait City, KW \u2192 ${dest}`,
-                                '2': 'Scheduled',
-                                '3': statusNote,
-                                '4': new Date().toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' }),
-                                '5': `https://target-kw.com/track/${encodeURIComponent(tracking)}`
-                            }
-                        };
-                    }
+            if (matchedLiveNormalized?.language) {
+                effectiveLang = matchedLiveNormalized.language;
+            } else if (Array.isArray(catContract?.languages) && catContract.languages.length > 0) {
+                const reqLang = String(language || '').trim();
+                const reqLangLower = reqLang.toLowerCase();
+                if (reqLang && catContract.languages.includes(reqLang)) {
+                    effectiveLang = reqLang;
+                } else if (reqLangLower === 'en') {
+                    effectiveLang = catContract.languages.find(l => l === 'en_US')
+                        || catContract.languages.find(l => l === 'en_GB')
+                        || catContract.languages.find(l => l.toLowerCase().startsWith('en_'))
+                        || catContract.languages[0];
+                } else if (!reqLang) {
+                    effectiveLang = catContract.languages[0];
                 }
+            } else if (!language) {
+                effectiveLang = typeof chatwootService.getTemplateLanguage === 'function'
+                    ? chatwootService.getTemplateLanguage(sanitizedTemplateName)
+                    : 'en_US';
             }
 
+            const { processedParams, parameters } = buildSupportTemplateParams(
+                schemaTemplate,
+                templateParams,
+                headerParams,
+                buttonParams
+            );
+
+            const renderedTemplateText = (schemaTemplate && typeof chatwootService.renderNormalizedTemplateContent === 'function')
+                ? chatwootService.renderNormalizedTemplateContent(schemaTemplate, processedParams)
+                : '';
+            const finalContent = (schemaTemplate?.bodyText && renderedTemplateText)
+                ? renderedTemplateText
+                : (content || renderedTemplateText || `[Meta Template: ${sanitizedTemplateName}]`);
+
             payload = {
-                content: content || `[Meta Template: ${effectiveName}]`,
+                content: finalContent,
                 message_type: 'outgoing',
                 private: false,
                 template_params: {
-                    name: effectiveName,
-                    category: 'UTILITY',
+                    name: sanitizedTemplateName,
+                    category: schemaTemplate?.category || 'UTILITY',
                     language: effectiveLang,
-                    processed_params: Object.keys(effectiveProcessedParams).length > 0 ? effectiveProcessedParams : (templateParams || {}),
-                    parameters: templateParams || {}
+                    processed_params: processedParams,
+                    parameters
                 }
             };
         } else {
@@ -439,7 +746,7 @@ exports.sendMessage = async (req, res) => {
             };
         }
 
-        // 3b. Enforce SUPPORT policy (global enable, supportPolicy, internal notes, and optional recipient evaluation)
+        // 3b. Enforce SUPPORT policy (global enable, supportPolicy, internal notes, template validation & quiet hours)
         const isNote = Boolean(isPrivate);
         const hasQuietHoursBypassPermission = Boolean(
             req.user?.role && (
@@ -449,17 +756,23 @@ exports.sendMessage = async (req, res) => {
         );
         const cleanOperatorReason = String(req.body?.operatorReason || req.body?.reason || '').trim() || null;
 
-        if (isNote || req.body?.recipientPhone) {
+        if (isNote || effectiveIsTemplate || req.body?.recipientPhone) {
             let policyDecision = null;
             try {
                 policyDecision = await whatsappPolicyEngine.evaluatePolicy({
                     messageCategory: 'SUPPORT',
                     eventType: isNote ? 'support_internal_note' : (effectiveIsTemplate ? 'support_template' : 'support_reply'),
-                    messageAction: isNote ? 'internal_note' : 'support_reply',
+                    messageAction: isNote ? 'internal_note' : (effectiveIsTemplate ? 'support_template' : 'support_reply'),
                     recipientRole: 'receiver',
-                    recipientPhone: req.body?.recipientPhone || null,
+                    recipientPhone: recipientPhone || null,
+                    recipientName: recipientName || null,
+                    trackingNumber: trackingNumber || null,
                     templateName: effectiveIsTemplate ? sanitizedTemplateName : null,
-                    language: language || 'en_US',
+                    templateParams: effectiveIsTemplate ? (templateParams ?? null) : null,
+                    headerParams: effectiveIsTemplate ? (headerParams ?? null) : null,
+                    buttonParams: effectiveIsTemplate ? (buttonParams ?? null) : null,
+                    liveInboxTemplate: effectiveIsTemplate ? (matchedLiveNormalized || null) : null,
+                    language: effectiveIsTemplate ? effectiveLang : (language || 'en_US'),
                     isFreeText: !effectiveIsTemplate && !isNote,
                     isInternalNote: isNote,
                     private: isNote,
@@ -585,20 +898,29 @@ exports.getLogisticsContext = async (req, res) => {
         if (conversationId) {
             try {
                 const accountId = getAccountId();
-                const conv = await chatwootService.request('get', `/api/v1/accounts/${accountId}/conversations/${conversationId}`);
+                const conv = await chatwootService.request(
+                    'get',
+                    `/api/v1/accounts/${accountId}/conversations/${conversationId}`,
+                    undefined,
+                    undefined,
+                    resolveRequestHeaders(req)
+                );
                 const data = conv?.data || conv;
                 const sender = data?.meta?.sender || data?.contact || {};
                 phone = phone || sender.phone_number || sender.phone || null;
                 customerName = sender.name || 'Customer';
                 role = data?.custom_attributes?.recipient_role || sender.custom_attributes?.role || 'receiver';
                 organizationName = sender.custom_attributes?.organization_name || null;
-                trackingNumber = trackingNumber || data?.custom_attributes?.shipment_tracking_number || null;
+                trackingNumber = trackingNumber
+                    || data?.custom_attributes?.shipment_tracking_number
+                    || data?.custom_attributes?.tracking_number
+                    || null;
             } catch (convErr) {
                 logger.warn(`[supportChat] Could not load Chatwoot conversation ${conversationId}: ${convErr.message}`);
             }
         }
 
-        // 2. Query shipments matching tracking number or phone
+        // 2. Query shipments matching tracking number, notification logs linked to conversationId, or phone
         let shipments = [];
         if (trackingNumber) {
             const shp = await prisma.shipment.findUnique({
@@ -608,11 +930,46 @@ exports.getLogisticsContext = async (req, res) => {
             if (shp) shipments.push(shp);
         }
 
+        if (conversationId && typeof prisma.shipmentNotificationLog?.findMany === 'function') {
+            try {
+                const convLogs = await prisma.shipmentNotificationLog.findMany({
+                    where: { chatwootConversationId: String(conversationId) },
+                    orderBy: { createdAt: 'desc' },
+                    take: 20
+                });
+                const linkedIds = new Set();
+                const linkedTrackings = new Set();
+                for (const logRow of (convLogs || [])) {
+                    if (logRow?.shipmentId) linkedIds.add(String(logRow.shipmentId));
+                    if (logRow?.trackingNumber) linkedTrackings.add(String(logRow.trackingNumber));
+                }
+                const orClauses = [];
+                if (linkedIds.size > 0) orClauses.push({ id: { in: Array.from(linkedIds) } });
+                if (linkedTrackings.size > 0) orClauses.push({ trackingNumber: { in: Array.from(linkedTrackings) } });
+
+                if (orClauses.length > 0 && typeof prisma.shipment?.findMany === 'function') {
+                    const linkedShipments = await prisma.shipment.findMany({
+                        where: { OR: orClauses },
+                        include: { organization: true, user: true }
+                    });
+                    for (const ls of (linkedShipments || [])) {
+                        const isLinked = (ls?.id && linkedIds.has(String(ls.id)))
+                            || (ls?.trackingNumber && linkedTrackings.has(String(ls.trackingNumber)));
+                        if (isLinked && !shipments.some(s => s.id === ls.id)) {
+                            shipments.push(ls);
+                        }
+                    }
+                }
+            } catch (logErr) {
+                logger.debug(`[supportChat] Notification log context lookup skipped: ${logErr.message}`);
+            }
+        }
+
         if (phone) {
             const cleanPhone = String(phone).replace(/\D/g, '');
             if (cleanPhone.length >= 7) {
                 const candidates = await prisma.shipment.findMany({
-                    take: 50,
+                    take: 200,
                     orderBy: { createdAt: 'desc' },
                     include: { organization: true, user: true }
                 });
@@ -638,8 +995,8 @@ exports.getLogisticsContext = async (req, res) => {
 
         // 3. Separate into active shipments first, then past shipments
         const terminalStatuses = ['delivered', 'cancelled', 'returned'];
-        const activeRaw = shipments.filter(s => !terminalStatuses.includes(s.status));
-        const pastRaw = shipments.filter(s => terminalStatuses.includes(s.status));
+        const activeRaw = shipments.filter(s => !terminalStatuses.includes(String(s.status || '').toLowerCase()));
+        const pastRaw = shipments.filter(s => terminalStatuses.includes(String(s.status || '').toLowerCase()));
 
         const formatShipmentItem = (s) => ({
             id: s.id,

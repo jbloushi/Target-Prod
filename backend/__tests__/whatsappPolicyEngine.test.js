@@ -684,4 +684,124 @@ describe('whatsappPolicyEngineService & config normalization', () => {
         expect(manualLifecycleAllowed.allowed).toBe(true);
         expect(manualLifecycleAllowed.quietHours.bypassed).toBe(true);
     });
+
+    test('SUPPORT support_template accepts liveInboxTemplate, normalizes en -> en_US, validates operator templateParams, and honors quiet-hours bypass', async () => {
+        const cfg = makeConfig();
+        prisma.whatsAppConfig.findFirst.mockResolvedValue(cfg);
+        prisma.whatsAppEventRule.findFirst.mockResolvedValue(null);
+
+        const dayTime = new Date('2026-12-08T09:00:00Z'); // 12:00 Kuwait
+        const quietTime = new Date('2026-12-08T21:00:00Z'); // 00:00 Kuwait
+
+        // 1. Live Inbox 2 template not in static catalog succeeds with operator templateParams and no DB shipment/phone
+        const liveAllowed = await whatsappPolicyEngineService.evaluatePolicy({
+            messageCategory: 'SUPPORT',
+            eventType: 'support_template',
+            recipientRole: 'receiver',
+            conversationId: '1292',
+            templateName: 'custom_live_inbox_tpl',
+            language: 'en_GB',
+            liveInboxTemplate: {
+                name: 'custom_live_inbox_tpl',
+                status: 'APPROVED',
+                category: 'UTILITY',
+                language: 'en_GB',
+                headerFields: [{ index: 1, key: 'trackingNumber', label: 'Tracking' }],
+                bodyFields: [{ index: 1, key: 'recipientName', label: 'Name' }],
+                buttonFields: []
+            },
+            templateParams: {
+                header: { '1': 'DGR-2RVN36ZRHRG0' },
+                body: { '1': 'Noura' }
+            },
+            now: dayTime
+        });
+        expect(liveAllowed.allowed).toBe(true);
+        expect(liveAllowed.templateLanguage).toBe('en_GB');
+
+        // 2. Normalizes 'en' to 'en_US' for catalog template without 'en'
+        const normalizedLangRes = await whatsappPolicyEngineService.evaluatePolicy({
+            messageCategory: 'SUPPORT',
+            eventType: 'support_template',
+            recipientRole: 'receiver',
+            conversationId: '1292',
+            templateName: 'payment_request_v1',
+            language: 'en',
+            templateParams: {
+                body: {
+                    '1': 'Noura',
+                    '2': 'DGR-2RVN36ZRHRG0',
+                    '3': '10.000 KWD',
+                    '4': 'https://target-kw.com/pay/DGR-2RVN36ZRHRG0'
+                }
+            },
+            now: dayTime
+        });
+        expect(normalizedLangRes.allowed).toBe(true);
+        expect(normalizedLangRes.templateLanguage).toBe('en_US');
+
+        // 3. Rejects missing required templateParams slot
+        const missingSlot = await whatsappPolicyEngineService.evaluatePolicy({
+            messageCategory: 'SUPPORT',
+            eventType: 'support_template',
+            recipientRole: 'receiver',
+            conversationId: '1292',
+            templateName: 'payment_request_v1',
+            language: 'en',
+            templateParams: {
+                body: { '1': 'Noura', '2': 'DGR-2RVN36ZRHRG0' }
+            },
+            now: dayTime
+        });
+        expect(missingSlot.allowed).toBe(false);
+        expect(missingSlot.reasonCode).toBe('INVALID_TEMPLATE_VARIABLES');
+
+        // 4. Rejects otptargetlogin in SUPPORT
+        const otpBlocked = await whatsappPolicyEngineService.evaluatePolicy({
+            messageCategory: 'SUPPORT',
+            eventType: 'support_template',
+            recipientRole: 'receiver',
+            conversationId: '1292',
+            templateName: 'otptargetlogin',
+            language: 'en_US',
+            now: dayTime
+        });
+        expect(otpBlocked.allowed).toBe(false);
+        expect(otpBlocked.reasonCode).toBe('AUTH_TEMPLATE_FORBIDDEN');
+
+        // 5. Quiet hours: deferred without bypass, denied without permission, allowed with authorized bypass
+        const quietDeferred = await whatsappPolicyEngineService.evaluatePolicy({
+            messageCategory: 'SUPPORT',
+            eventType: 'support_template',
+            recipientRole: 'receiver',
+            conversationId: '1292',
+            templateName: 'payment_request_v1',
+            language: 'en',
+            templateParams: {
+                body: { '1': 'Noura', '2': 'DGR-1', '3': '5.000 KWD', '4': 'https://target-kw.com/pay/DGR-1' }
+            },
+            now: quietTime
+        });
+        expect(quietDeferred.allowed).toBe(false);
+        expect(quietDeferred.reasonCode).toBe('QUIET_HOURS_SUPPRESSED');
+
+        const quietBypassAllowed = await whatsappPolicyEngineService.evaluatePolicy({
+            messageCategory: 'SUPPORT',
+            eventType: 'support_template',
+            recipientRole: 'receiver',
+            conversationId: '1292',
+            templateName: 'payment_request_v1',
+            language: 'en',
+            templateParams: {
+                body: { '1': 'Noura', '2': 'DGR-1', '3': '5.000 KWD', '4': 'https://target-kw.com/pay/DGR-1' }
+            },
+            quietHoursExceptionRequested: true,
+            hasQuietHoursBypassPermission: true,
+            operatorReason: 'Urgent customer inquiry',
+            confirmed: true,
+            now: quietTime
+        });
+        expect(quietBypassAllowed.allowed).toBe(true);
+        expect(quietBypassAllowed.quietHours.bypassed).toBe(true);
+    });
 });
