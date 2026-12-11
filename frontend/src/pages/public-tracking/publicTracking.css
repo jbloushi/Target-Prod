@@ -99,6 +99,28 @@
   font-family: 'Cairo', 'Inter', system-ui, -apple-system, sans-serif;
 }
 
+.tl-public-track :is(h1, h2, h3, h4, h5, h6, button, input, textarea, select) {
+  font-family: inherit;
+}
+
+.tl-public-track .font-mono {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, 'Liberation Mono',
+    'Courier New', monospace;
+}
+
+.tl-public-track #public-track-input {
+  border: 0;
+  box-shadow: none;
+  outline: none;
+  background-color: transparent;
+}
+
+.tl-public-track #public-track-input:focus {
+  border: 0;
+  box-shadow: none;
+  outline: none;
+}
+
 .tl-public-track ::selection {
   background-color: var(--tl-royal);
   color: var(--tl-white);

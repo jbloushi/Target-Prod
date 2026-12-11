@@ -210,14 +210,14 @@ export const PublicTrackingLandingPage = () => {
                   maxLength={48}
                   spellCheck={false}
                   autoCapitalize="characters"
-                  dir="ltr"
+                  dir={searchInput ? 'ltr' : activeLang === 'ar' ? 'rtl' : 'ltr'}
                   value={searchInput}
                   onChange={(e) => {
                     setSearchInput(e.target.value);
                     if (validationError) setValidationError('');
                   }}
                   placeholder={copy.hero.placeholder}
-                  className={`w-full min-w-0 bg-transparent px-3.5 py-2.5 text-base font-semibold text-[#0e1430] outline-none placeholder:font-normal placeholder:text-[#9aa0bd] ${
+                  className={`w-full min-w-0 border-0 bg-transparent px-3.5 py-2.5 text-base font-semibold text-[#0e1430] shadow-none outline-none focus:border-0 focus:ring-0 focus:outline-none placeholder:font-normal placeholder:text-[#9aa0bd] ${
                     activeLang === 'ar' ? 'text-right' : 'text-left'
                   }`}
                 />

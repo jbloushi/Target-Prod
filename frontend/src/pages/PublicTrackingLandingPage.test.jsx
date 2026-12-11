@@ -110,6 +110,11 @@ describe('PublicTrackingLandingPage', () => {
     expect(screen.getByText('رادار الشحن الجوي')).toBeInTheDocument();
     expect(document.documentElement.dir).toBe('rtl');
     expect(document.documentElement.lang).toBe('ar');
+
+    const arInput = screen.getByLabelText(/رقم التتبع/i);
+    expect(arInput).toHaveAttribute('dir', 'rtl');
+    fireEvent.change(arInput, { target: { value: 'TRK-38298485901' } });
+    expect(arInput).toHaveAttribute('dir', 'ltr');
   });
 
   it('honors ?lang=ar query parameter on initial load and shows Dashboard for authenticated users', () => {
