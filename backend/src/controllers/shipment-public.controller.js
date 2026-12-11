@@ -548,10 +548,125 @@ exports.sendReceiverLocationOtp = async (req, res) => {
     }
 };
 
+function parseLocationCoordinates(body) {
+    if (!body || typeof body !== 'object' || Array.isArray(body)) {
+        return { lat: null, lng: null, error: 'Valid latitude and longitude coordinates are required' };
+    }
+
+    const toCoord = (value) => {
+        if (value === undefined || value === null || value === '' || typeof value === 'boolean' || typeof value === 'object') {
+            return NaN;
+        }
+        return Number(value);
+    };
+
+    let lat = null;
+    let lng = null;
+
+    const hasLatLngNames = body.latitude !== undefined && body.latitude !== null && body.latitude !== ''
+        && body.longitude !== undefined && body.longitude !== null && body.longitude !== '';
+    const hasShortNames = body.lat !== undefined && body.lat !== null && body.lat !== ''
+        && body.lng !== undefined && body.lng !== null && body.lng !== '';
+
+    if (hasLatLngNames) {
+        lat = toCoord(body.latitude);
+        lng = toCoord(body.longitude);
+    } else if (hasShortNames) {
+        lat = toCoord(body.lat);
+        lng = toCoord(body.lng);
+    } else if (Array.isArray(body.coordinates) && body.coordinates.length >= 2) {
+        const c0 = toCoord(body.coordinates[0]);
+        const c1 = toCoord(body.coordinates[1]);
+
+        if (!Number.isFinite(c0) || !Number.isFinite(c1)) {
+            return { lat: null, lng: null, error: 'Valid latitude and longitude coordinates are required' };
+        }
+
+        // Detect inverted [lat, lng] specifically within Kuwait/GCC regional bounds
+        // Kuwait Latitude is ~28.5 to ~30.5; Longitude is ~46.5 to ~49.0
+        if (c0 >= 28 && c0 <= 31 && c1 >= 46 && c1 <= 49) {
+            lat = c0;
+            lng = c1;
+        } else if (c1 >= 28 && c1 <= 31 && c0 >= 46 && c0 <= 49) {
+            lng = c0;
+            lat = c1;
+        } else {
+            // GeoJSON standard: [longitude, latitude]
+            lng = c0;
+            lat = c1;
+        }
+    }
+
+    if (lat === null || lng === null || !Number.isFinite(lat) || !Number.isFinite(lng)) {
+        return { lat: null, lng: null, error: 'Valid latitude and longitude coordinates are required' };
+    }
+    if (lat < -90 || lat > 90) {
+        return { lat: null, lng: null, error: 'Latitude must be a valid number between -90 and 90' };
+    }
+    if (lng < -180 || lng > 180) {
+        return { lat: null, lng: null, error: 'Longitude must be a valid number between -180 and 180' };
+    }
+
+    return { lat, lng, error: null };
+}
+
+function normalizePlainObject(value) {
+    return value && typeof value === 'object' && !Array.isArray(value) ? value : {};
+}
+
+function buildUpdatedDestination(oldDestination, body, lat, lng, extra = {}) {
+    const formattedAddress = body.formattedAddress || body.address || oldDestination.formattedAddress || '';
+    const deliveryNotes = body.deliveryNotes || body.notes || body.landmark || oldDestination.deliveryNotes || '';
+    const buildingName = body.buildingName || oldDestination.buildingName || '';
+    const unitNumber = body.unitNumber || oldDestination.unitNumber || '';
+    const floor = body.floor || oldDestination.floor || '';
+    const landmark = body.landmark || oldDestination.landmark || '';
+    const city = body.city || oldDestination.city || '';
+    const state = body.state || oldDestination.state || '';
+    const postalCode = body.postalCode || oldDestination.postalCode || '';
+    const country = body.country || oldDestination.country || 'Kuwait';
+    const countryCode = body.countryCode || oldDestination.countryCode || 'KW';
+
+    let streetLines;
+    if (Array.isArray(body.streetLines) && body.streetLines.length > 0) {
+        streetLines = body.streetLines;
+    } else if (typeof body.streetLines === 'string' && body.streetLines.trim()) {
+        streetLines = [body.streetLines.trim(), ''];
+    } else {
+        streetLines = oldDestination.streetLines || [formattedAddress, ''];
+    }
+
+    return {
+        ...oldDestination,
+        formattedAddress,
+        latitude: lat,
+        longitude: lng,
+        coordinates: [lng, lat],
+        streetLines,
+        city,
+        state,
+        postalCode,
+        country,
+        countryCode,
+        buildingName,
+        unitNumber,
+        floor,
+        landmark,
+        deliveryNotes,
+        ...extra
+    };
+}
+
+function resolveClientIp(req) {
+    const forwarded = req.headers?.['x-forwarded-for'];
+    const raw = req.ip || (Array.isArray(forwarded) ? forwarded[0] : forwarded) || '';
+    return String(raw).slice(0, 191) || null;
+}
+
 exports.verifyReceiverLocationOtp = async (req, res) => {
     try {
         const { trackingNumber } = req.params;
-        const { otp } = req.body;
+        const { otp } = normalizePlainObject(req.body);
 
         const record = locationOtpStore.get(trackingNumber);
         if (!record || Date.now() > record.expiresAt) {
@@ -572,9 +687,11 @@ exports.verifyReceiverLocationOtp = async (req, res) => {
             return res.status(400).json({ success: false, error: 'Invalid 6-digit verification code' });
         }
 
-        const otpToken = `TOKEN_${Date.now()}_${randomBytes(8).toString('hex')}`;
+        const now = Date.now();
+        const otpToken = `TOKEN_${now}_${randomBytes(8).toString('hex')}`;
         record.verified = true;
         record.otpToken = otpToken;
+        record.expiresAt = now + 15 * 60 * 1000;
         locationOtpStore.set(trackingNumber, record);
 
         return res.json({
@@ -589,53 +706,55 @@ exports.verifyReceiverLocationOtp = async (req, res) => {
 };
 
 /**
- * Allow receiver to update destination details if enabled (OTP Protected & Audit Logged)
+ * Allow receiver to update destination details (OTP Protected & Audit Logged)
  */
 exports.updatePublicLocation = async (req, res) => {
     try {
         const { trackingNumber } = req.params;
-        const { coordinates, address, streetLines, city, state, postalCode, country, otpToken, deliveryNotes, buildingName, unitNumber, landmark } = req.body;
-        
+        const body = normalizePlainObject(req.body);
+
         const shipment = await prisma.shipment.findUnique({ where: { trackingNumber } });
         if (!shipment) return res.status(404).json({ success: false, error: 'Shipment not found' });
-        
-        // Verify OTP session token if not explicitly allowed via allowPublicLocationUpdate
+
+        // Verify OTP session token
+        const otpToken = typeof body.otpToken === 'string' ? body.otpToken.trim() : '';
         const record = locationOtpStore.get(trackingNumber);
-        const isOtpVerified = record && record.verified && record.otpToken === otpToken;
-        
-        if (!shipment.allowPublicLocationUpdate && !isOtpVerified) {
+        const isOtpVerified = Boolean(
+            otpToken
+            && record
+            && record.verified
+            && record.otpToken === otpToken
+            && (!record.expiresAt || Date.now() <= record.expiresAt)
+        );
+
+        if (!isOtpVerified) {
             return res.status(403).json({ success: false, error: 'Location update requires valid Receiver OTP verification' });
         }
 
-        if (!coordinates || !Array.isArray(coordinates) || coordinates.length !== 2) {
-            return res.status(400).json({ success: false, error: 'Invalid coordinates' });
+        const { lat, lng, error: coordError } = parseLocationCoordinates(body);
+        if (coordError) {
+            return res.status(400).json({ success: false, error: coordError });
         }
 
-        const oldDestination = shipment.destination || {};
-        const updatedDestination = { 
-            ...oldDestination, 
-            formattedAddress: address || oldDestination.formattedAddress, 
-            longitude: coordinates[0], 
-            latitude: coordinates[1],
-            streetLines: streetLines || oldDestination.streetLines,
-            city: city || oldDestination.city,
-            state: state || oldDestination.state,
-            postalCode: postalCode || oldDestination.postalCode,
-            country: country || oldDestination.country,
-            buildingName: buildingName || oldDestination.buildingName,
-            unitNumber: unitNumber || oldDestination.unitNumber,
-            landmark: landmark || oldDestination.landmark,
-            deliveryNotes: deliveryNotes || oldDestination.deliveryNotes
-        };
+        const nowIso = new Date().toISOString();
+        const oldDestination = normalizePlainObject(shipment.destination);
+        const updatedDestination = buildUpdatedDestination(oldDestination, body, lat, lng, {
+            locationConfirmedAt: nowIso
+        });
 
         const history = Array.isArray(shipment.history) ? shipment.history : [];
         const updatedHistory = [
             ...history,
-            { 
-                location: shipment.currentLocation, 
-                status: shipment.status, 
-                description: 'Destination location pinned & updated by receiver via OTP verification', 
-                timestamp: new Date() 
+            {
+                event: 'LOCATION_PINNED_BY_RECEIVER',
+                location: updatedDestination.formattedAddress || updatedDestination.city || 'Kuwait',
+                status: shipment.status || 'out_for_delivery',
+                source: 'receiver_otp',
+                description: 'Destination location pinned & updated by receiver via OTP verification',
+                coordinates: [lng, lat],
+                latitude: lat,
+                longitude: lng,
+                timestamp: nowIso
             }
         ];
 
@@ -643,25 +762,24 @@ exports.updatePublicLocation = async (req, res) => {
             where: { id: shipment.id },
             data: {
                 destination: updatedDestination,
-                allowPublicLocationUpdate: false,
                 history: updatedHistory
             }
         });
 
-        // Record Audit Log for Superadmin
+        // Record Audit Log for Superadmin (non-critical side effect)
         try {
             await prisma.shipmentAuditLog.create({
                 data: {
                     shipmentId: shipment.id,
                     trackingNumber: shipment.trackingNumber,
                     actorType: 'RECEIVER_OTP',
-                    actorName: shipment.destination?.contactPerson || shipment.customerName || 'Receiver',
+                    actorName: oldDestination.contactPerson || shipment.customerName || 'Receiver',
                     action: 'LOCATION_PINNED',
                     fieldChanges: {
                         oldDestination,
                         newDestination: updatedDestination
                     },
-                    ipAddress: req.ip || req.headers['x-forwarded-for'] || null
+                    ipAddress: resolveClientIp(req)
                 }
             });
         } catch (auditErr) {
@@ -672,10 +790,19 @@ exports.updatePublicLocation = async (req, res) => {
         locationOtpStore.delete(trackingNumber);
 
         logger.info(`Shipment ${trackingNumber} destination pinned & updated by receiver via OTP`);
-        res.status(200).json({ success: true, message: 'Location pinned successfully!' });
+        return res.status(200).json({
+            success: true,
+            message: 'Location pinned successfully!',
+            trackingNumber: shipment.trackingNumber,
+            destination: updatedDestination,
+            data: {
+                trackingNumber: shipment.trackingNumber,
+                destination: updatedDestination
+            }
+        });
     } catch (error) {
         logger.error('Error updating public location:', error);
-        res.status(500).json({ success: false, error: 'Failed to update location' });
+        return res.status(500).json({ success: false, error: 'Failed to update location' });
     }
 };
 
@@ -1405,90 +1532,22 @@ exports.updateLocationByToken = async (req, res) => {
             }
         }
 
-        // Coordinate extraction: support latitude/longitude, lat/lng, [lng, lat], [lat, lng]
-        let lat = null;
-        let lng = null;
-
-        if (req.body.latitude !== undefined && req.body.longitude !== undefined) {
-            lat = Number(req.body.latitude);
-            lng = Number(req.body.longitude);
-        } else if (req.body.lat !== undefined && req.body.lng !== undefined) {
-            lat = Number(req.body.lat);
-            lng = Number(req.body.lng);
-        } else if (Array.isArray(req.body.coordinates) && req.body.coordinates.length >= 2) {
-            const c0 = Number(req.body.coordinates[0]);
-            const c1 = Number(req.body.coordinates[1]);
-
-            // Detect inverted [lat, lng] specifically within Kuwait/GCC regional bounds
-            // Kuwait Latitude is ~28.5 to ~30.5; Longitude is ~46.5 to ~49.0
-            if (c0 >= 28 && c0 <= 31 && c1 >= 46 && c1 <= 49) {
-                lat = c0;
-                lng = c1;
-            } else if (c1 >= 28 && c1 <= 31 && c0 >= 46 && c0 <= 49) {
-                lng = c0;
-                lat = c1;
-            } else {
-                // GeoJSON standard: [longitude, latitude]
-                lng = c0;
-                lat = c1;
-            }
-        }
-
-        if (lat === null || lng === null || !Number.isFinite(lat) || !Number.isFinite(lng)) {
+        const body = normalizePlainObject(req.body);
+        const { lat, lng, error: coordError } = parseLocationCoordinates(body);
+        if (coordError) {
             return res.status(400).json({
                 success: false,
-                error: 'Valid latitude and longitude coordinates are required'
+                error: coordError
             });
         }
 
-        if (lat < -90 || lat > 90) {
-            return res.status(400).json({
-                success: false,
-                error: 'Latitude must be a valid number between -90 and 90'
-            });
-        }
-
-        if (lng < -180 || lng > 180) {
-            return res.status(400).json({
-                success: false,
-                error: 'Longitude must be a valid number between -180 and 180'
-            });
-        }
-
-        const oldDestination = shipment.destination || {};
-        const formattedAddress = req.body.formattedAddress || req.body.address || oldDestination.formattedAddress || '';
-        const deliveryNotes = req.body.deliveryNotes || req.body.notes || req.body.landmark || oldDestination.deliveryNotes || '';
-        const buildingName = req.body.buildingName || oldDestination.buildingName || '';
-        const unitNumber = req.body.unitNumber || oldDestination.unitNumber || '';
-        const floor = req.body.floor || oldDestination.floor || '';
-        const landmark = req.body.landmark || oldDestination.landmark || '';
-        const city = req.body.city || oldDestination.city || '';
-        const state = req.body.state || oldDestination.state || '';
-        const postalCode = req.body.postalCode || oldDestination.postalCode || '';
-        const country = req.body.country || oldDestination.country || 'Kuwait';
-        const countryCode = req.body.countryCode || oldDestination.countryCode || 'KW';
-        const streetLines = req.body.streetLines || oldDestination.streetLines || [formattedAddress, ''];
-
+        const oldDestination = normalizePlainObject(shipment.destination);
         const submissionTimestamp = new Date();
-        const updatedDestination = {
-            ...oldDestination,
-            formattedAddress,
-            latitude: lat,
-            longitude: lng,
-            coordinates: [lng, lat],
-            streetLines,
-            city,
-            state,
-            postalCode,
-            country,
-            countryCode,
-            buildingName,
-            unitNumber,
-            floor,
-            landmark,
-            deliveryNotes,
-            locationTokenUsedAt: submissionTimestamp.toISOString()
-        };
+        const nowIso = submissionTimestamp.toISOString();
+        const updatedDestination = buildUpdatedDestination(oldDestination, body, lat, lng, {
+            locationConfirmedAt: nowIso,
+            locationTokenUsedAt: nowIso
+        });
 
         const existingHistory = Array.isArray(shipment.history) ? shipment.history : [];
         const historyEvent = {
@@ -1496,11 +1555,11 @@ exports.updateLocationByToken = async (req, res) => {
             status: shipment.status || 'out_for_delivery',
             source: 'consignee_portal',
             description: 'Consignee confirmed exact GPS delivery pin via self-service portal',
-            location: formattedAddress || `${city || 'Kuwait'}, Kuwait`,
+            location: updatedDestination.formattedAddress || `${updatedDestination.city || 'Kuwait'}, Kuwait`,
             coordinates: [lng, lat],
             latitude: lat,
             longitude: lng,
-            timestamp: submissionTimestamp.toISOString()
+            timestamp: nowIso
         };
         const updatedHistory = [...existingHistory, historyEvent];
 
@@ -1525,13 +1584,13 @@ exports.updateLocationByToken = async (req, res) => {
                     shipmentId: shipment.id,
                     trackingNumber: shipment.trackingNumber,
                     actorType: 'CONSIGNEE_PORTAL',
-                    actorName: shipment.destination?.contactPerson || shipment.customerName || 'Consignee',
+                    actorName: oldDestination.contactPerson || shipment.customerName || 'Consignee',
                     action: 'LOCATION_CONFIRMED_BY_CUSTOMER',
                     fieldChanges: {
                         oldDestination,
                         newDestination: updatedDestination
                     },
-                    ipAddress: req.ip || req.headers['x-forwarded-for'] || null
+                    ipAddress: resolveClientIp(req)
                 }
             });
         } catch (auditErr) {

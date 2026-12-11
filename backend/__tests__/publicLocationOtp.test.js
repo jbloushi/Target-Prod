@@ -376,4 +376,287 @@ describe('Public Location Pre-OTP Phone Verification Gate', () => {
             expect(prisma.shipment.update).toHaveBeenCalledTimes(1);
         });
     });
+
+    describe('PATCH /api/public/shipments/:trackingNumber/location (pin-drop 500 regression & validation)', () => {
+        async function issueVerifiedOtpToken(trackingNumber = 'DGR-2RVN36ZRHRG0') {
+            const sendRes = await request(app)
+                .post(`/api/public/shipments/${trackingNumber}/location/send-otp`)
+                .send({ phone: '+96599115678' });
+            expect(sendRes.status).toBe(200);
+
+            const verifyRes = await request(app)
+                .post(`/api/public/shipments/${trackingNumber}/location/verify-otp`)
+                .send({ otp: sendRes.body.devOtp });
+            expect(verifyRes.status).toBe(200);
+            return verifyRes.body.otpToken;
+        }
+
+        test('persists full OTP pin-drop payload without invalid Prisma fields like allowPublicLocationUpdate', async () => {
+            const shipment = makeShipment({ currentLocation: null });
+            prisma.shipment.findUnique.mockResolvedValue(shipment);
+            prisma.shipment.update.mockResolvedValueOnce({ ...shipment });
+            prisma.shipmentAuditLog.create.mockResolvedValueOnce({});
+
+            const otpToken = await issueVerifiedOtpToken();
+
+            const patchRes = await request(app)
+                .patch('/api/public/shipments/DGR-2RVN36ZRHRG0/location')
+                .set('X-Forwarded-For', '203.0.113.42')
+                .send({
+                    otpToken,
+                    coordinates: [48.0758, 29.3375],
+                    formattedAddress: 'Block 4, Street 2, Building 12, Salmiya, Kuwait',
+                    address: 'Block 4, Street 2, Building 12, Salmiya, Kuwait',
+                    streetLines: ['Block 4, Street 2', 'Building 12'],
+                    city: 'Salmiya',
+                    state: 'Hawalli',
+                    postalCode: '22004',
+                    country: 'Kuwait',
+                    countryCode: 'KW',
+                    buildingName: 'Al Dana Tower',
+                    unitNumber: 'Apt 8',
+                    floor: '3',
+                    landmark: 'Near Marina Mall',
+                    deliveryNotes: 'Call upon arrival at gate B'
+                });
+
+            expect(patchRes.status).toBe(200);
+            expect(patchRes.body).toMatchObject({
+                success: true,
+                trackingNumber: 'DGR-2RVN36ZRHRG0'
+            });
+
+            expect(prisma.shipment.update).toHaveBeenCalledTimes(1);
+            const updateArg = prisma.shipment.update.mock.calls[0][0];
+            expect(updateArg.where).toEqual({ id: shipment.id });
+            expect(Object.keys(updateArg.data).sort()).toEqual(['destination', 'history']);
+            expect(updateArg.data).not.toHaveProperty('allowPublicLocationUpdate');
+
+            expect(updateArg.data.destination).toMatchObject({
+                formattedAddress: 'Block 4, Street 2, Building 12, Salmiya, Kuwait',
+                latitude: 29.3375,
+                longitude: 48.0758,
+                coordinates: [48.0758, 29.3375],
+                streetLines: ['Block 4, Street 2', 'Building 12'],
+                city: 'Salmiya',
+                state: 'Hawalli',
+                postalCode: '22004',
+                country: 'Kuwait',
+                countryCode: 'KW',
+                buildingName: 'Al Dana Tower',
+                unitNumber: 'Apt 8',
+                floor: '3',
+                landmark: 'Near Marina Mall',
+                deliveryNotes: 'Call upon arrival at gate B'
+            });
+            expect(typeof updateArg.data.destination.locationConfirmedAt).toBe('string');
+
+            const addedEvent = updateArg.data.history[updateArg.data.history.length - 1];
+            expect(addedEvent).toMatchObject({
+                event: 'LOCATION_PINNED_BY_RECEIVER',
+                location: 'Block 4, Street 2, Building 12, Salmiya, Kuwait',
+                coordinates: [48.0758, 29.3375],
+                latitude: 29.3375,
+                longitude: 48.0758
+            });
+            expect(typeof addedEvent.timestamp).toBe('string');
+
+            expect(prisma.shipmentAuditLog.create).toHaveBeenCalledWith(expect.objectContaining({
+                data: expect.objectContaining({
+                    shipmentId: shipment.id,
+                    trackingNumber: 'DGR-2RVN36ZRHRG0',
+                    actorType: 'RECEIVER_OTP',
+                    action: 'LOCATION_PINNED'
+                })
+            }));
+        });
+
+        test('normalizes inverted Kuwait [lat, lng] coordinates and supports latitude/longitude or lat/lng', async () => {
+            const shipment = makeShipment({ destination: null });
+            prisma.shipment.findUnique.mockResolvedValue(shipment);
+            prisma.shipment.update.mockResolvedValue({ ...shipment });
+            prisma.shipmentAuditLog.create.mockResolvedValue({});
+
+            // Need send-otp to find phone, so supply destination with phone for send-otp, then null destination for patch
+            prisma.shipment.findUnique
+                .mockResolvedValueOnce(makeShipment()) // send-otp
+                .mockResolvedValueOnce(makeShipment({ destination: null })); // patch
+
+            const otpToken = await issueVerifiedOtpToken();
+            const swappedRes = await request(app)
+                .patch('/api/public/shipments/DGR-2RVN36ZRHRG0/location')
+                .send({
+                    otpToken,
+                    coordinates: [29.3759, 47.9774],
+                    notes: 'Ring bell twice'
+                });
+
+            expect(swappedRes.status).toBe(200);
+            const firstUpdate = prisma.shipment.update.mock.calls[0][0].data;
+            expect(firstUpdate.destination.latitude).toBe(29.3759);
+            expect(firstUpdate.destination.longitude).toBe(47.9774);
+            expect(firstUpdate.destination.coordinates).toEqual([47.9774, 29.3759]);
+            expect(firstUpdate.destination.deliveryNotes).toBe('Ring bell twice');
+
+            // Verify explicit lat/lng payload
+            publicController.__resetLocationOtpStores();
+            prisma.shipment.findUnique.mockResolvedValue(makeShipment());
+            const otpToken2 = await issueVerifiedOtpToken();
+            const latLngRes = await request(app)
+                .patch('/api/public/shipments/DGR-2RVN36ZRHRG0/location')
+                .send({
+                    otpToken: otpToken2,
+                    lat: 29.3117,
+                    lng: 47.4818,
+                    address: 'Kuwait City'
+                });
+            expect(latLngRes.status).toBe(200);
+            const secondUpdate = prisma.shipment.update.mock.calls[1][0].data;
+            expect(secondUpdate.destination.latitude).toBe(29.3117);
+            expect(secondUpdate.destination.longitude).toBe(47.4818);
+        });
+
+        test.each([
+            [{}, 'missing coordinates'],
+            [{ coordinates: [] }, 'empty coordinates array'],
+            [{ coordinates: ['abc', 'def'] }, 'non-numeric coordinates'],
+            [{ coordinates: [null, null] }, 'null coordinates'],
+            [{ latitude: 95, longitude: 47.9774 }, 'latitude > 90'],
+            [{ latitude: -95, longitude: 47.9774 }, 'latitude < -90'],
+            [{ latitude: 29.3759, longitude: 185 }, 'longitude > 180'],
+            [{ latitude: 29.3759, longitude: -185 }, 'longitude < -180']
+        ])('returns 400 for invalid pin payload (%s)', async (badCoords) => {
+            prisma.shipment.findUnique.mockResolvedValue(makeShipment());
+            const otpToken = await issueVerifiedOtpToken();
+
+            const res = await request(app)
+                .patch('/api/public/shipments/DGR-2RVN36ZRHRG0/location')
+                .send({ otpToken, ...badCoords });
+
+            expect(res.status).toBe(400);
+            expect(res.body.success).toBe(false);
+            expect(res.body.error).toBeTruthy();
+            expect(prisma.shipment.update).not.toHaveBeenCalled();
+        });
+
+        test('returns 403 when otpToken is missing, mismatched, or expired', async () => {
+            prisma.shipment.findUnique.mockResolvedValue(makeShipment());
+            const otpToken = await issueVerifiedOtpToken();
+
+            const missingRes = await request(app)
+                .patch('/api/public/shipments/DGR-2RVN36ZRHRG0/location')
+                .send({ coordinates: [47.9774, 29.3759] });
+            expect(missingRes.status).toBe(403);
+
+            const wrongRes = await request(app)
+                .patch('/api/public/shipments/DGR-2RVN36ZRHRG0/location')
+                .send({ otpToken: 'TOKEN_WRONG', coordinates: [47.9774, 29.3759] });
+            expect(wrongRes.status).toBe(403);
+
+            // Simulate expired verified token (> 15 min after verify-otp)
+            const nowSpy = jest.spyOn(Date, 'now').mockReturnValue(Date.now() + 16 * 60 * 1000);
+            const expiredRes = await request(app)
+                .patch('/api/public/shipments/DGR-2RVN36ZRHRG0/location')
+                .send({ otpToken, coordinates: [47.9774, 29.3759] });
+            nowSpy.mockRestore();
+
+            expect(expiredRes.status).toBe(403);
+            expect(prisma.shipment.update).not.toHaveBeenCalled();
+        });
+
+        test('still returns 200 when non-critical audit log creation fails', async () => {
+            const shipment = makeShipment();
+            prisma.shipment.findUnique.mockResolvedValue(shipment);
+            prisma.shipment.update.mockResolvedValueOnce({ ...shipment });
+            prisma.shipmentAuditLog.create.mockRejectedValueOnce(new Error('Audit DB unavailable'));
+
+            const otpToken = await issueVerifiedOtpToken();
+            const res = await request(app)
+                .patch('/api/public/shipments/DGR-2RVN36ZRHRG0/location')
+                .send({
+                    otpToken,
+                    coordinates: [47.9774, 29.3759],
+                    formattedAddress: 'Salmiya Block 4',
+                    deliveryNotes: 'Leave with security'
+                });
+
+            expect(res.status).toBe(200);
+            expect(res.body.success).toBe(true);
+            expect(prisma.shipment.update).toHaveBeenCalledTimes(1);
+        });
+    });
+
+    describe('POST/PATCH /api/public/shipments/location (single-use token flow)', () => {
+        test('confirms full pin-drop payload via X-Location-Token without invalid fields or audit crash', async () => {
+            const shipment = makeShipment({
+                locationToken: 'loc-tok-abc123',
+                locationTokenExpiresAt: new Date(Date.now() + 60 * 60 * 1000).toISOString()
+            });
+            prisma.shipment.findFirst.mockResolvedValueOnce(shipment);
+            prisma.shipment.update.mockResolvedValueOnce({ ...shipment });
+            prisma.shipmentAuditLog.create.mockRejectedValueOnce(new Error('Audit write failed'));
+
+            const res = await request(app)
+                .post('/api/public/shipments/location')
+                .set('X-Location-Token', 'loc-tok-abc123')
+                .send({
+                    coordinates: [48.0758, 29.3375],
+                    latitude: 29.3375,
+                    longitude: 48.0758,
+                    formattedAddress: 'Salmiya Block 10, St 5',
+                    address: 'Salmiya Block 10, St 5',
+                    streetLines: ['Block 10, St 5', ''],
+                    city: 'Salmiya',
+                    state: 'Hawalli',
+                    postalCode: '22010',
+                    country: 'Kuwait',
+                    countryCode: 'KW',
+                    buildingName: 'Sea View Bldg',
+                    unitNumber: '4B',
+                    floor: '2',
+                    landmark: 'Opposite Co-op',
+                    deliveryNotes: 'Call before delivery',
+                    notes: 'Call before delivery'
+                });
+
+            expect(res.status).toBe(200);
+            expect(res.body).toMatchObject({
+                success: true,
+                trackingNumber: 'DGR-2RVN36ZRHRG0'
+            });
+
+            const updateArg = prisma.shipment.update.mock.calls[0][0];
+            expect(updateArg.data).not.toHaveProperty('allowPublicLocationUpdate');
+            expect(updateArg.data.destination).toMatchObject({
+                formattedAddress: 'Salmiya Block 10, St 5',
+                latitude: 29.3375,
+                longitude: 48.0758,
+                coordinates: [48.0758, 29.3375],
+                buildingName: 'Sea View Bldg',
+                unitNumber: '4B',
+                floor: '2',
+                landmark: 'Opposite Co-op',
+                deliveryNotes: 'Call before delivery'
+            });
+            expect(typeof updateArg.data.destination.locationConfirmedAt).toBe('string');
+            expect(typeof updateArg.data.destination.locationTokenUsedAt).toBe('string');
+        });
+
+        test('returns 400 (never 500) when token-mode request has no body', async () => {
+            const shipment = makeShipment({
+                locationToken: 'loc-tok-empty',
+                locationTokenExpiresAt: new Date(Date.now() + 60 * 60 * 1000).toISOString()
+            });
+            prisma.shipment.findFirst.mockResolvedValueOnce(shipment);
+
+            const res = await request(app)
+                .post('/api/public/shipments/location')
+                .set('X-Location-Token', 'loc-tok-empty');
+
+            expect(res.status).toBe(400);
+            expect(res.body.success).toBe(false);
+            expect(res.body.error).toMatch(/coordinates/i);
+            expect(prisma.shipment.update).not.toHaveBeenCalled();
+        });
+    });
 });
