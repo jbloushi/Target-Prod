@@ -334,15 +334,14 @@ function buildSyncedTemplatePayload(templateName, eventType, context, target, cu
     if (templateName === 'payment_request_v1') {
         const recipientName = target?.name || context.recipientName || 'Valued Customer';
         const amountDue = customMessage?.amount || context.amountDue || '0.000 KWD';
-        const issueDate = context.shipmentDateDisplay || formatDisplayDate(context.currentStatusDatetime || new Date(), false) || formatDisplayDate(new Date(), false);
         const paymentLink = customMessage?.paymentLink || context.publicPaymentLink || `https://target-kw.com/pay/${encodeURIComponent(displayTracking)}`;
         return adaptTemplateParamsToInboxSchema('payment_request_v1', inboxTemplate, {
-            headerValue: displayTracking,
-            bodyValues: [recipientName, displayTracking, amountDue, issueDate, paymentLink],
+            headerValue: null,
+            bodyValues: [recipientName, displayTracking, amountDue, paymentLink],
             defaultBodyCount: 4,
             buttonUrlValue: paymentLink,
-            includeDefaultButton: true,
-            defaultLanguage: 'en_US',
+            includeDefaultButton: false,
+            defaultLanguage: 'en',
             defaultCategory: 'UTILITY'
         });
     }

@@ -608,23 +608,13 @@ function buildMetaMessagePayload(toPhone, eventType, context, templateNameOverri
         const paymentLink = context.publicPaymentLink || context.paymentUrl || `https://target-kw.com/pay/${displayTracking}`;
         components = [
             {
-                type: 'header',
-                parameters: [{ type: 'text', text: displayTracking }]
-            },
-            {
                 type: 'body',
                 parameters: [
                     { type: 'text', text: context.recipientName || 'Valued Customer' },
                     { type: 'text', text: displayTracking },
                     { type: 'text', text: context.amountDue || '0.000 KWD' },
-                    { type: 'text', text: dateFormatted }
+                    { type: 'text', text: paymentLink }
                 ]
-            },
-            {
-                type: 'button',
-                sub_type: 'url',
-                index: '0',
-                parameters: [{ type: 'text', text: paymentLink }]
             }
         ];
     } else if (targetTemplateName === 'location_request_v1') {

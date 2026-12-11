@@ -363,17 +363,13 @@ describe('WhatsApp Meta Template Catalog Parity & Schema Parity', () => {
             const bodyComponent = payload.template.components.find(c => c.type === 'body');
             expect(bodyComponent).toBeDefined();
             expect(bodyComponent.parameters.length).toBe(4);
-            // 1: Recipient Name, 2: Tracking Number, 3: Amount Due, 4: Issue Date
+            // 1: Recipient Name, 2: Tracking Number, 3: Amount Due, 4: Payment Link
             expect(bodyComponent.parameters[0].text).toBe('Fatima Al-Kandari');
             expect(bodyComponent.parameters[1].text).toBe('TRG-PAY-999');
             expect(bodyComponent.parameters[2].text).toBe('12.500 KWD');
-            expect(bodyComponent.parameters[3].text).toBeDefined();
-
-            const buttonComponent = payload.template.components.find(c => c.type === 'button');
-            expect(buttonComponent).toBeDefined();
-            expect(buttonComponent.sub_type).toBe('url');
-            expect(buttonComponent.index).toBe('0');
-            expect(buttonComponent.parameters[0].text).toBe('https://target.ottu.com/checkout/tok_test_123');
+            expect(bodyComponent.parameters[3].text).toBe('https://target.ottu.com/checkout/tok_test_123');
+            expect(payload.template.components.find(c => c.type === 'header')).toBeUndefined();
+            expect(payload.template.components.find(c => c.type === 'button')).toBeUndefined();
         });
     });
 });

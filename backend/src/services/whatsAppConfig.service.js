@@ -552,19 +552,17 @@ const APPROVED_TEMPLATES_CATALOG = [
         compatibleCategories: ['SHIPMENT_LIFECYCLE', 'STAFF_ACTION'],
         compatibleEvents: ['payment_link_ready', 'manual_payment_request', 'payment_link', 'confirmed_resend'],
         compatibleRoles: ['sender', 'receiver'],
-        headerVariables: [
-            { index: 1, key: 'trackingNumber', label: 'Tracking Number', defaultSource: 'shipment.trackingNumber', required: true }
-        ],
+        headerVariables: [],
         requiredVariables: [
             { index: 1, key: 'recipientName', label: 'Delivery Recipient Name', defaultSource: 'recipient.name', required: true },
             { index: 2, key: 'trackingNumber', label: 'Tracking Number', defaultSource: 'shipment.trackingNumber', required: true },
             { index: 3, key: 'amountDue', label: 'Amount Due', defaultSource: 'shipment.amountDue', required: true },
-            { index: 4, key: 'issueDate', label: 'Issue Date', defaultSource: 'shipment.issueDate', required: true }
+            { index: 4, key: 'paymentLink', label: 'Payment Link', defaultSource: 'shipment.publicPaymentLink', required: true }
         ],
         body: {
-            en_US: 'Hello {{1}},\n\nPayment request for shipment {{2}}.\n\n💰 Amount Due: {{3}}\n📅 Issue Date: {{4}}\n\nPlease complete secure payment via K-Net / Credit Card using the button below.'
+            en_US: 'Hello {{1}},\n\nPayment is requested for shipment {{2}}.\n\nAmount due: {{3}}\nPayment link: {{4}}\n\nPlease use the secure link above to complete payment.'
         },
-        buttons: [{ type: 'URL', text: 'Pay Now', url: '{{1}}', defaultSource: 'shipment.publicPaymentLink' }]
+        buttons: []
     },
     {
         name: 'location_request_v1',
