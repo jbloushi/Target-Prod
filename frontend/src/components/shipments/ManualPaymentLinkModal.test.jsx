@@ -1,12 +1,15 @@
 import React from 'react';
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import ManualPaymentLinkModal from './ManualPaymentLinkModal';
-import api from '../../services/api';
+import api, { whatsappService } from '../../services/api';
 
 vi.mock('../../services/api', () => ({
     default: {
         post: vi.fn()
+    },
+    whatsappService: {
+        previewPolicy: vi.fn()
     }
 }));
 
@@ -35,6 +38,37 @@ describe('ManualPaymentLinkModal Component', () => {
 
     beforeEach(() => {
         vi.clearAllMocks();
+        whatsappService.previewPolicy.mockResolvedValue({
+            success: true,
+            preview: {
+                decision: 'SEND',
+                outcome: 'ALLOW',
+                eventType: 'payment_request',
+                deliveryRecipient: {
+                    role: 'receiver',
+                    normalizedRole: 'receiver',
+                    name: 'Ahmad Al-Consignee',
+                    phoneMasked: '+965****2233'
+                },
+                sender: {
+                    provider: 'CHATWOOT',
+                    inboxId: '2'
+                },
+                template: {
+                    name: 'payment_request_v1',
+                    language: 'en_US'
+                },
+                quietHours: {
+                    active: false,
+                    timezone: 'Asia/Kuwait',
+                    window: '22:00-08:00'
+                }
+            }
+        });
+    });
+
+    afterEach(() => {
+        vi.useRealTimers();
     });
 
     it('renders null when isOpen is false', () => {
@@ -71,14 +105,14 @@ describe('ManualPaymentLinkModal Component', () => {
             />
         );
 
-        // Initially consignee
-        expect(screen.getAllByText('Ahmad Al-Consignee').length).toBeGreaterThanOrEqual(1);
-
-        // Switch to shipper
-        const roleSelect = screen.getByTestId('recipient-role-select');
-        fireEvent.change(roleSelect, { target: { value: 'shipper' } });
-
+        // Initially shipper
         expect(screen.getAllByText('Salem Al-Shipper').length).toBeGreaterThanOrEqual(1);
+
+        // Switch to consignee
+        const roleSelect = screen.getByTestId('recipient-role-select');
+        fireEvent.change(roleSelect, { target: { value: 'consignee' } });
+
+        expect(screen.getAllByText('Ahmad Al-Consignee').length).toBeGreaterThanOrEqual(1);
     });
 
     it('validates URL field and rejects non-HTTP/HTTPS URLs', async () => {
@@ -181,12 +215,81 @@ describe('ManualPaymentLinkModal Component', () => {
                 {
                     customPaymentUrl: 'https://target.ottu.com/checkout/tok_live_abc',
                     amount: '14.500',
-                    recipientRole: 'consignee'
+                    recipientRole: 'shipper',
+                    confirmed: true
                 }
             );
             expect(mockEnqueueSnackbar).toHaveBeenCalledWith(
                 expect.stringContaining('WhatsApp payment link successfully dispatched'),
                 { variant: 'success' }
+            );
+            expect(onSuccessMock).toHaveBeenCalled();
+            expect(onCloseMock).toHaveBeenCalled();
+        });
+    });
+
+    it('blocks submission when policy preview returns BLOCKED', async () => {
+        whatsappService.previewPolicy.mockResolvedValueOnce({
+            success: true,
+            preview: {
+                decision: 'BLOCKED',
+                outcome: 'BLOCK_DISABLED',
+                reasonCode: 'EVENT_RULE_DISABLED',
+                reason: 'Payment request notifications are disabled by policy.',
+                eventType: 'payment_request',
+                sender: { provider: 'CHATWOOT', inboxId: '2' }
+            }
+        });
+
+        render(
+            <ManualPaymentLinkModal
+                isOpen={true}
+                onClose={vi.fn()}
+                shipment={mockShipment}
+            />
+        );
+
+        await waitFor(() => {
+            expect(screen.getByTestId('payment-policy-blocked')).toHaveTextContent(
+                'Payment request notifications are disabled by policy.'
+            );
+        });
+
+        expect(screen.getByTestId('submit-payment-link-btn')).toBeDisabled();
+    });
+
+    it('handles HTTP 202 queued response cleanly', async () => {
+        api.post.mockResolvedValueOnce({
+            status: 202,
+            data: {
+                success: true,
+                queued: true,
+                dispatchStatus: 'QUEUED',
+                message: 'Payment link notification queued for Kuwait quiet hours.'
+            }
+        });
+
+        const onSuccessMock = vi.fn();
+        const onCloseMock = vi.fn();
+
+        render(
+            <ManualPaymentLinkModal
+                isOpen={true}
+                onClose={onCloseMock}
+                onSuccess={onSuccessMock}
+                shipment={mockShipment}
+            />
+        );
+
+        fireEvent.change(screen.getByTestId('custom-payment-url-input'), {
+            target: { value: 'https://target.ottu.com/checkout/queued_123' }
+        });
+        fireEvent.click(screen.getByTestId('submit-payment-link-btn'));
+
+        await waitFor(() => {
+            expect(mockEnqueueSnackbar).toHaveBeenCalledWith(
+                'Payment link notification queued for Kuwait quiet hours.',
+                { variant: 'info' }
             );
             expect(onSuccessMock).toHaveBeenCalled();
             expect(onCloseMock).toHaveBeenCalled();
@@ -226,5 +329,114 @@ describe('ManualPaymentLinkModal Component', () => {
             ).toBeInTheDocument();
             expect(onCloseMock).not.toHaveBeenCalled();
         });
+    });
+
+    it('calls previewPolicy with manual_payment_request and forwards quiet-hours exception bypass when authorized', async () => {
+        whatsappService.previewPolicy.mockResolvedValueOnce({
+            success: true,
+            preview: {
+                decision: 'WAIT_QUIET_HOURS',
+                outcome: 'DEFER_QUIET_HOURS',
+                eventType: 'manual_payment_request',
+                deliveryRecipient: {
+                    role: 'receiver',
+                    normalizedRole: 'receiver',
+                    name: 'Ahmad Al-Consignee',
+                    phoneMasked: '+965****2233'
+                },
+                sender: { provider: 'CHATWOOT', inboxId: '2' },
+                template: { name: 'payment_request_v1', language: 'en_US' },
+                quietHours: { active: true, timezone: 'Asia/Kuwait', window: '22:00-08:00' }
+            }
+        });
+        api.post.mockResolvedValueOnce({
+            status: 200,
+            data: { success: true, message: 'Sent immediately' }
+        });
+
+        render(
+            <ManualPaymentLinkModal
+                isOpen={true}
+                onClose={vi.fn()}
+                shipment={mockShipment}
+                canBypassQuietHours={true}
+            />
+        );
+
+        await waitFor(() => {
+            expect(whatsappService.previewPolicy).toHaveBeenCalledWith(
+                expect.objectContaining({
+                    eventType: 'manual_payment_request',
+                    messageAction: 'manual_payment_request',
+                    category: 'STAFF_ACTION'
+                })
+            );
+            expect(screen.getByTestId('payment-quiet-hours-banner')).toBeInTheDocument();
+        });
+
+        fireEvent.change(screen.getByTestId('custom-payment-url-input'), {
+            target: { value: 'https://target.ottu.com/checkout/urgent_123' }
+        });
+        fireEvent.click(screen.getByTestId('payment-quiet-hours-exception-checkbox'));
+
+        expect(screen.getByTestId('submit-payment-link-btn')).toBeDisabled();
+
+        fireEvent.change(screen.getByTestId('payment-operator-reason-input'), {
+            target: { value: 'Customer requested immediate link' }
+        });
+        expect(screen.getByTestId('submit-payment-link-btn')).not.toBeDisabled();
+
+        fireEvent.click(screen.getByTestId('submit-payment-link-btn'));
+
+        await waitFor(() => {
+            expect(api.post).toHaveBeenCalledWith(
+                'shipments/TRG-PL-2026-999/whatsapp/payment-link',
+                {
+                    customPaymentUrl: 'https://target.ottu.com/checkout/urgent_123',
+                    amount: '14.500',
+                    recipientRole: 'shipper',
+                    confirmed: true,
+                    operatorReason: 'Customer requested immediate link',
+                    quietHoursExceptionRequested: true
+                }
+            );
+        });
+    });
+
+    it('falls back to Asia/Kuwait quiet hours when previewPolicy returns 403 and hides override for unauthorized users', async () => {
+        vi.useFakeTimers({ toFake: ['Date'] });
+        vi.setSystemTime(new Date('2026-12-11T20:30:00.000Z')); // 23:30 Asia/Kuwait
+
+        whatsappService.previewPolicy.mockRejectedValue({
+            response: { status: 403, data: { error: 'Forbidden' } }
+        });
+
+        const { unmount } = render(
+            <ManualPaymentLinkModal
+                isOpen={true}
+                onClose={vi.fn()}
+                shipment={mockShipment}
+                canBypassQuietHours={true}
+            />
+        );
+
+        await waitFor(() => {
+            expect(screen.getByTestId('payment-quiet-hours-exception-checkbox')).toBeInTheDocument();
+        });
+        unmount();
+
+        render(
+            <ManualPaymentLinkModal
+                isOpen={true}
+                onClose={vi.fn()}
+                shipment={mockShipment}
+                canBypassQuietHours={false}
+            />
+        );
+
+        await waitFor(() => {
+            expect(screen.getByTestId('payment-quiet-hours-banner')).toBeInTheDocument();
+        });
+        expect(screen.queryByTestId('payment-quiet-hours-exception-checkbox')).not.toBeInTheDocument();
     });
 });

@@ -10,6 +10,7 @@ import { CAPABILITIES, hasCapability, isPlatformRole, isUserRateSuppressed } fro
 import { canDeleteShipmentStatus, getShipmentDeleteErrorMessage } from '../../utils/shipmentDeletionPolicy';
 import { getCarrierDisplayName } from '../../utils/shipmentDisplay';
 import { canViewCarrier, sanitizeCarrierTextForRole } from '../../utils/carrierVisibility';
+import { extractGpsPin, buildGoogleMapsPinUrl, formatGpsCoords } from '../../utils/gpsCoordinates';
 import { generateWaybillPDF } from '../../utils/pdfGenerator';
 import { normalizeStatus, getStepIndex, isNegativeOrExceptionPhrase } from '../../constants/statusConfig';
 import StatusBadge from '../../components/common/StatusBadge';
@@ -17,6 +18,7 @@ import TradeRouteDisplay from '../../components/common/TradeRouteDisplay';
 import ProofOfDeliveryModal from '../../components/ProofOfDeliveryModal';
 import NativeChatDrawer from '../../components/support/NativeChatDrawer';
 import ManualPaymentLinkModal from '../../components/shipments/ManualPaymentLinkModal';
+import { WhatsAppConfirmSendModal } from '../../components/whatsapp/operator';
 import MetricCardV2 from './components/MetricCardV2';
 import ErrorBannerV2 from './components/ErrorBannerV2';
 import ShipmentTimelineTabsV2 from './shipment-details/ShipmentTimelineTabsV2';
@@ -77,8 +79,15 @@ export const ShipmentDetailsV2Page = () => {
     const [resendingUpdate, setResendingUpdate] = useState(false);
     const [sendingLocationReq, setSendingLocationReq] = useState(false);
     const [startingEngagement, setStartingEngagement] = useState(false);
+    const [whatsappConfirmAction, setWhatsappConfirmAction] = useState(null);
     const [isSubmittingComment, setIsSubmittingComment] = useState(false);
     const [statusUpdating, setStatusUpdating] = useState(false);
+    const [copiedGpsCoords, setCopiedGpsCoords] = useState(false);
+    const copyGpsTimeoutRef = useRef(null);
+
+    useEffect(() => () => {
+        if (copyGpsTimeoutRef.current) clearTimeout(copyGpsTimeoutRef.current);
+    }, []);
 
     const loadShipmentData = useCallback(async () => {
         if (!trackingNumber) return;
@@ -176,6 +185,21 @@ export const ShipmentDetailsV2Page = () => {
         if (!shipment?.trackingNumber) return;
         navigator.clipboard.writeText(`${window.location.origin}/track/${shipment.trackingNumber}`);
         enqueueSnackbar(isRTL ? 'تم نسخ رابط التتبع العام' : 'Public tracking link copied!', { variant: 'success' });
+    };
+
+    const handleCopyGpsCoords = async (coordsText) => {
+        if (!coordsText) return;
+        try {
+            if (navigator.clipboard?.writeText) {
+                await navigator.clipboard.writeText(coordsText);
+            }
+            setCopiedGpsCoords(true);
+            if (copyGpsTimeoutRef.current) clearTimeout(copyGpsTimeoutRef.current);
+            copyGpsTimeoutRef.current = setTimeout(() => setCopiedGpsCoords(false), 2000);
+            enqueueSnackbar(isRTL ? 'تم نسخ إحداثيات GPS' : 'GPS coordinates copied!', { variant: 'success' });
+        } catch {
+            enqueueSnackbar(isRTL ? 'تعذر نسخ الإحداثيات' : 'Failed to copy GPS coordinates', { variant: 'error' });
+        }
     };
 
     const handleOpenPdf = (pdfData) => {
@@ -394,61 +418,198 @@ export const ShipmentDetailsV2Page = () => {
         }
     };
 
-    const handleSendWhatsAppRole = async (recipientRole, forceSend = false) => {
+    const getWhatsAppPartyFallback = (role = 'sender') => {
+        const isReceiver = role === 'receiver' || role === 'consignee';
+        return {
+            recipientName: isReceiver
+                ? (shipment?.destination?.contactPerson || shipment?.destination?.name || shipment?.customerName || 'Receiver')
+                : (shipment?.origin?.contactPerson || shipment?.origin?.name || shipment?.organization?.name || 'Sender'),
+            recipientPhone: isReceiver
+                ? (shipment?.destination?.phone || shipment?.customerPhone || '')
+                : (shipment?.origin?.phone || shipment?.customerPhone || ''),
+            recipientRole: isReceiver ? 'receiver' : 'sender'
+        };
+    };
+
+    const handleWhatsAppDispatchResult = async (res, successMsg) => {
+        if (res?.queued || res?.dispatchStatus === 'QUEUED') {
+            enqueueSnackbar(res?.message || (isRTL ? 'تمت جدولة إشعار واتساب لساعات الهدوء' : 'WhatsApp notification queued for quiet hours'), { variant: 'info' });
+        } else {
+            enqueueSnackbar(res?.message || successMsg, { variant: 'success' });
+        }
+        setWhatsappConfirmAction(null);
+        await loadShipmentData();
+    };
+
+    const handleSendWhatsAppRole = (recipientRole, isRetry = false) => {
         if (!isPlatformOps || !shipment?.trackingNumber) return;
-        setSendingWhatsAppRole(recipientRole);
-        try {
-            await whatsappService.sendRoleNotification(shipment.trackingNumber, {
-                recipientRole,
+        const party = getWhatsAppPartyFallback(recipientRole);
+        setWhatsappConfirmAction({
+            title: isRetry
+                ? (isRTL ? `تأكيد إعادة إرسال إشعار ${recipientRole}` : `Confirm Retry WhatsApp (${recipientRole})`)
+                : (isRTL ? `تأكيد إرسال إشعار ${recipientRole}` : `Confirm Send WhatsApp (${recipientRole})`),
+            isResend: Boolean(isRetry),
+            previewPayload: {
+                shipmentId: shipment.id,
+                trackingNumber: shipment.trackingNumber,
                 eventType: 'shipment_created',
-                forceSend
-            });
-            enqueueSnackbar(isRTL ? `تم إرسال إشعار واتساب إلى ${recipientRole}` : `WhatsApp notification sent to ${recipientRole}`, { variant: 'success' });
-            await loadShipmentData();
-        } catch (err) {
-            enqueueSnackbar(err?.response?.data?.error || err?.message || 'WhatsApp dispatch failed', { variant: 'error' });
-        } finally {
-            setSendingWhatsAppRole(null);
-        }
+                recipientRole: party.recipientRole,
+                category: 'SHIPMENT_LIFECYCLE'
+            },
+            fallbackSummary: {
+                ...party,
+                templateName: 'shipment_confirmation_2',
+                ruleLabel: 'shipment_created',
+                category: 'SHIPMENT_LIFECYCLE',
+                requiresReason: Boolean(isRetry)
+            },
+            onExecute: async ({ operatorReason, quietHoursExceptionRequested, confirmed }) => {
+                setSendingWhatsAppRole(recipientRole);
+                try {
+                    const res = await whatsappService.sendRoleNotification(shipment.trackingNumber, {
+                        recipientRole: party.recipientRole,
+                        eventType: 'shipment_created',
+                        force: false,
+                        isResend: Boolean(isRetry),
+                        operatorReason,
+                        quietHoursExceptionRequested,
+                        confirmed
+                    });
+                    await handleWhatsAppDispatchResult(
+                        res,
+                        isRTL ? `تم إرسال إشعار واتساب إلى ${recipientRole}` : `WhatsApp notification sent to ${recipientRole}`
+                    );
+                } finally {
+                    setSendingWhatsAppRole(null);
+                }
+            }
+        });
     };
 
-    const handleResendUpdate = async () => {
+    const handleResendUpdate = () => {
         if (!shipment?.trackingNumber) return;
-        setResendingUpdate(true);
-        try {
-            await whatsappService.resendShipmentUpdate(shipment.trackingNumber);
-            enqueueSnackbar(isRTL ? 'تم إرسال تحديث التتبع عبر واتساب' : 'Tracking update dispatched via WhatsApp!', { variant: 'success' });
-        } catch (err) {
-            enqueueSnackbar(err?.response?.data?.error || err?.message || 'Failed dispatching update', { variant: 'error' });
-        } finally {
-            setResendingUpdate(false);
-        }
+        const party = getWhatsAppPartyFallback('sender');
+        setWhatsappConfirmAction({
+            title: isRTL ? 'تأكيد إعادة إرسال تحديث التتبع' : 'Confirm Resend Tracking Update',
+            isResend: true,
+            previewPayload: {
+                shipmentId: shipment.id,
+                trackingNumber: shipment.trackingNumber,
+                eventType: 'shipment_created',
+                templateName: 'shipment_confirmation_2',
+                recipientRole: 'sender',
+                category: 'SHIPMENT_LIFECYCLE',
+                messageAction: 'resend_update'
+            },
+            fallbackSummary: {
+                ...party,
+                templateName: 'shipment_confirmation_2',
+                ruleLabel: 'shipment_created',
+                category: 'SHIPMENT_LIFECYCLE',
+                requiresReason: true
+            },
+            onExecute: async ({ operatorReason, quietHoursExceptionRequested, confirmed }) => {
+                setResendingUpdate(true);
+                try {
+                    const res = await whatsappService.sendRoleNotification(shipment.trackingNumber, {
+                        eventType: 'shipment_created',
+                        templateName: 'shipment_confirmation_2',
+                        recipientRole: 'sender',
+                        force: false,
+                        isResend: true,
+                        operatorReason,
+                        quietHoursExceptionRequested,
+                        confirmed
+                    });
+                    await handleWhatsAppDispatchResult(
+                        res,
+                        isRTL ? 'تم إرسال تحديث التتبع عبر واتساب' : 'Tracking update dispatched via WhatsApp!'
+                    );
+                } finally {
+                    setResendingUpdate(false);
+                }
+            }
+        });
     };
 
-    const handleRequestLocationPin = async () => {
+    const handleRequestLocationPin = () => {
         if (!shipment?.trackingNumber) return;
-        setSendingLocationReq(true);
-        try {
-            await whatsappService.sendLocationRequest(shipment.trackingNumber);
-            enqueueSnackbar(isRTL ? 'تم إرسال طلب تحديد الموقع للمستلم' : 'GPS location request sent to consignee!', { variant: 'success' });
-        } catch (err) {
-            enqueueSnackbar(err?.response?.data?.error || err?.message || 'Failed sending location request', { variant: 'error' });
-        } finally {
-            setSendingLocationReq(false);
-        }
+        const party = getWhatsAppPartyFallback('receiver');
+        setWhatsappConfirmAction({
+            title: isRTL ? 'تأكيد إرسال طلب الموقع (GPS)' : 'Confirm GPS Location Request',
+            previewPayload: {
+                shipmentId: shipment.id,
+                trackingNumber: shipment.trackingNumber,
+                eventType: 'location_request',
+                templateName: 'location_request_v1',
+                recipientRole: 'receiver',
+                category: 'STAFF_ACTION',
+                messageAction: 'location_request'
+            },
+            fallbackSummary: {
+                ...party,
+                templateName: 'location_request_v1',
+                ruleLabel: 'location_request',
+                category: 'STAFF_ACTION'
+            },
+            onExecute: async ({ operatorReason, quietHoursExceptionRequested, confirmed }) => {
+                setSendingLocationReq(true);
+                try {
+                    const res = await whatsappService.sendLocationRequest(shipment.trackingNumber, {
+                        force: false,
+                        operatorReason,
+                        quietHoursExceptionRequested,
+                        confirmed
+                    });
+                    await handleWhatsAppDispatchResult(
+                        res,
+                        isRTL ? 'تم إرسال طلب تحديد الموقع للمستلم' : 'GPS location request sent to consignee!'
+                    );
+                } finally {
+                    setSendingLocationReq(false);
+                }
+            }
+        });
     };
 
-    const handleStartWhatsAppEngagement = async () => {
+    const handleStartWhatsAppEngagement = () => {
         if (!shipment?.trackingNumber) return;
-        setStartingEngagement(true);
-        try {
-            await whatsappService.startCustomerEngagement(shipment.trackingNumber);
-            enqueueSnackbar(isRTL ? 'تم بدء محادثة واتساب الرسمية' : 'WhatsApp template engagement initiated!', { variant: 'success' });
-        } catch (err) {
-            enqueueSnackbar(err?.response?.data?.error || err?.message || 'Failed starting engagement', { variant: 'error' });
-        } finally {
-            setStartingEngagement(false);
-        }
+        const party = getWhatsAppPartyFallback('receiver');
+        setWhatsappConfirmAction({
+            title: isRTL ? 'تأكيد بدء محادثة واتساب الرسمية' : 'Confirm Customer Engagement WhatsApp',
+            previewPayload: {
+                shipmentId: shipment.id,
+                trackingNumber: shipment.trackingNumber,
+                eventType: 'customer_engagement',
+                templateName: 'customer_inquiry_start',
+                recipientRole: 'receiver',
+                category: 'STAFF_ACTION',
+                messageAction: 'customer_engagement'
+            },
+            fallbackSummary: {
+                ...party,
+                templateName: 'customer_inquiry_start',
+                ruleLabel: 'customer_engagement',
+                category: 'STAFF_ACTION'
+            },
+            onExecute: async ({ operatorReason, quietHoursExceptionRequested, confirmed }) => {
+                setStartingEngagement(true);
+                try {
+                    const res = await whatsappService.startCustomerEngagement(shipment.trackingNumber, {
+                        force: false,
+                        operatorReason,
+                        quietHoursExceptionRequested,
+                        confirmed
+                    });
+                    await handleWhatsAppDispatchResult(
+                        res,
+                        isRTL ? 'تم بدء محادثة واتساب الرسمية' : 'WhatsApp template engagement initiated!'
+                    );
+                } finally {
+                    setStartingEngagement(false);
+                }
+            }
+        });
     };
 
     const handleDelete = async () => {
@@ -466,6 +627,24 @@ export const ShipmentDetailsV2Page = () => {
     // Derived Data
     const sender = shipment?.sender || shipment?.origin || {};
     const receiver = shipment?.receiver || shipment?.destination || {};
+    const receiverGpsSource = extractGpsPin(receiver)
+        ? receiver
+        : (extractGpsPin(shipment?.destination) ? shipment.destination : receiver);
+    const receiverGpsPin = extractGpsPin(receiverGpsSource);
+    const receiverMapsUrl = buildGoogleMapsPinUrl(receiverGpsSource);
+    const formattedReceiverCoords = receiverGpsPin ? formatGpsCoords(receiverGpsPin.lat, receiverGpsPin.lng) : '';
+    const receiverPinConfirmedDate = receiverGpsPin?.confirmedAt ? new Date(receiverGpsPin.confirmedAt) : null;
+    const formattedReceiverPinConfirmedAt = (
+        receiverPinConfirmedDate && !Number.isNaN(receiverPinConfirmedDate.getTime())
+    )
+        ? receiverPinConfirmedDate.toLocaleString(isRTL ? 'ar-KW' : 'en-GB', {
+            year: 'numeric',
+            month: 'short',
+            day: 'numeric',
+            hour: '2-digit',
+            minute: '2-digit'
+        })
+        : null;
     const parcels = useMemo(() => (Array.isArray(shipment?.parcels) ? shipment.parcels : []), [shipment?.parcels]);
     const items = useMemo(() => (Array.isArray(shipment?.items) ? shipment.items : []), [shipment?.items]);
 
@@ -874,6 +1053,54 @@ export const ShipmentDetailsV2Page = () => {
                                                 </p>
                                             )}
                                         </div>
+                                        {receiverGpsPin ? (
+                                            <div className="p-2.5 rounded-xl bg-emerald-50/80 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800/70 text-xs space-y-2">
+                                                <div className="flex flex-wrap items-center justify-between gap-1.5">
+                                                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-100 dark:bg-emerald-500/20 text-emerald-800 dark:text-emerald-200 text-[11px] font-extrabold">
+                                                        <span className="material-symbols-outlined text-xs" aria-hidden="true">pin_drop</span>
+                                                        <span>{isRTL ? 'تم تأكيد موقع GPS' : 'GPS Pin Confirmed'}</span>
+                                                    </span>
+                                                    {formattedReceiverPinConfirmedAt && (
+                                                        <span className="text-[11px] text-emerald-700 dark:text-emerald-300 font-medium">
+                                                            {formattedReceiverPinConfirmedAt}
+                                                        </span>
+                                                    )}
+                                                </div>
+                                                <div className="flex flex-wrap items-center justify-between gap-2">
+                                                    <span dir="ltr" className="font-mono text-xs font-bold text-slate-900 dark:text-white select-all">
+                                                        {formattedReceiverCoords}
+                                                    </span>
+                                                    <div className="flex flex-wrap items-center gap-1.5">
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => handleCopyGpsCoords(formattedReceiverCoords)}
+                                                            className="px-2 py-1 rounded-lg border border-emerald-300 dark:border-emerald-700 bg-white dark:bg-slate-900 text-emerald-800 dark:text-emerald-200 text-[11px] font-bold inline-flex items-center gap-1 hover:bg-emerald-50 dark:hover:bg-emerald-900/40 cursor-pointer"
+                                                        >
+                                                            <span className="material-symbols-outlined text-xs" aria-hidden="true">
+                                                                {copiedGpsCoords ? 'check' : 'content_copy'}
+                                                            </span>
+                                                            <span>{copiedGpsCoords ? (isRTL ? 'تم النسخ' : 'Copied') : (isRTL ? 'نسخ' : 'Copy')}</span>
+                                                        </button>
+                                                        {receiverMapsUrl && (
+                                                            <a
+                                                                href={receiverMapsUrl}
+                                                                target="_blank"
+                                                                rel="noopener noreferrer"
+                                                                className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold inline-flex items-center gap-1"
+                                                            >
+                                                                <span className="material-symbols-outlined text-xs" aria-hidden="true">open_in_new</span>
+                                                                <span>{isRTL ? 'فتح الموقع في خرائط جوجل' : 'Open Pin in Google Maps'}</span>
+                                                            </a>
+                                                        )}
+                                                    </div>
+                                                </div>
+                                            </div>
+                                        ) : (
+                                            <div className="px-2.5 py-2 rounded-xl bg-slate-50/70 dark:bg-slate-800/40 border border-dashed border-slate-200 dark:border-slate-700 text-[11px] text-slate-500 dark:text-slate-400 flex items-center gap-1.5">
+                                                <span className="material-symbols-outlined text-sm text-slate-400" aria-hidden="true">location_off</span>
+                                                <span>{isRTL ? 'لم يتم تأكيد موقع GPS بعد' : 'No GPS pin confirmed yet'}</span>
+                                            </div>
+                                        )}
                                     </section>
                                 </div>
 
@@ -1299,6 +1526,16 @@ export const ShipmentDetailsV2Page = () => {
                 onClose={() => setIsPaymentModalOpen(false)}
                 shipment={shipment}
                 onSuccess={loadShipmentData}
+            />
+
+            <WhatsAppConfirmSendModal
+                isOpen={Boolean(whatsappConfirmAction)}
+                onClose={() => setWhatsappConfirmAction(null)}
+                onConfirm={(ctx) => whatsappConfirmAction?.onExecute?.(ctx)}
+                previewPayload={whatsappConfirmAction?.previewPayload}
+                fallbackSummary={whatsappConfirmAction?.fallbackSummary}
+                title={whatsappConfirmAction?.title}
+                isResend={Boolean(whatsappConfirmAction?.isResend)}
             />
 
             <NativeChatDrawer

@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { fleetService } from '../services/api';
 import { useSnackbar } from 'notistack';
+import { buildGoogleMapsPinUrl, extractGpsPin, formatGpsCoords } from '../utils/gpsCoordinates';
 
 const DriverRunPage = () => {
   const { enqueueSnackbar } = useSnackbar();
@@ -176,8 +177,13 @@ const DriverRunPage = () => {
   };
 
   const openMaps = (dest) => {
-    const query = encodeURIComponent(`${dest.formattedAddress || `${dest.area || dest.city} Block ${dest.block} Street ${dest.street} Kuwait`}`);
-    window.open(`https://www.google.com/maps/search/?api=1&query=${query}`, '_blank');
+    const pinUrl = buildGoogleMapsPinUrl(dest);
+    if (pinUrl) {
+      window.open(pinUrl, '_blank', 'noopener,noreferrer');
+      return;
+    }
+    const query = encodeURIComponent(`${dest?.area || dest?.city || 'Kuwait'} Block ${dest?.block || ''} Street ${dest?.street || ''} Kuwait`.trim());
+    window.open(`https://www.google.com/maps/search/?api=1&query=${query}`, '_blank', 'noopener,noreferrer');
   };
 
   return (
@@ -241,6 +247,8 @@ const DriverRunPage = () => {
 
           {activeRun.shipments.map((s, idx) => {
             const dest = s.destination || {};
+            const gpsPin = extractGpsPin(dest);
+            const isGpsPinned = Boolean(gpsPin);
             const isDelivered = s.status === 'delivered';
             const isException = s.status === 'exception';
 
@@ -256,25 +264,36 @@ const DriverRunPage = () => {
                 }`}
               >
                 {/* Header Row */}
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-2">
-                    <span className="w-7 h-7 rounded-full bg-blue-600 text-white flex items-center justify-center font-bold text-xs shadow-sm">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <span className="w-7 h-7 rounded-full bg-blue-600 text-white flex items-center justify-center font-bold text-xs shadow-sm shrink-0">
                       {idx + 1}
                     </span>
-                    <span className="font-mono text-xs font-bold text-blue-600 dark:text-blue-400">
+                    <span className="font-mono text-xs font-bold text-blue-600 dark:text-blue-400 truncate">
                       {s.trackingNumber}
                     </span>
                   </div>
 
-                  <span className={`px-2.5 py-1 rounded-full text-xs font-bold ${
-                    isDelivered 
-                      ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300'
-                      : isException
-                      ? 'bg-rose-100 text-rose-800 dark:bg-rose-950/60 dark:text-rose-300'
-                      : 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300'
-                  }`}>
-                    {s.status.toUpperCase()}
-                  </span>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    {isGpsPinned && (
+                      <span
+                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-100 dark:bg-emerald-900/50 text-emerald-800 dark:text-emerald-300 text-[11px] font-bold"
+                        title={formatGpsCoords(gpsPin.lat, gpsPin.lng)}
+                      >
+                        <span className="material-symbols-outlined text-[13px]" aria-hidden="true">my_location</span>
+                        <span>GPS Pinned</span>
+                      </span>
+                    )}
+                    <span className={`px-2.5 py-1 rounded-full text-xs font-bold ${
+                      isDelivered 
+                        ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300'
+                        : isException
+                        ? 'bg-rose-100 text-rose-800 dark:bg-rose-950/60 dark:text-rose-300'
+                        : 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300'
+                    }`}>
+                      {s.status.toUpperCase()}
+                    </span>
+                  </div>
                 </div>
 
                 {/* Recipient & Address */}

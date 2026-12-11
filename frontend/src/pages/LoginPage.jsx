@@ -86,9 +86,9 @@ export const LoginPage = () => {
       {/* Left Column: Login Form */}
       <div className="flex flex-col justify-center px-6 py-12 sm:px-12 lg:px-16 max-w-xl mx-auto w-full min-w-0 z-10">
         {/* Brand Header & Language Switcher */}
-        <div className="mb-8 flex items-start justify-between gap-4">
+        <div className="mb-8 flex flex-wrap items-start justify-between gap-3">
           <div>
-            <Link to="/" className="inline-block">
+            <a href="/" className="inline-block">
               <img 
                 src="/images/target-logo.png" 
                 alt="Target Logistics" 
@@ -99,20 +99,29 @@ export const LoginPage = () => {
                 alt="Target Logistics" 
                 className="h-10 sm:h-11 w-auto object-contain hidden dark:block" 
               />
-            </Link>
+            </a>
             <div className="text-[11px] font-bold text-primary tracking-widest uppercase mt-2">
               {isRTL ? 'منظومة إدارة الشحن والخدمات اللوجستية' : 'Global Express Operating Suite'}
             </div>
           </div>
-          <button
-            type="button"
-            onClick={toggleLanguage}
-            className="btn btn-ghost btn-sm px-2.5 rounded-xl font-extrabold text-xs flex items-center gap-1 border border-base-300/80 hover:bg-base-200 transition-colors shrink-0"
-            title={lang === 'en' ? 'التحويل للغة العربية' : 'Switch to English'}
-          >
-            <span className="material-symbols-outlined text-sm text-primary">translate</span>
-            <span className="font-semibold">{lang === 'en' ? '🇰🇼 عربي' : '🇬🇧 EN'}</span>
-          </button>
+          <div className="flex items-center gap-2 shrink-0">
+            <a
+              href="/"
+              className="btn btn-ghost btn-sm px-2.5 rounded-xl font-bold text-xs flex items-center gap-1 border border-base-300/80 hover:bg-base-200 transition-colors shrink-0"
+            >
+              <span className="material-symbols-outlined text-sm text-primary rtl:rotate-180" aria-hidden="true">arrow_back</span>
+              <span>{isRTL ? 'العودة للرئيسية' : 'Back to Home'}</span>
+            </a>
+            <button
+              type="button"
+              onClick={toggleLanguage}
+              className="btn btn-ghost btn-sm px-2.5 rounded-xl font-extrabold text-xs flex items-center gap-1 border border-base-300/80 hover:bg-base-200 transition-colors shrink-0"
+              title={lang === 'en' ? 'التحويل للغة العربية' : 'Switch to English'}
+            >
+              <span className="material-symbols-outlined text-sm text-primary">translate</span>
+              <span className="font-semibold">{lang === 'en' ? '🇰🇼 عربي' : '🇬🇧 EN'}</span>
+            </button>
+          </div>
         </div>
 
         {/* Welcome Text */}

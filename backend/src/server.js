@@ -206,6 +206,7 @@ const supportChatRoutes = require('./routes/supportChat.routes');
 const releaseInfo = require('./utils/releaseInfo');
 
 // Standard API Route Mounting
+app.use('/api/settings', settingsRoutes);
 app.use('/api', whatsappRoutes);
 app.use('/api/support', supportChatRoutes);
 app.post('/api/public/checkout/ottu/webhook', shipmentPublicController.handleOttuWebhook);
@@ -218,7 +219,6 @@ app.patch('/api/public/location/:token', shipmentPublicController.updateLocation
 app.post('/api/webhooks/trackingmore', integrationController.handleTrackingMoreWebhook);
 app.use('/api/public/shipments', shipmentPublicRoutes);
 app.use('/api/auth', authRoutes);
-app.use('/api/settings', settingsRoutes);
 app.use('/api/rate-cards', rateCardRoutes);
 app.use('/api/finance', financeRoutes);
 app.use('/api/users', userRoutes);
@@ -357,6 +357,12 @@ const startServer = async () => {
       // Start background WhatsApp queued notifications drainer
       const whatsappQueueDrainerService = require('./services/whatsappQueueDrainer.service');
       whatsappQueueDrainerService.start();
+
+      // Start background WhatsApp operational alert sweep (guarded against test mode)
+      if (process.env.NODE_ENV !== 'test' && process.env.WHATSAPP_ALERT_SWEEP_ENABLED !== 'false') {
+        const whatsappAlertService = require('./services/whatsappAlert.service');
+        whatsappAlertService.start();
+      }
     } else {
       logger.info(`[Cluster] Skipping singleton cron & queue workers on secondary PM2 instance ${process.env.NODE_APP_INSTANCE}`);
     }
@@ -395,6 +401,8 @@ const startServer = async () => {
           trytonShadowCronService.stop();
           const whatsappQueueDrainerService = require('./services/whatsappQueueDrainer.service');
           whatsappQueueDrainerService.stop();
+          const whatsappAlertService = require('./services/whatsappAlert.service');
+          whatsappAlertService.stop();
           const { jobQueue } = require('./services/queue');
           jobQueue.stop();
           const { closeDB } = require('./config/database');

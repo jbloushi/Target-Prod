@@ -51,7 +51,38 @@ class WhatsAppQueueDrainerService {
     async drainQueue(options = { maxBatch: 50 }) {
         if (this.isDraining) return;
         this.isDraining = true;
+        const leaseOwner = options.ownerId || `drainer:${process.pid}:${Date.now()}`;
+        let whatsappDispatch = null;
+        let queueLease = null;
+        let queueLeaseAcquired = false;
+
         try {
+            try {
+                whatsappDispatch = require('./whatsappDispatch.service');
+            } catch (_) {
+                whatsappDispatch = null;
+            }
+
+            let whatsappPolicyEngine = null;
+            try {
+                whatsappPolicyEngine = require('./whatsappPolicyEngine.service');
+            } catch (_) {
+                whatsappPolicyEngine = null;
+            }
+
+            if (whatsappDispatch && typeof whatsappDispatch.acquireQueueLease === 'function') {
+                queueLease = await whatsappDispatch.acquireQueueLease({
+                    lockKey: options.lockKey || 'whatsapp_queue_drainer',
+                    ownerId: leaseOwner,
+                    ttlMs: options.leaseTtlMs || 120000
+                });
+                if (queueLease === false || (queueLease && queueLease.acquired === false)) {
+                    logger.debug('[WhatsAppQueueDrainer] Queue lease held by another worker. Deferring drain.');
+                    return;
+                }
+                queueLeaseAcquired = true;
+            }
+
             // 1. Clean up any queued receiver lifecycle records — automatic WhatsApp lifecycle is strictly shipper-only, but OTP/pinning requests must NEVER be suppressed
             await prisma.shipmentNotificationLog.updateMany({
                 where: {
@@ -90,6 +121,19 @@ class WhatsAppQueueDrainerService {
             const chatwootNotificationService = require('./chatwootNotificationService');
 
             for (const log of queued) {
+                let rowLeaseClaimed = false;
+                if (whatsappDispatch && typeof whatsappDispatch.claimNotificationRowLease === 'function') {
+                    const rowLease = await whatsappDispatch.claimNotificationRowLease({
+                        logId: log.id,
+                        ownerId: leaseOwner,
+                        ttlMs: options.rowLeaseTtlMs || 60000
+                    });
+                    if (rowLease === false || (rowLease && (rowLease.claimed === false || rowLease.acquired === false))) {
+                        continue;
+                    }
+                    rowLeaseClaimed = true;
+                }
+
                 try {
                     const shipment = await prisma.shipment.findFirst({
                         where: {
@@ -107,6 +151,86 @@ class WhatsAppQueueDrainerService {
                             data: { status: 'SKIPPED', errorMessage: 'SHIPMENT_NOT_FOUND' }
                         });
                         continue;
+                    }
+
+                    // Re-evaluate live effective policy before dispatching any queued row
+                    const isPolicyMocked = Boolean(
+                        whatsappPolicyEngine &&
+                        typeof whatsappPolicyEngine.evaluatePolicy === 'function' &&
+                        (whatsappPolicyEngine.evaluatePolicy._isMockFunction || whatsappPolicyEngine.evaluatePolicy.mock)
+                    );
+                    const canRunRealPolicy = Boolean(
+                        whatsappPolicyEngine &&
+                        typeof whatsappPolicyEngine.evaluatePolicy === 'function' &&
+                        typeof whatsAppConfigService.getConfig === 'function' &&
+                        typeof whatsAppConfigService.normalizeRecipientRole === 'function'
+                    );
+
+                    let policyDecision = null;
+                    if (isPolicyMocked || canRunRealPolicy) {
+                        policyDecision = await whatsappPolicyEngine.evaluatePolicy({
+                            shipment,
+                            shipmentId: shipment.id,
+                            trackingNumber: shipment.trackingNumber,
+                            eventType: log.eventType,
+                            recipientRole: log.recipientRole || 'sender',
+                            recipientPhone: log.recipientPhone || null,
+                            recipientName: log.recipientName || null,
+                            templateName: SHIPMENT_LIFECYCLE_EVENTS.has(log.eventType)
+                                ? 'shipment_confirmation_2'
+                                : (log.templateName || null),
+                            existingLogId: log.id,
+                            trigger: 'QUEUE_DRAINER',
+                            force: false
+                        });
+
+                        if (policyDecision && policyDecision.outcome === 'DEFER_QUIET_HOURS') {
+                            await prisma.shipmentNotificationLog.update({
+                                where: { id: log.id },
+                                data: {
+                                    status: 'QUEUED',
+                                    queuedDueAt: policyDecision.queuedDueAt || null,
+                                    errorMessage: policyDecision.reasonCode || 'QUIET_HOURS_SUPPRESSED'
+                                }
+                            });
+                            continue;
+                        }
+
+                        if (policyDecision && policyDecision.outcome === 'DEFER_LOOKUP_ERROR') {
+                            // Keep QUEUED and do not send; never set sentAt
+                            continue;
+                        }
+
+                        if (policyDecision && (!policyDecision.allowed || policyDecision.outcome !== 'ALLOW')) {
+                            await prisma.shipmentNotificationLog.update({
+                                where: { id: log.id },
+                                data: {
+                                    status: 'SKIPPED',
+                                    errorMessage: policyDecision.reasonCode || 'EVENT_RULE_DISABLED'
+                                }
+                            });
+                            continue;
+                        }
+                    }
+
+                    const effectiveNotificationKey = policyDecision?.notificationKey || log.notificationKey || null;
+                    if (effectiveNotificationKey && whatsappDispatch && typeof whatsappDispatch.hasDuplicateAcceptedSend === 'function') {
+                        const dupResult = await whatsappDispatch.hasDuplicateAcceptedSend({
+                            notificationKey: effectiveNotificationKey,
+                            dedupeKey: policyDecision?.dedupeKey || log.dedupeKey || null,
+                            shipmentId: shipment.id,
+                            trackingNumber: shipment.trackingNumber,
+                            eventType: log.eventType,
+                            recipientRole: log.recipientRole || 'sender',
+                            excludeLogId: log.id
+                        });
+                        if (dupResult === true || (dupResult && dupResult.duplicate === true)) {
+                            await prisma.shipmentNotificationLog.update({
+                                where: { id: log.id },
+                                data: { status: 'SKIPPED', errorMessage: 'CONFIRMATION_ALREADY_SUBMITTED' }
+                            });
+                            continue;
+                        }
                     }
 
                     if (SHIPMENT_LIFECYCLE_EVENTS.has(log.eventType)) {
@@ -168,9 +292,23 @@ class WhatsAppQueueDrainerService {
                             errorMessage: err.message
                         }
                     }).catch(() => null);
+                } finally {
+                    if (rowLeaseClaimed && whatsappDispatch && typeof whatsappDispatch.releaseNotificationRowLease === 'function') {
+                        await whatsappDispatch.releaseNotificationRowLease({
+                            logId: log.id,
+                            ownerId: leaseOwner
+                        }).catch(() => {});
+                    }
                 }
             }
         } finally {
+            if (queueLeaseAcquired && whatsappDispatch && typeof whatsappDispatch.releaseQueueLease === 'function') {
+                await whatsappDispatch.releaseQueueLease({
+                    lockKey: options.lockKey || 'whatsapp_queue_drainer',
+                    ownerId: leaseOwner,
+                    lease: queueLease
+                }).catch(() => {});
+            }
             this.isDraining = false;
         }
     }

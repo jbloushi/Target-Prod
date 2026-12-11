@@ -208,15 +208,18 @@ class ShipmentLifecycleService {
         const triggerVerifiedNotification = (finalShipment) => {
             try {
                 const whatsappService = require('./whatsappIntegration.service');
-                const targetPhone = finalShipment.origin?.phone || finalShipment.senderPhone || finalShipment.user?.phone;
+                const whatsappPolicyEngine = require('./whatsappPolicyEngine.service');
+                const shipper = whatsappPolicyEngine.resolveShipmentParties(finalShipment).shipper;
+                const targetPhone = shipper.phone || finalShipment.origin?.phone || finalShipment.senderPhone || finalShipment.user?.phone;
                 if (targetPhone) {
                     whatsappService.sendNotification({
                         shipment: finalShipment,
                         recipientRole: 'sender',
                         recipientPhone: targetPhone,
-                        recipientName: finalShipment.origin?.contactPerson || finalShipment.user?.name || 'Shipper',
+                        recipientName: shipper.name || finalShipment.origin?.contactPerson || finalShipment.user?.name || 'Shipper',
                         templateName: 'shipment_confirmation_2',
-                        eventType: 'shipment_verified'
+                        eventType: 'shipment_verified',
+                        trigger: 'AUTOMATIC'
                     }).catch(err => {
                         const logger = require('../utils/logger');
                         logger.debug(`[ShipmentLifecycleService] WhatsApp notification skipped/async: ${err.message}`);

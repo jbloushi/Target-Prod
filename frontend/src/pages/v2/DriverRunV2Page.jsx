@@ -6,6 +6,7 @@ import { useLanguage } from '../../context/LanguageContext';
 import { useAuth } from '../../context/AuthContext';
 import { CAPABILITIES, hasCapability } from '../../utils/capabilities';
 import StatusBadge from '../../components/common/StatusBadge';
+import { buildGoogleMapsPinUrl, extractGpsPin, formatGpsCoords } from '../../utils/gpsCoordinates';
 import MetricCardV2 from './components/MetricCardV2';
 import ErrorBannerV2 from './components/ErrorBannerV2';
 import EmptyStateV2 from './components/EmptyStateV2';
@@ -334,8 +335,13 @@ export const DriverRunV2Page = () => {
     };
 
     const openMaps = (dest) => {
+        const pinUrl = buildGoogleMapsPinUrl(dest);
+        if (pinUrl) {
+            window.open(pinUrl, '_blank', 'noopener,noreferrer');
+            return;
+        }
         const query = encodeURIComponent(
-            dest.formattedAddress || `${dest.area || dest.city || 'Kuwait'} Block ${dest.block || ''} Street ${dest.street || ''}`
+            `${dest?.area || dest?.city || 'Kuwait'} Block ${dest?.block || ''} Street ${dest?.street || ''}`.trim()
         );
         window.open(`https://www.google.com/maps/search/?api=1&query=${query}`, '_blank', 'noopener,noreferrer');
     };
@@ -504,6 +510,8 @@ export const DriverRunV2Page = () => {
 
                         {shipments.map((s, idx) => {
                             const dest = s.destination || {};
+                            const gpsPin = extractGpsPin(dest);
+                            const isGpsPinned = Boolean(gpsPin);
                             const isDelivered = s.status === 'delivered';
                             const isException = s.status === 'exception';
                             const phone = dest.phone || '';
@@ -531,7 +539,18 @@ export const DriverRunV2Page = () => {
                                                 {s.trackingNumber}
                                             </Link>
                                         </div>
-                                        <StatusBadge status={s.status} size="xs" />
+                                        <div className="flex items-center gap-1.5 shrink-0">
+                                            {isGpsPinned && (
+                                                <span
+                                                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-100 dark:bg-emerald-500/20 text-emerald-800 dark:text-emerald-200 text-[11px] font-bold"
+                                                    title={formatGpsCoords(gpsPin.lat, gpsPin.lng)}
+                                                >
+                                                    <span className="material-symbols-outlined text-[13px]" aria-hidden="true">my_location</span>
+                                                    <span>{isRTL ? 'GPS مثبت' : 'GPS Pinned'}</span>
+                                                </span>
+                                            )}
+                                            <StatusBadge status={s.status} size="xs" />
+                                        </div>
                                     </div>
 
                                     <div className="space-y-1 min-w-0">

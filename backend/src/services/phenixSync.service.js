@@ -1546,61 +1546,23 @@ class PhenixSyncService {
         }
 
         if (notificationsToSend.length > 0) {
+            const chatwootService = require('./chatwootNotificationService');
             const dispatchWhatsAppBatch = async (items, isBackground = false) => {
                 for (const item of items) {
                     try {
-                        const isSender = item.recipientRole === 'sender';
-                        const roleGroup = isSender ? ['sender', 'shipper', 'merchant'] : ['receiver', 'customer', 'consignee'];
-
-                        const alreadyNotified = await prisma.shipmentNotificationLog.findFirst({
-                            where: {
-                                shipmentId: item.shipment.id,
-                                recipientRole: { in: roleGroup },
-                                status: { in: ['SENT', 'DELIVERED', 'READ'] }
-                            }
-                        });
-
-                        if (alreadyNotified) {
-                            continue;
-                        }
-
-                        const billId = item.v.billId;
-                        const microRole = isSender ? 'sender' : 'receiver';
-                        if (billId) {
-                            const microSent = await whatsappService.checkMicroserviceSent(billId, microRole);
-                            if (microSent?.sent) {
-                                logger.info(`[PhenixSync Background] Bill #${billId} (${microRole}) already messaged via msg.target-kw.com autosend (at ${microSent.sentAt}). Skipping dispatch and logging state.`);
-                                await prisma.shipmentNotificationLog.create({
-                                    data: {
-                                        shipmentId: item.shipment.id,
-                                        trackingNumber: item.shipment.trackingNumber,
-                                        eventType: 'shipment_created',
-                                        recipientRole: item.recipientRole,
-                                        recipientName: item.recipientName || null,
-                                        recipientPhone: item.recipientPhone,
-                                        provider: 'SHIPMENT_WHATSAPP',
-                                        templateName: 'shipment_confirmation_2',
-                                        status: 'SENT',
-                                        chatwootMessageId: `msg-autosend-${microSent.sentAt || Date.now()}`,
-                                        payloadJson: { source: 'MICROSERVICE_AUTOSEND', billId, role: microRole },
-                                        responseJson: { autoSent: true, sentAt: microSent.sentAt },
-                                        sentAt: microSent.sentAt ? new Date(microSent.sentAt) : new Date()
-                                    }
-                                });
-                                if (!isBackground) summary.whatsAppSentCount++;
-                                continue;
-                            }
-                        }
-
-                        await whatsappService.sendNotification({
-                            shipment: item.shipment,
+                        const res = await chatwootService.sendShipmentNotification('shipment_created', item.shipment, {
                             recipientRole: item.recipientRole,
                             recipientPhone: item.recipientPhone,
                             recipientName: item.recipientName,
                             templateName: 'shipment_confirmation_2',
-                            eventType: 'shipment_created'
+                            trigger: 'PHENIX_SYNC'
                         });
-                        if (!isBackground) summary.whatsAppSentCount++;
+                        const sentAny = Array.isArray(res?.results) && res.results.some(r =>
+                            ['SUBMITTED', 'SENT', 'ACCEPTED'].includes(String(r?.status || '').toUpperCase())
+                        );
+                        if (!isBackground && sentAny) {
+                            summary.whatsAppSentCount++;
+                        }
                     } catch (err) {
                         if (!isBackground) {
                             summary.errors.push({ billId: item.v.billId, carrierTracking: item.v.carrierTracking, error: `WhatsApp dispatch failed: ${err.message}` });

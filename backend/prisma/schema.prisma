@@ -468,34 +468,80 @@ model InvoiceDeliveryLog {
 
 model ShipmentNotificationLog {
   id                     String    @id @default(uuid())
-  shipmentId             String
-  shipment               Shipment  @relation(fields: [shipmentId], references: [id])
-  trackingNumber         String
+  shipmentId             String?
+  shipment               Shipment? @relation(fields: [shipmentId], references: [id], onDelete: SetNull)
+  trackingNumber         String?
+  messageCategory        String    @default("SHIPMENT_LIFECYCLE") @db.VarChar(64)
   eventType              String
   recipientRole          String
   recipientName          String?
   recipientPhone         String?
+  notificationKey        String?   @db.VarChar(191)
+  dedupeKey              String?   @db.VarChar(191)
+  configVersion          Int?
+  ruleVersion            Int?
   provider               String    @default("chatwoot")
   isFallback             Boolean   @default(false)
   fallbackReason         String?   @db.Text
+  intendedSenderId       String?   @db.VarChar(191)
+  intendedSenderPhone    String?   @db.VarChar(64)
+  intendedInboxId        String?   @db.VarChar(64)
+  confirmedSenderId      String?   @db.VarChar(191)
+  confirmedSenderPhone   String?   @db.VarChar(64)
+  confirmedInboxId       String?   @db.VarChar(64)
+  senderMismatch         Boolean   @default(false)
   chatwootAccountId      String?
   chatwootInboxId        String?
   chatwootContactId      String?
   chatwootConversationId String?
   chatwootMessageId      String?
+  chatwootSourceId       String?   @db.VarChar(191)
+  providerMessageId      String?   @db.VarChar(191)
   templateName           String?
   payloadJson            Json?
   responseJson           Json?
   status                 String    @default("pending")
+  receiptState           String    @default("UNKNOWN") @db.VarChar(32)
   errorMessage           String?   @db.Text
   sentAt                 DateTime?
+  acceptedAt             DateTime?
+  deliveredAt            DateTime?
+  readAt                 DateTime?
+  failedAt               DateTime?
+  operatorReason         String?   @db.Text
+  initiatedById          String?   @db.VarChar(191)
+  initiatedByName        String?   @db.VarChar(191)
+  isEstimatedPreview     Boolean   @default(false)
+  queuedDueAt            DateTime?
+  leaseOwner             String?   @db.VarChar(128)
+  leaseExpiresAt         DateTime?
+  needsOperatorReview    Boolean   @default(false)
+  reviewReason           String?   @db.Text
   createdAt              DateTime  @default(now())
   updatedAt              DateTime  @updatedAt
 
+  policyDecisions   WhatsAppPolicyDecision[]
+  dispatchAttempts  WhatsAppDispatchAttempt[]
+  fallbackApprovals WhatsAppFallbackApproval[]
+  receiptEvents     WhatsAppReceiptEvent[]
+  auditAccessLogs   WhatsAppAuditAccessLog[]
+  operationalAlerts WhatsAppOperationalAlert[]
+
+  @@index([shipmentId, eventType, recipientRole], map: "ShipmentNotification_shipment_event_role_idx")
   @@index([trackingNumber], map: "ShipmentNotification_tracking_idx")
   @@index([eventType, status, createdAt], map: "ShipmentNotification_event_status_created_idx")
   @@index([provider, status, createdAt], map: "ShipmentNotification_provider_status_created_idx")
   @@index([isFallback, createdAt], map: "ShipmentNotification_fallback_created_idx")
+  @@index([chatwootMessageId], map: "ShipmentNotification_chatwoot_msg_idx")
+  @@index([providerMessageId], map: "ShipmentNotification_provider_msg_idx")
+  @@index([chatwootSourceId], map: "ShipmentNotification_chatwoot_src_idx")
+  @@index([notificationKey], map: "ShipmentNotification_notif_key_idx")
+  @@index([dedupeKey], map: "ShipmentNotification_dedupe_key_idx")
+  @@index([messageCategory, status, createdAt], map: "ShipmentNotification_cat_status_created_idx")
+  @@index([receiptState, acceptedAt], map: "ShipmentNotification_receipt_accepted_idx")
+  @@index([status, queuedDueAt, leaseExpiresAt], map: "ShipmentNotification_queue_lease_idx")
+  @@index([needsOperatorReview, createdAt], map: "ShipmentNotification_review_created_idx")
+  @@index([senderMismatch, createdAt], map: "ShipmentNotification_mismatch_created_idx")
 }
 
 model OrganizationLedger {
@@ -1009,40 +1055,279 @@ model Vehicle {
 // ========================================
 
 model WhatsAppConfig {
-  id                      String              @id @default(cuid())
-  enabled                 Boolean             @default(true)
-  provider                String              @default("SHIPMENT_WHATSAPP")
-  fallbackProvider        String              @default("SHIPMENT_WHATSAPP")
-  serviceUrl              String              @default("https://msg.target-kw.com")
-  apiKey                  String?
-  phoneId                 String?
-  chatwootBaseUrl         String              @default("https://inbox.mawthook.io")
-  chatwootAccountId       String              @default("1")
-  chatwootInboxId         String?
-  chatwootApiToken        String?
-  quietHoursEnabled       Boolean             @default(false)
-  quietHoursStart         String              @default("22:00")
-  quietHoursEnd           String              @default("08:00")
-  quietHoursTimezone      String              @default("Asia/Kuwait")
-  allowDeliveryQuietHours Boolean             @default(false)
-  rules                   WhatsAppEventRule[]
-  createdAt               DateTime            @default(now())
-  updatedAt               DateTime            @updatedAt
+  id                             String                   @id @default(cuid())
+  version                        Int                      @default(1)
+  enabled                        Boolean                  @default(true)
+  provider                       String                   @default("SHIPMENT_WHATSAPP")
+  fallbackProvider               String                   @default("SHIPMENT_WHATSAPP")
+  serviceUrl                     String                   @default("https://msg.target-kw.com")
+  apiKey                         String?
+  phoneId                        String?
+  chatwootBaseUrl                String                   @default("https://inbox.mawthook.io")
+  chatwootAccountId              String                   @default("1")
+  chatwootInboxId                String?
+  chatwootApiToken               String?
+  expectedSenderId               String?                  @db.VarChar(191)
+  expectedSenderPhone            String?                  @db.VarChar(64)
+  expectedSenderInboxId          String?                  @db.VarChar(64)
+  defaultLanguage                String                   @default("en_US") @db.VarChar(32)
+  quietHoursEnabled              Boolean                  @default(false)
+  quietHoursStart                String                   @default("22:00")
+  quietHoursEnd                  String                   @default("08:00")
+  quietHoursTimezone             String                   @default("Asia/Kuwait")
+  allowDeliveryQuietHours        Boolean                  @default(false)
+  repetitionConfig               Json?
+  retentionDays                  Int                      @default(365)
+  autoDeleteEnabled              Boolean                  @default(false)
+  overdueQueueThresholdMinutes   Int                      @default(15)
+  missingReceiptThresholdMinutes Int                      @default(60)
+  staffActionsPolicy             Json?
+  authOtpPolicy                  Json?
+  billingPolicy                  Json?
+  supportPolicy                  Json?
+  updatedById                    String?                  @db.VarChar(191)
+  rules                          WhatsAppEventRule[]
+  revisions                      WhatsAppConfigRevision[]
+  createdAt                      DateTime                 @default(now())
+  updatedAt                      DateTime                 @updatedAt
 }
 
 model WhatsAppEventRule {
   id                    String         @id @default(cuid())
   configId              String
   config                WhatsAppConfig @relation(fields: [configId], references: [id], onDelete: Cascade)
+  ruleVersion           Int            @default(1)
+  category              String         @default("SHIPMENT_LIFECYCLE") @db.VarChar(64)
   eventType             String
   recipientRole         String
   templateName          String
+  language              String         @default("en_US") @db.VarChar(32)
+  senderRoute           String?        @db.VarChar(128)
+  variableMappings      Json?
+  repetitionConfig      Json?
   enabled               Boolean        @default(true)
   allowQuietHoursBypass Boolean        @default(false)
+  requiresReason        Boolean        @default(false)
   createdAt             DateTime       @default(now())
   updatedAt             DateTime       @updatedAt
 
   @@unique([configId, eventType, recipientRole])
+  @@index([configId, category, enabled], map: "WhatsAppEventRule_config_cat_enabled_idx")
+}
+
+model WhatsAppConfigRevision {
+  id            String         @id @default(uuid())
+  configId      String         @db.VarChar(191)
+  config        WhatsAppConfig @relation(fields: [configId], references: [id], onDelete: Cascade)
+  version       Int
+  changeSummary String?        @db.Text
+  diffJson      Json?
+  snapshotJson  Json
+  changedById   String?        @db.VarChar(191)
+  changedByName String?        @db.VarChar(191)
+  createdAt     DateTime       @default(now())
+
+  @@unique([configId, version], map: "WhatsAppConfigRevision_config_version_uq")
+  @@index([configId, createdAt], map: "WhatsAppConfigRevision_config_created_idx")
+}
+
+model WhatsAppPolicyDecision {
+  id               String                   @id @default(uuid())
+  notificationLogId String?                 @db.VarChar(191)
+  notificationLog  ShipmentNotificationLog? @relation(fields: [notificationLogId], references: [id], onDelete: SetNull)
+  shipmentId       String?                  @db.VarChar(191)
+  trackingNumber   String?                  @db.VarChar(191)
+  messageCategory  String                   @default("SHIPMENT_LIFECYCLE") @db.VarChar(64)
+  eventType        String                   @db.VarChar(128)
+  requestedRole    String?                  @db.VarChar(64)
+  normalizedRole   String                   @db.VarChar(64)
+  recipientMasked  String?                  @db.VarChar(64)
+  notificationKey  String?                  @db.VarChar(191)
+  dedupeKey        String?                  @db.VarChar(191)
+  outcome          String                   @db.VarChar(64)
+  reasonCode       String                   @db.VarChar(128)
+  reasonMessage    String?                  @db.Text
+  isForced         Boolean                  @default(false)
+  operatorReason   String?                  @db.Text
+  configVersion    Int?
+  ruleVersion      Int?
+  templateName     String?                  @db.VarChar(191)
+  templateLanguage String?                  @db.VarChar(32)
+  intendedProvider String?                  @db.VarChar(64)
+  intendedSenderId String?                  @db.VarChar(191)
+  intendedInboxId  String?                  @db.VarChar(64)
+  evaluatedById    String?                  @db.VarChar(191)
+  evaluatedByName  String?                  @db.VarChar(191)
+  metadataJson     Json?
+  createdAt        DateTime                 @default(now())
+
+  @@index([notificationLogId, createdAt], map: "WAPolicyDecision_log_created_idx")
+  @@index([shipmentId, eventType, createdAt], map: "WAPolicyDecision_ship_event_created_idx")
+  @@index([outcome, createdAt], map: "WAPolicyDecision_outcome_created_idx")
+  @@index([notificationKey], map: "WAPolicyDecision_notif_key_idx")
+}
+
+model WhatsAppDispatchAttempt {
+  id                     String                     @id @default(uuid())
+  notificationLogId      String                     @db.VarChar(191)
+  notificationLog        ShipmentNotificationLog    @relation(fields: [notificationLogId], references: [id], onDelete: Cascade)
+  attemptNumber          Int                        @default(1)
+  provider               String                     @db.VarChar(64)
+  templateName           String?                    @db.VarChar(191)
+  templateLanguage       String?                    @db.VarChar(32)
+  recipientMasked        String?                    @db.VarChar(64)
+  intendedSenderId       String?                    @db.VarChar(191)
+  intendedSenderPhone    String?                    @db.VarChar(64)
+  intendedInboxId        String?                    @db.VarChar(64)
+  confirmedSenderId      String?                    @db.VarChar(191)
+  confirmedSenderPhone   String?                    @db.VarChar(64)
+  confirmedInboxId       String?                    @db.VarChar(64)
+  senderMismatch         Boolean                    @default(false)
+  providerMessageId      String?                    @db.VarChar(191)
+  chatwootMessageId      String?                    @db.VarChar(191)
+  chatwootConversationId String?                    @db.VarChar(191)
+  status                 String                     @db.VarChar(64)
+  httpStatus             Int?
+  errorCode              String?                    @db.VarChar(128)
+  errorMessage           String?                    @db.Text
+  fallbackApprovalId     String?                    @db.VarChar(191)
+  fallbackApproval       WhatsAppFallbackApproval?  @relation("ExecutedFallbackAttempt", fields: [fallbackApprovalId], references: [id], onDelete: SetNull)
+  triggeredFallbacks     WhatsAppFallbackApproval[] @relation("PreviousFailedAttempt")
+  reconciliationEvidence Json?
+  requestRedactedJson    Json?
+  responseRedactedJson   Json?
+  startedAt              DateTime                   @default(now())
+  completedAt            DateTime?
+  reconciledAt           DateTime?
+  createdAt              DateTime                   @default(now())
+
+  @@unique([notificationLogId, attemptNumber], map: "WADispatchAttempt_log_attempt_uq")
+  @@index([notificationLogId, createdAt], map: "WADispatchAttempt_log_created_idx")
+  @@index([providerMessageId], map: "WADispatchAttempt_provider_msg_idx")
+  @@index([chatwootMessageId], map: "WADispatchAttempt_chatwoot_msg_idx")
+  @@index([status, createdAt], map: "WADispatchAttempt_status_created_idx")
+}
+
+model WhatsAppFallbackApproval {
+  id                      String                    @id @default(uuid())
+  notificationLogId       String                    @db.VarChar(191)
+  notificationLog         ShipmentNotificationLog   @relation(fields: [notificationLogId], references: [id], onDelete: Cascade)
+  status                  String                    @default("PENDING") @db.VarChar(32)
+  previousAttemptId       String?                   @db.VarChar(191)
+  previousAttempt         WhatsAppDispatchAttempt?  @relation("PreviousFailedAttempt", fields: [previousAttemptId], references: [id], onDelete: SetNull)
+  executedAttempts        WhatsAppDispatchAttempt[] @relation("ExecutedFallbackAttempt")
+  previousAttemptEvidence Json?
+  requestedProvider       String                    @db.VarChar(64)
+  requestedSenderId       String?                   @db.VarChar(191)
+  requestedSenderPhone    String?                   @db.VarChar(64)
+  requestedInboxId        String?                   @db.VarChar(64)
+  chosenProvider          String?                   @db.VarChar(64)
+  chosenSenderId          String?                   @db.VarChar(191)
+  chosenSenderPhone       String?                   @db.VarChar(64)
+  chosenInboxId           String?                   @db.VarChar(64)
+  requestReason           String?                   @db.Text
+  decisionReason          String?                   @db.Text
+  requestedById           String?                   @db.VarChar(191)
+  requestedByName         String?                   @db.VarChar(191)
+  approvedById            String?                   @db.VarChar(191)
+  approvedByName          String?                   @db.VarChar(191)
+  decidedAt               DateTime?
+  executedAt              DateTime?
+  expiresAt               DateTime?
+  createdAt               DateTime                  @default(now())
+  updatedAt               DateTime                  @updatedAt
+
+  @@index([status, createdAt], map: "WAFallbackApproval_status_created_idx")
+  @@index([notificationLogId, createdAt], map: "WAFallbackApproval_log_created_idx")
+}
+
+model WhatsAppReceiptEvent {
+  id                String                   @id @default(uuid())
+  notificationLogId String?                  @db.VarChar(191)
+  notificationLog   ShipmentNotificationLog? @relation(fields: [notificationLogId], references: [id], onDelete: SetNull)
+  provider          String                   @db.VarChar(64)
+  providerMessageId String?                  @db.VarChar(191)
+  chatwootMessageId String?                  @db.VarChar(191)
+  confirmedSenderId String?                  @db.VarChar(191)
+  confirmedInboxId  String?                  @db.VarChar(64)
+  rawStatus         String                   @db.VarChar(64)
+  normalizedState   String                   @db.VarChar(32)
+  eventTimestamp    DateTime?
+  idempotencyHash   String                   @unique @db.VarChar(128)
+  applied           Boolean                  @default(false)
+  ignoredReason     String?                  @db.VarChar(191)
+  errorCode         String?                  @db.VarChar(128)
+  errorMessage      String?                  @db.Text
+  sourceWebhook     String                   @db.VarChar(64)
+  payloadRedacted   Json?
+  receivedAt        DateTime                 @default(now())
+  createdAt         DateTime                 @default(now())
+
+  @@index([notificationLogId, createdAt], map: "WAReceiptEvent_log_created_idx")
+  @@index([providerMessageId], map: "WAReceiptEvent_provider_msg_idx")
+  @@index([chatwootMessageId], map: "WAReceiptEvent_chatwoot_msg_idx")
+  @@index([provider, normalizedState, receivedAt], map: "WAReceiptEvent_prov_state_recv_idx")
+}
+
+model WhatsAppQueueLease {
+  lockKey     String   @id @db.VarChar(128)
+  ownerId     String   @db.VarChar(128)
+  lockedUntil DateTime
+  metadata    Json?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@index([lockedUntil], map: "WAQueueLease_locked_until_idx")
+}
+
+model WhatsAppAuditAccessLog {
+  id                String                   @id @default(uuid())
+  action            String                   @db.VarChar(64)
+  notificationLogId String?                  @db.VarChar(191)
+  notificationLog   ShipmentNotificationLog? @relation(fields: [notificationLogId], references: [id], onDelete: SetNull)
+  actorId           String                   @db.VarChar(191)
+  actorName         String?                  @db.VarChar(191)
+  actorRole         String?                  @db.VarChar(64)
+  reason            String?                  @db.Text
+  filterSnapshot    Json?
+  rowCount          Int?
+  ipAddress         String?                  @db.VarChar(128)
+  userAgent         String?                  @db.Text
+  createdAt         DateTime                 @default(now())
+
+  @@index([notificationLogId, createdAt], map: "WAAuditAccess_log_created_idx")
+  @@index([actorId, createdAt], map: "WAAuditAccess_actor_created_idx")
+  @@index([action, createdAt], map: "WAAuditAccess_action_created_idx")
+}
+
+model WhatsAppOperationalAlert {
+  id                 String                   @id @default(uuid())
+  alertType          String                   @db.VarChar(64)
+  severity           String                   @default("HIGH") @db.VarChar(32)
+  status             String                   @default("OPEN") @db.VarChar(32)
+  notificationLogId  String?                  @db.VarChar(191)
+  notificationLog    ShipmentNotificationLog? @relation(fields: [notificationLogId], references: [id], onDelete: SetNull)
+  shipmentId         String?                  @db.VarChar(191)
+  trackingNumber     String?                  @db.VarChar(191)
+  dedupeKey          String?                  @unique @db.VarChar(191)
+  summary            String                   @db.VarChar(500)
+  detailsJson        Json?
+  occurrenceCount    Int                      @default(1)
+  firstSeenAt        DateTime                 @default(now())
+  lastSeenAt         DateTime                 @default(now())
+  acknowledgedById   String?                  @db.VarChar(191)
+  acknowledgedByName String?                  @db.VarChar(191)
+  acknowledgedAt     DateTime?
+  resolvedById       String?                  @db.VarChar(191)
+  resolvedByName     String?                  @db.VarChar(191)
+  resolvedAt         DateTime?
+  resolutionReason   String?                  @db.Text
+  createdAt          DateTime                 @default(now())
+  updatedAt          DateTime                 @updatedAt
+
+  @@index([status, severity, createdAt], map: "WAOperationalAlert_status_sev_created_idx")
+  @@index([alertType, status, createdAt], map: "WAOperationalAlert_type_status_created_idx")
+  @@index([notificationLogId], map: "WAOperationalAlert_log_idx")
 }
 
 // ========================================

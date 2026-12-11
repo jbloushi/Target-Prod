@@ -222,10 +222,18 @@ exports.requestOtp = async (req, res) => {
             const dispatch = await whatsappService.sendAuthOtp({
                 phone: user.phone,
                 name: user.name,
-                otp
+                otp,
+                messageCategory: 'AUTH_OTP',
+                eventType: 'auth_otp_login',
+                actorId: user.id,
+                actorName: user.name || user.email || null,
+                trigger: 'AUTH_OTP_LOGIN'
             });
-            if (!dispatch || ['FAILED', 'SKIPPED'].includes(String(dispatch.status || '').toUpperCase())) {
-                throw new Error('Approved authentication template was not accepted by a provider');
+            if (!dispatch || dispatch.allowed === false || ['FAILED', 'SKIPPED', 'BLOCKED'].includes(String(dispatch.status || '').toUpperCase())) {
+                const err = new Error(dispatch?.reason || 'Approved authentication template was not accepted by a provider');
+                err.policyDecision = dispatch?.policyDecision || dispatch || null;
+                err.reasonCode = dispatch?.reasonCode || 'OTP_DISPATCH_BLOCKED';
+                throw err;
             }
         } catch (msgErr) {
             authOtpStore.delete(cleanDigits);
@@ -233,7 +241,10 @@ exports.requestOtp = async (req, res) => {
             logger.warn('[Auth OTP Dispatch] Approved authentication template could not be sent');
             return res.status(503).json({
                 success: false,
-                error: 'Unable to send verification code right now. Please try again later.'
+                code: msgErr.reasonCode || 'OTP_DISPATCH_BLOCKED',
+                error: 'Unable to send verification code right now. Please try again later.',
+                reason: msgErr.policyDecision?.reason || 'Unable to send verification code right now. Please try again later.',
+                ...(msgErr.policyDecision ? { policyDecision: msgErr.policyDecision } : {})
             });
         }
 

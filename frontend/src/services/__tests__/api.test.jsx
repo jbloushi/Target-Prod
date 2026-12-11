@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest';
-import api, { redactFailedRequest } from '../api';
+import { describe, expect, it, vi } from 'vitest';
+import api, { financeService, redactFailedRequest, whatsappService } from '../api';
 
 describe('API error logging redaction', () => {
     it('uses cookie credentials without adding a JavaScript-readable bearer token', () => {
@@ -40,5 +40,29 @@ describe('API error logging redaction', () => {
         expect(error.config.data).toBeUndefined();
         expect(error.config.params).toBeUndefined();
         expect(error.response.request).toBeUndefined();
+    });
+
+    it('forwards quiet-hours exception payload in financeService.sendInvoiceWhatsApp and whatsappService.resendShipmentUpdate', async () => {
+        const postSpy = vi.spyOn(api, 'post').mockResolvedValue({ data: { success: true } });
+
+        const quietPayload = {
+            operatorReason: 'Urgent billing notice',
+            quietHoursExceptionRequested: true,
+            confirmed: true
+        };
+
+        await financeService.sendInvoiceWhatsApp('inv-42', quietPayload);
+        expect(postSpy).toHaveBeenCalledWith('finance/invoices/inv-42/send-whatsapp', quietPayload);
+
+        await whatsappService.resendShipmentUpdate('TRK-42', quietPayload);
+        expect(postSpy).toHaveBeenCalledWith('shipments/TRK-42/whatsapp/send', {
+            eventType: 'shipment_created',
+            templateName: 'shipment_confirmation_2',
+            force: true,
+            isResend: true,
+            ...quietPayload
+        });
+
+        postSpy.mockRestore();
     });
 });

@@ -6,9 +6,42 @@ import { useLanguage } from '../../context/LanguageContext';
 import { useAuth } from '../../context/AuthContext';
 import { CAPABILITIES, hasCapability } from '../../utils/capabilities';
 import StatusBadge from '../../components/common/StatusBadge';
+import { buildGoogleMapsPinUrl, extractGpsPin, formatGpsCoords } from '../../utils/gpsCoordinates';
 import MetricCardV2 from './components/MetricCardV2';
 import ErrorBannerV2 from './components/ErrorBannerV2';
 import EmptyStateV2 from './components/EmptyStateV2';
+
+/**
+ * Compact GPS Pinned badge + direct Google Maps pin link for dispatch rows and run drawers.
+ */
+const GpsPinBadgeLink = ({ dest, trackingNumber, isRTL, stopPropagation = false }) => {
+    const gpsPin = extractGpsPin(dest);
+    const gpsPinUrl = gpsPin ? buildGoogleMapsPinUrl(dest) : null;
+    if (!gpsPin || !gpsPinUrl) return null;
+
+    return (
+        <span className="inline-flex items-center gap-1 shrink-0">
+            <span
+                className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full bg-emerald-100 dark:bg-emerald-500/20 text-emerald-800 dark:text-emerald-200 text-[10px] font-bold"
+                title={formatGpsCoords(gpsPin.lat, gpsPin.lng)}
+            >
+                <span className="material-symbols-outlined text-[12px]" aria-hidden="true">my_location</span>
+                <span>{isRTL ? 'GPS مثبت' : 'GPS Pinned'}</span>
+            </span>
+            <a
+                href={gpsPinUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                onClick={stopPropagation ? (e) => e.stopPropagation() : undefined}
+                className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full bg-sky-100 dark:bg-sky-500/20 text-sky-700 dark:text-sky-300 text-[10px] font-bold hover:underline"
+                aria-label={isRTL ? `فتح دبوس GPS للشحنة ${trackingNumber}` : `Open GPS pin in Google Maps for ${trackingNumber}`}
+            >
+                <span className="material-symbols-outlined text-[12px]" aria-hidden="true">open_in_new</span>
+                <span>{isRTL ? 'الخريطة' : 'Open Pin'}</span>
+            </a>
+        </span>
+    );
+};
 
 export const FleetDispatchV2Page = () => {
     const { enqueueSnackbar } = useSnackbar();
@@ -463,9 +496,17 @@ export const FleetDispatchV2Page = () => {
                                                                 <p className="text-xs font-semibold text-slate-800 dark:text-slate-200 mt-0.5 truncate">
                                                                     {dest.contactPerson || dest.name || 'Recipient'} {dest.phone ? `• ${dest.phone}` : ''}
                                                                 </p>
-                                                                <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
-                                                                    {dest.formattedAddress || `${dest.area || dest.city || ''} ${dest.block ? `Blk ${dest.block}` : ''}`}
-                                                                </p>
+                                                                <div className="flex items-center gap-1.5 flex-wrap mt-0.5">
+                                                                    <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate min-w-0 flex-1">
+                                                                        {dest.formattedAddress || `${dest.area || dest.city || ''} ${dest.block ? `Blk ${dest.block}` : ''}`}
+                                                                    </p>
+                                                                    <GpsPinBadgeLink
+                                                                        dest={dest}
+                                                                        trackingNumber={s.trackingNumber}
+                                                                        isRTL={isRTL}
+                                                                        stopPropagation
+                                                                    />
+                                                                </div>
                                                             </div>
                                                         </div>
                                                     );
@@ -822,7 +863,14 @@ export const FleetDispatchV2Page = () => {
                                             <p className="text-xs font-semibold text-slate-900 dark:text-white mt-1 truncate">
                                                 {dest.contactPerson || dest.name} {dest.phone ? `(${dest.phone})` : ''}
                                             </p>
-                                            <p className="text-xs text-slate-500 dark:text-slate-400 break-words">{dest.formattedAddress}</p>
+                                            <div className="flex items-start justify-between gap-2 flex-wrap mt-0.5">
+                                                <p className="text-xs text-slate-500 dark:text-slate-400 break-words min-w-0 flex-1">{dest.formattedAddress}</p>
+                                                <GpsPinBadgeLink
+                                                    dest={dest}
+                                                    trackingNumber={s.trackingNumber}
+                                                    isRTL={isRTL}
+                                                />
+                                            </div>
                                         </div>
                                     </div>
                                 );

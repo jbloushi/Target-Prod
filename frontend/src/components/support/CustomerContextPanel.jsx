@@ -4,6 +4,7 @@ import { useLocation } from 'react-router-dom';
 import { useLanguage } from '../../context/LanguageContext';
 import { useSupportChat } from '../../context/SupportChatContext';
 import ManualPaymentLinkModal from '../shipments/ManualPaymentLinkModal';
+import { WhatsAppConfirmSendModal } from '../whatsapp/operator';
 
 const STATUS_BADGE_CLASSES = {
     pending: 'bg-amber-50 dark:bg-amber-950/50 text-amber-700 dark:text-amber-300 border-amber-200 dark:border-amber-800/60',
@@ -36,6 +37,8 @@ export const CustomerContextPanel = ({
     const [selectedPaymentShipment, setSelectedPaymentShipment] = useState(null);
     const [locationRequestLoading, setLocationRequestLoading] = useState(false);
     const [locationSuccessMsg, setLocationSuccessMsg] = useState('');
+    const [locationErrorMsg, setLocationErrorMsg] = useState('');
+    const [locationConfirmShipment, setLocationConfirmShipment] = useState(null);
     const [phoneCopied, setPhoneCopied] = useState(false);
     const [expandedQuickReplies, setExpandedQuickReplies] = useState(false);
 
@@ -71,23 +74,52 @@ export const CustomerContextPanel = ({
     // Clean phone number for WhatsApp wa.me link
     const cleanPhone = String(customerPhone).replace(/\D/g, '');
 
-    // Handle 1-Click GPS Location Request
-    const handleRequestLocation = async (shipmentItem) => {
+    // Open pre-send confirmation for GPS Location Request
+    const handleRequestLocation = (shipmentItem) => {
         const shp = shipmentItem || primaryActiveShipment;
+        if (!shp?.trackingNumber) return;
+        setLocationErrorMsg('');
+        setLocationSuccessMsg('');
+        setLocationConfirmShipment(shp);
+    };
+
+    const handleConfirmRequestLocation = async ({ operatorReason, quietHoursExceptionRequested, confirmed }) => {
+        const shp = locationConfirmShipment;
         if (!shp?.trackingNumber) return;
 
         setLocationRequestLoading(true);
         setLocationSuccessMsg('');
+        setLocationErrorMsg('');
         try {
-            await sendLocationRequest(shp.trackingNumber, customerPhone, customerName);
-            setLocationSuccessMsg(
-                isRTL
-                    ? `تم إرسال طلب موقع GPS للشحنة ${shp.trackingNumber}`
-                    : `GPS location request dispatched for ${shp.trackingNumber}`
-            );
+            const res = await sendLocationRequest(shp.trackingNumber, customerPhone, customerName, {
+                operatorReason,
+                quietHoursExceptionRequested,
+                confirmed
+            });
+            setLocationConfirmShipment(null);
+            if (res?.queued || res?.dispatchStatus === 'QUEUED') {
+                setLocationSuccessMsg(
+                    res?.message || (isRTL
+                        ? `تمت جدولة طلب موقع GPS للشحنة ${shp.trackingNumber} لساعات الهدوء`
+                        : `GPS location request for ${shp.trackingNumber} queued for quiet hours`)
+                );
+            } else {
+                setLocationSuccessMsg(
+                    isRTL
+                        ? `تم إرسال طلب موقع GPS للشحنة ${shp.trackingNumber}`
+                        : `GPS location request dispatched for ${shp.trackingNumber}`
+                );
+            }
             setTimeout(() => setLocationSuccessMsg(''), 4000);
         } catch (err) {
             console.error('[CustomerContextPanel] Location request failed:', err);
+            const blockReason =
+                err?.response?.data?.reason ||
+                err?.response?.data?.error ||
+                err?.message ||
+                (isRTL ? 'تم حظر إرسال طلب الموقع بموجب السياسة أو الصلاحيات.' : 'Location request blocked by WhatsApp policy or permissions.');
+            setLocationErrorMsg(blockReason);
+            throw err;
         } finally {
             setLocationRequestLoading(false);
         }
@@ -248,6 +280,15 @@ export const CustomerContextPanel = ({
                 <div className="p-2.5 bg-emerald-50 dark:bg-emerald-950/50 border-b border-emerald-200 dark:border-emerald-800/60 text-emerald-700 dark:text-emerald-300 flex items-center gap-2 text-xs font-bold">
                     <span className="material-symbols-outlined text-sm">check_circle</span>
                     <span>{locationSuccessMsg}</span>
+                </div>
+            )}
+            {locationErrorMsg && (
+                <div
+                    data-testid="context-location-blocked-banner"
+                    className="p-2.5 bg-rose-50 dark:bg-rose-950/50 border-b border-rose-200 dark:border-rose-800/60 text-rose-700 dark:text-rose-300 flex items-start gap-2 text-xs font-semibold"
+                >
+                    <span className="material-symbols-outlined text-sm shrink-0">block</span>
+                    <span>{locationErrorMsg}</span>
                 </div>
             )}
 
@@ -495,6 +536,29 @@ export const CustomerContextPanel = ({
                     }}
                 />
             )}
+
+            <WhatsAppConfirmSendModal
+                isOpen={Boolean(locationConfirmShipment)}
+                onClose={() => setLocationConfirmShipment(null)}
+                onConfirm={handleConfirmRequestLocation}
+                previewPayload={{
+                    trackingNumber: locationConfirmShipment?.trackingNumber,
+                    eventType: 'location_request',
+                    templateName: 'location_request_v1',
+                    recipientRole: 'receiver',
+                    category: 'SUPPORT',
+                    messageAction: 'location_request'
+                }}
+                fallbackSummary={{
+                    recipientName: customerName,
+                    recipientPhone: customerPhone,
+                    recipientRole: 'receiver',
+                    templateName: 'location_request_v1',
+                    ruleLabel: 'location_request',
+                    category: 'SUPPORT'
+                }}
+                title={isRTL ? 'تأكيد إرسال طلب الموقع (GPS)' : 'Confirm GPS Location Request'}
+            />
         </aside>
     );
 };

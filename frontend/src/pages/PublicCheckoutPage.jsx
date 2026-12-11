@@ -1,10 +1,159 @@
-import React, { useState, useEffect } from 'react';
-import { useParams, useNavigate, Link } from 'react-router-dom';
+import React, { useEffect, useState } from 'react';
+import { Link, useNavigate, useParams } from 'react-router-dom';
+import { useLanguage } from '../context/LanguageContext';
 import { publicCheckoutService } from '../services/api';
+import { PUBLIC_TRACKING_COPY } from './public-tracking/copy';
+import PublicTrackingShell from './public-tracking/PublicTrackingShell';
+import './public-tracking/publicTracking.css';
+
+const CHECKOUT_COPY = {
+  en: {
+    pageTitle: 'Pay-by-Link Checkout | Target Logistics',
+    pageTitleWithCode: (code) => `Pay ${code} | Target Logistics`,
+    gatewayBadge: 'Pay-by-Link Gateway',
+    encryptedBadge: '256-Bit Encrypted S2S',
+    heroTitle: 'Complete Shipment Payment',
+    heroSubtitle:
+      'Settle airfreight charges securely via K-Net, Visa / Mastercard, or Apple Pay.',
+    loadingText: 'Loading secure checkout gateway...',
+    unavailableTitle: 'Checkout Unavailable',
+    unavailableFallback: 'Failed to load checkout details. Please check the link.',
+    goToTracking: 'Go to Tracking Portal',
+    paidTitle: 'Payment Successfully Settled!',
+    paidSubtitlePrefix: 'Your settlement for consignment',
+    paidSubtitleSuffix: 'has been confirmed.',
+    waybillLabel: 'WAYBILL NUMBER',
+    amountSettledLabel: 'AMOUNT SETTLED',
+    channelLabel: 'PAYMENT CHANNEL',
+    referenceLabel: 'REFERENCE CODE',
+    defaultChannel: 'K-Net Local Debit',
+    defaultRef: 'KNET-TX-SETTLED',
+    trackLiveBtn: 'Track Live Consignment',
+    invoiceTitle: 'Consignment Invoice',
+    waybillRefLabel: 'WAYBILL REFERENCE',
+    carrierLabel: 'Carrier:',
+    defaultCarrier: 'Target Express',
+    defaultOrigin: 'Kuwait',
+    defaultDest: 'Destination',
+    pcsUnit: 'Pcs',
+    kgUnit: 'kg',
+    baseFeeLabel: 'Base Airfreight Fee',
+    surchargeLabel: 'Fuel Surcharge & Handling',
+    totalPayableLabel: 'Total Payable',
+    selectChannelTitle: 'Select Payment Channel',
+    tabKnet: 'K-Net Debit',
+    tabCard: 'Visa / Mastercard',
+    tabApplePay: 'Apple Pay',
+    bankLabel: 'Select Kuwait Bank *',
+    knetCardLabel: 'K-Net Card Number *',
+    knetCardPlaceholder: 'Prefix + Card digits',
+    expiryLabel: 'Expiry (MM/YY) *',
+    pinLabel: 'ATM PIN *',
+    pinPlaceholder: '4-digit PIN',
+    cardholderLabel: 'Cardholder Name *',
+    cardholderPlaceholder: 'Full name as printed on card',
+    cardNumberLabel: 'Card Number *',
+    cardExpiryShortLabel: 'Expiry *',
+    cvvLabel: 'CVV / CVC *',
+    applePayTitle: 'Apple Pay Express Settlement',
+    applePayDesc:
+      'Confirm payment with Touch ID or Face ID directly on your Apple device.',
+    processingBtn: 'Processing Gateway Settlement...',
+    applePayBtn: (amount, currency) => `Pay ${amount} ${currency}`,
+    settleBtn: (amount, currency) => `Settle ${amount} ${currency} Now`,
+    cbkNotice:
+      'Target Logistics processes transactions through Central Bank of Kuwait licensed gateways.',
+    declinedError: 'Payment declined. Please verify your details.',
+    failedError: 'Payment processing failed',
+    banks: [
+      { value: 'NBK', label: 'National Bank of Kuwait (NBK)' },
+      { value: 'CBK', label: 'Commercial Bank of Kuwait (CBK)' },
+      { value: 'GBK', label: 'Gulf Bank' },
+      { value: 'KFH', label: 'Kuwait Finance House (KFH)' },
+      { value: 'BOUBYAN', label: 'Boubyan Bank' },
+      { value: 'BURGAN', label: 'Burgan Bank' },
+      { value: 'WARBA', label: 'Warba Bank' },
+    ],
+  },
+  ar: {
+    pageTitle: 'بوابة الدفع الإلكتروني | الهدف المتحد التجارية',
+    pageTitleWithCode: (code) => `دفع رسوم ${code} | الهدف المتحد التجارية`,
+    gatewayBadge: 'بوابة الدفع بالرابط',
+    encryptedBadge: 'تشفير آمن 256-Bit',
+    heroTitle: 'إتمام دفع رسوم الشحنة',
+    heroSubtitle:
+      'قم بتسوية رسوم الشحن الجوي بأمان عبر كي نت (K-Net) أو فيزا / ماستركارد أو Apple Pay.',
+    loadingText: 'جاري تحميل بوابة الدفع الآمنة...',
+    unavailableTitle: 'بوابة الدفع غير متاحة',
+    unavailableFallback: 'تعذر تحميل تفاصيل الدفع. يرجى التحقق من الرابط.',
+    goToTracking: 'الانتقال إلى بوابة التتبع',
+    paidTitle: 'تمت تسوية الدفع بنجاح!',
+    paidSubtitlePrefix: 'تم تأكيد سداد رسوم الشحنة رقم',
+    paidSubtitleSuffix: 'بنجاح.',
+    waybillLabel: 'رقم البوليصة',
+    amountSettledLabel: 'المبلغ المدفوع',
+    channelLabel: 'وسيلة الدفع',
+    referenceLabel: 'رقم المرجع',
+    defaultChannel: 'بطاقة كي نت (K-Net)',
+    defaultRef: 'KNET-TX-SETTLED',
+    trackLiveBtn: 'تتبع الشحنة مباشرة',
+    invoiceTitle: 'فاتورة الشحنة',
+    waybillRefLabel: 'مرجع البوليصة',
+    carrierLabel: 'الناقل:',
+    defaultCarrier: 'تارجت إكسبريس',
+    defaultOrigin: 'الكويت',
+    defaultDest: 'الوجهة',
+    pcsUnit: 'قطعة',
+    kgUnit: 'كجم',
+    baseFeeLabel: 'رسوم الشحن الجوي الأساسية',
+    surchargeLabel: 'رسوم الوقود والمناولة',
+    totalPayableLabel: 'إجمالي المبلغ المستحق',
+    selectChannelTitle: 'اختر وسيلة الدفع',
+    tabKnet: 'كي نت (K-Net)',
+    tabCard: 'فيزا / ماستركارد',
+    tabApplePay: 'Apple Pay',
+    bankLabel: 'اختر البنك الكويتي *',
+    knetCardLabel: 'رقم بطاقة كي نت *',
+    knetCardPlaceholder: 'البادئة + أرقام البطاقة',
+    expiryLabel: 'تاريخ الانتهاء (MM/YY) *',
+    pinLabel: 'الرقم السري للبطاقة (PIN) *',
+    pinPlaceholder: '4 أرقام',
+    cardholderLabel: 'اسم حامل البطاقة *',
+    cardholderPlaceholder: 'الاسم الكامل كما هو مطبوع على البطاقة',
+    cardNumberLabel: 'رقم البطاقة *',
+    cardExpiryShortLabel: 'تاريخ الانتهاء *',
+    cvvLabel: 'رمز الأمان (CVV / CVC) *',
+    applePayTitle: 'الدفع السريع عبر Apple Pay',
+    applePayDesc:
+      'أكّد عملية الدفع باستخدام Touch ID أو Face ID مباشرة عبر جهاز Apple الخاص بك.',
+    processingBtn: 'جاري معالجة الدفع عبر البوابة...',
+    applePayBtn: (amount, currency) => `ادفع ${amount} ${currency}`,
+    settleBtn: (amount, currency) => `ادفع ${amount} ${currency} الآن`,
+    cbkNotice:
+      'تعالج الهدف المتحد التجارية المدفوعات عبر بوابات مرخصة من بنك الكويت المركزي.',
+    declinedError: 'تم رفض العملية. يرجى التحقق من بيانات الدفع.',
+    failedError: 'تعذرت معالجة عملية الدفع',
+    banks: [
+      { value: 'NBK', label: 'بنك الكويت الوطني (NBK)' },
+      { value: 'CBK', label: 'البنك التجاري الكويتي (CBK)' },
+      { value: 'GBK', label: 'بنك الخليج' },
+      { value: 'KFH', label: 'بيت التمويل الكويتي (بيتك)' },
+      { value: 'BOUBYAN', label: 'بنك بوبيان' },
+      { value: 'BURGAN', label: 'بنك برقان' },
+      { value: 'WARBA', label: 'بنك وربة' },
+    ],
+  },
+};
 
 export const PublicCheckoutPage = () => {
   const { trackingNumber } = useParams();
   const navigate = useNavigate();
+  const { lang, toggleLanguage } = useLanguage();
+
+  const activeLang = lang === 'ar' ? 'ar' : 'en';
+  const isRTL = activeLang === 'ar';
+  const copy = CHECKOUT_COPY[activeLang];
+  const shellCopy = PUBLIC_TRACKING_COPY[activeLang];
 
   const [loading, setLoading] = useState(true);
   const [paying, setPaying] = useState(false);
@@ -20,6 +169,11 @@ export const PublicCheckoutPage = () => {
   const [cardExpiry, setCardExpiry] = useState('12/28');
   const [cardCvv, setCardCvv] = useState('123');
   const [cardName, setCardName] = useState('');
+
+  useEffect(() => {
+    const code = data?.trackingNumber || trackingNumber;
+    document.title = code ? copy.pageTitleWithCode(code) : copy.pageTitle;
+  }, [copy, data?.trackingNumber, trackingNumber]);
 
   const fetchCheckout = async () => {
     try {
@@ -39,7 +193,7 @@ export const PublicCheckoutPage = () => {
       }
     } catch (err) {
       console.error(err);
-      setError(err.response?.data?.error || 'Failed to load checkout details. Please check the link.');
+      setError(err.response?.data?.error || copy.unavailableFallback);
     } finally {
       setLoading(false);
     }
@@ -59,8 +213,13 @@ export const PublicCheckoutPage = () => {
       // Attempt live Ottu Payment Gateway session first
       try {
         const sessionRes = await publicCheckoutService.createOttuSession(trackingNumber, {
-          customerName: cardName || data?.senderName || data?.destination?.contactPerson || data?.origin?.contactPerson,
-          customerPhone: data?.senderPhone || data?.destination?.phone || data?.origin?.phone,
+          customerName:
+            cardName ||
+            data?.senderName ||
+            data?.destination?.contactPerson ||
+            data?.origin?.contactPerson,
+          customerPhone:
+            data?.senderPhone || data?.destination?.phone || data?.origin?.phone,
         });
         if (sessionRes?.alreadyPaid) {
           setPaidSuccess(true);
@@ -86,383 +245,600 @@ export const PublicCheckoutPage = () => {
         setPaymentResult(res.data || {});
         setPaidSuccess(true);
       } else {
-        setError(res?.error || 'Payment declined. Please verify your details.');
+        setError(res?.error || copy.declinedError);
       }
     } catch (err) {
       console.error(err);
-      setError(err.response?.data?.error || err.message || 'Payment processing failed');
+      setError(err.response?.data?.error || err.message || copy.failedError);
     } finally {
       setPaying(false);
     }
   };
 
-  if (loading) {
-    return (
-      <div className="min-h-screen bg-base-200/50 bg-target-pattern flex flex-col font-sans">
-        <header className="navbar bg-base-100 border-b border-base-200 px-6 py-3">
-          <Link to="/" className="flex items-center">
-            <img src="/images/target-logo.png" alt="Target Logistics" className="h-8 w-auto object-contain dark:hidden" />
-            <img src="/images/target-logo-white.png" alt="Target Logistics" className="h-8 w-auto object-contain hidden dark:block" />
-          </Link>
-        </header>
-        <div className="flex-1 flex flex-col items-center justify-center gap-3">
-          <span className="loading loading-ring loading-lg text-primary" />
-          <p className="text-sm font-bold text-base-content/60">Loading secure checkout gateway...</p>
-        </div>
-      </div>
-    );
-  }
-
-  if (error && !data) {
-    return (
-      <div className="min-h-screen bg-base-200/50 bg-target-pattern flex flex-col font-sans">
-        <header className="navbar bg-base-100 border-b border-base-200 px-6 py-3">
-          <Link to="/" className="flex items-center">
-            <img src="/images/target-logo.png" alt="Target Logistics" className="h-8 w-auto object-contain dark:hidden" />
-            <img src="/images/target-logo-white.png" alt="Target Logistics" className="h-8 w-auto object-contain hidden dark:block" />
-          </Link>
-        </header>
-        <div className="max-w-md mx-auto my-16 p-8 card bg-base-100 border border-base-200 shadow-sm text-center space-y-4">
-          <div className="w-14 h-14 rounded-2xl bg-error/10 text-error flex items-center justify-center mx-auto text-2xl">
-            <span className="material-symbols-outlined text-3xl">warning</span>
-          </div>
-          <h2 className="text-xl font-black text-base-content">Checkout Unavailable</h2>
-          <p className="text-xs text-base-content/60">{error}</p>
-          <div className="pt-2">
-            <Link to="/track" className="btn btn-primary btn-sm font-bold text-xs">
-              Go to Tracking Portal &rarr;
-            </Link>
-          </div>
-        </div>
-      </div>
-    );
-  }
+  const totalAmount = Number(data?.amount || 0);
+  const currency = data?.currency || 'KWD';
+  const baseFreight = Number(
+    data?.breakdown?.baseFreight ?? totalAmount * 0.85
+  ).toFixed(3);
+  const hasExplicitSurcharge =
+    data?.breakdown?.fuelSurcharge !== undefined ||
+    data?.breakdown?.handlingFee !== undefined;
+  const surchargeAmount = Number(
+    hasExplicitSurcharge
+      ? (Number(data?.breakdown?.fuelSurcharge || 0) +
+          Number(data?.breakdown?.handlingFee || 0))
+      : totalAmount * 0.15
+  ).toFixed(3);
+  const formattedAmount = totalAmount.toFixed(3);
 
   return (
-    <div className="min-h-screen bg-base-200/50 bg-target-pattern flex flex-col font-sans selection:bg-primary selection:text-white">
-      {/* Top Bar */}
-      <header className="navbar bg-base-100 border-b border-base-200 px-4 sm:px-8 py-3 sticky top-0 z-40 shadow-sm">
-        <div className="flex-1 flex items-center gap-3">
-          <Link to="/" className="flex items-center gap-2.5">
-            <img src="/images/target-logo.png" alt="Target Logistics" className="h-8 w-auto object-contain dark:hidden" />
-            <img src="/images/target-logo-white.png" alt="Target Logistics" className="h-8 w-auto object-contain hidden dark:block" />
-            <span className="text-[10px] text-primary uppercase font-bold tracking-widest hidden sm:inline-block border-l border-base-300 pl-2.5 ml-1">Pay-by-Link Gateway</span>
-          </Link>
-        </div>
-        <div className="flex-none">
-          <div className="badge badge-success badge-outline font-bold text-xs gap-1.5 py-3 px-3">
-            <span className="material-symbols-outlined text-sm">lock</span>
-            <span>256-Bit Encrypted S2S</span>
-          </div>
-        </div>
-      </header>
-
-      {/* Main Form */}
-      <main className="flex-1 max-w-5xl w-full mx-auto p-4 sm:p-6 lg:p-8">
-        {paidSuccess ? (
-          <div className="max-w-xl mx-auto card bg-base-100 border border-base-200 shadow-sm p-6 sm:p-8 text-center space-y-6">
-            <div className="w-16 h-16 rounded-full bg-success/10 text-success flex items-center justify-center mx-auto">
-              <span className="material-symbols-outlined text-4xl">check_circle</span>
-            </div>
-            <div>
-              <h1 className="text-2xl font-black text-base-content tracking-tight">
-                Payment Successfully Settled!
-              </h1>
-              <p className="text-xs sm:text-sm text-base-content/60 mt-1">
-                Your settlement for consignment <strong className="text-base-content">{data?.trackingNumber}</strong> has been confirmed.
-              </p>
-            </div>
-
-            <div className="p-4 rounded-xl bg-base-200/50 border border-base-200 space-y-3 text-xs text-left">
-              <div className="flex items-center justify-between">
-                <span className="text-base-content/60 font-bold">WAYBILL NUMBER</span>
-                <span className="font-mono font-black text-base-content">{data?.trackingNumber}</span>
-              </div>
-              <div className="flex items-center justify-between">
-                <span className="text-base-content/60 font-bold">AMOUNT SETTLED</span>
-                <span className="font-mono font-black text-success text-sm">
-                  {(data?.amount || data?.totalPaid || 0).toFixed(3)} {data?.currency || 'KWD'}
-                </span>
-              </div>
-              <div className="flex items-center justify-between">
-                <span className="text-base-content/60 font-bold">PAYMENT CHANNEL</span>
-                <span className="font-bold text-base-content">{paymentResult?.method || data?.method || 'K-Net Local Debit'}</span>
-              </div>
-              <div className="flex items-center justify-between">
-                <span className="text-base-content/60 font-bold">REFERENCE CODE</span>
-                <span className="font-mono text-base-content/80">{paymentResult?.reference || 'KNET-TX-SETTLED'}</span>
-              </div>
-            </div>
-
-            <div>
-              <button
-                type="button"
-                onClick={() => navigate(`/track/${data?.trackingNumber}`)}
-                className="btn btn-primary w-full font-bold text-sm shadow-md shadow-primary/20 gap-2"
+    <PublicTrackingShell lang={activeLang} copy={shellCopy} onToggleLanguage={toggleLanguage}>
+      {/* Royal Blue Brand Hero Band */}
+      <section
+        className="tl-triangle-cluster overflow-hidden text-white"
+        style={{ '--tl-cluster-size': '150px' }}
+      >
+        <div
+          className="tl-hero-vignette absolute inset-0 -z-[1] pointer-events-none"
+          aria-hidden="true"
+        />
+        <div className="mx-auto max-w-5xl px-4 pt-12 pb-20 sm:px-6 sm:pt-14 sm:pb-24">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <span className="inline-flex items-center gap-2 rounded-full border border-white/25 bg-white/10 px-3.5 py-1 text-xs font-bold text-white">
+              <svg
+                viewBox="0 0 24 24"
+                className="w-4 h-4"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden="true"
               >
-                <span className="material-symbols-outlined text-lg">radar</span>
-                <span>Track Live Consignment &rarr;</span>
-              </button>
-            </div>
+                <rect x="2" y="5" width="20" height="14" rx="2" />
+                <line x1="2" y1="10" x2="22" y2="10" />
+              </svg>
+              <span>{copy.gatewayBadge}</span>
+            </span>
+
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-[#059669]/40 bg-[#ecfdf5] px-3 py-1 text-xs font-bold text-[#059669]">
+              <svg
+                viewBox="0 0 24 24"
+                className="w-3.5 h-3.5"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2.2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden="true"
+              >
+                <rect x="3" y="11" width="18" height="11" rx="2" ry="2" />
+                <path d="M7 11V7a5 5 0 0 1 10 0v4" />
+              </svg>
+              <span>{copy.encryptedBadge}</span>
+            </span>
           </div>
-        ) : (
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-            {/* Left: Summary & Invoice Breakdown */}
-            <div className="lg:col-span-5 card bg-base-100 border border-base-200 shadow-sm p-6 space-y-5">
-              <div className="flex items-center gap-2 font-black text-base text-base-content">
-                <span className="material-symbols-outlined text-primary text-xl">receipt_long</span>
-                <span>Consignment Invoice</span>
-              </div>
 
-              <div className="p-4 rounded-xl bg-base-200/50 border border-base-200 space-y-2">
-                <div className="text-[11px] font-bold text-base-content/50 uppercase">WAYBILL REFERENCE</div>
-                <div className="font-mono font-black text-primary text-base">{data?.trackingNumber}</div>
-                <div className="text-xs font-bold text-base-content flex items-center gap-1.5 pt-1">
-                  <span>{data?.origin?.city || 'Kuwait'}</span>
-                  <span className="text-primary font-black">→</span>
-                  <span>{data?.destination?.city || 'Destination'}</span>
-                </div>
-                <div className="text-[11px] text-base-content/60">
-                  Carrier: <strong>{data?.carrierName || 'Target Express'}</strong> • {data?.parcelsCount || 1} Pcs ({data?.totalWeight || 1} kg)
-                </div>
-              </div>
+          <h1 className="tl-h1 mt-4 font-black text-white">{copy.heroTitle}</h1>
+          <p className="mt-2 max-w-2xl text-sm sm:text-base text-white/85 leading-relaxed">
+            {copy.heroSubtitle}
+          </p>
+        </div>
+      </section>
 
-              <div className="space-y-2 pt-2 border-t border-base-200 text-xs">
-                <div className="flex items-center justify-between text-base-content/70">
-                  <span>Base Airfreight Fee</span>
-                  <span className="font-mono font-medium">
-                    {(data?.breakdown?.baseFreight || (data?.amount * 0.85)).toFixed(3)} {data?.currency || 'KWD'}
-                  </span>
-                </div>
-                <div className="flex items-center justify-between text-base-content/70">
-                  <span>Fuel Surcharge & Handling</span>
-                  <span className="font-mono font-medium">
-                    {(data?.breakdown?.fuelSurcharge + data?.breakdown?.handlingFee || (data?.amount * 0.15)).toFixed(3)} {data?.currency || 'KWD'}
-                  </span>
-                </div>
-                <div className="flex items-center justify-between font-black text-sm text-base-content pt-3 border-t border-base-200">
-                  <span>Total Payable</span>
-                  <span className="text-primary font-mono text-base">
-                    {data?.amount?.toFixed(3)} {data?.currency || 'KWD'}
-                  </span>
-                </div>
+      {/* Main Content Surface */}
+      <div className="tl-doodle flex-1">
+        <div className="mx-auto max-w-5xl px-4 sm:px-6 -mt-10 pb-16 relative z-10">
+          {loading && (
+            <div
+              role="status"
+              aria-live="polite"
+              className="mx-auto max-w-xl rounded-2xl bg-white border border-[#e4e7f2] tl-shadow-md p-10 sm:p-12 flex flex-col items-center justify-center gap-3 text-center"
+            >
+              <div
+                className="h-10 w-10 rounded-full border-[3px] border-[#eef0fa] border-t-[#0019a7] animate-spin"
+                aria-hidden="true"
+              />
+              <p className="text-sm font-bold text-[#6b7194]">{copy.loadingText}</p>
+            </div>
+          )}
+
+          {!loading && error && !data && (
+            <div
+              role="alert"
+              className="mx-auto max-w-md rounded-2xl bg-white border border-[#dc2626]/25 tl-shadow-md p-8 text-center space-y-4"
+            >
+              <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-[#fef2f2] text-[#dc2626]">
+                <svg
+                  viewBox="0 0 24 24"
+                  className="w-7 h-7"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z" />
+                  <line x1="12" y1="9" x2="12" y2="13" />
+                  <line x1="12" y1="17" x2="12.01" y2="17" />
+                </svg>
+              </div>
+              <h2 className="text-xl font-black text-[#0e1430]">{copy.unavailableTitle}</h2>
+              <p className="text-xs sm:text-sm text-[#6b7194]">{error}</p>
+              <div className="pt-2">
+                <Link
+                  to="/track"
+                  className="inline-flex items-center gap-2 rounded-[10px] bg-[#0019a7] px-5 py-2.5 text-xs font-bold text-white transition-colors hover:bg-[#00136f]"
+                >
+                  <span>{copy.goToTracking}</span>
+                  <span aria-hidden="true">{isRTL ? '←' : '→'}</span>
+                </Link>
               </div>
             </div>
+          )}
 
-            {/* Right: Payment Method Selector & Gateway Form */}
-            <div className="lg:col-span-7 card bg-base-100 border border-base-200 shadow-sm p-6 space-y-5">
-              <div className="flex items-center gap-2 font-black text-base text-base-content">
-                <span className="material-symbols-outlined text-primary text-xl">credit_card</span>
-                <span>Select Payment Channel</span>
+          {!loading && (data || paidSuccess) && paidSuccess && (
+            <div className="mx-auto max-w-xl rounded-2xl bg-white border border-[#e4e7f2] tl-shadow-md p-6 sm:p-8 text-center space-y-6">
+              <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-full bg-[#ecfdf5] text-[#059669]">
+                <svg
+                  viewBox="0 0 24 24"
+                  className="w-8 h-8"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2.5"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14" />
+                  <path d="M22 4 12 14.01l-3-3" />
+                </svg>
               </div>
 
-              {/* Payment Tabs */}
-              <div role="tablist" className="tabs tabs-boxed bg-base-200 p-1">
-                <button
-                  type="button"
-                  role="tab"
-                  onClick={() => setPaymentMethod('KNET')}
-                  className={`tab font-bold text-xs gap-1.5 transition-all ${
-                    paymentMethod === 'KNET' ? 'tab-active bg-primary text-white' : 'text-base-content/70'
-                  }`}
-                >
-                  <span>🏦</span>
-                  <span>K-Net Debit</span>
-                </button>
-                <button
-                  type="button"
-                  role="tab"
-                  onClick={() => setPaymentMethod('CARD')}
-                  className={`tab font-bold text-xs gap-1.5 transition-all ${
-                    paymentMethod === 'CARD' ? 'tab-active bg-primary text-white' : 'text-base-content/70'
-                  }`}
-                >
-                  <span>💳</span>
-                  <span>Visa / Mastercard</span>
-                </button>
-                <button
-                  type="button"
-                  role="tab"
-                  onClick={() => setPaymentMethod('APPLE_PAY')}
-                  className={`tab font-bold text-xs gap-1.5 transition-all ${
-                    paymentMethod === 'APPLE_PAY' ? 'tab-active bg-neutral text-white' : 'text-base-content/70'
-                  }`}
-                >
-                  <span></span>
-                  <span>Apple Pay</span>
-                </button>
+              <div>
+                <h2 className="text-2xl font-black text-[#0e1430] tracking-tight">
+                  {copy.paidTitle}
+                </h2>
+                <p className="mt-1.5 text-xs sm:text-sm text-[#6b7194]">
+                  {copy.paidSubtitlePrefix}{' '}
+                  <strong className="tl-ltr font-mono text-[#0e1430]">
+                    {data?.trackingNumber || trackingNumber}
+                  </strong>{' '}
+                  {copy.paidSubtitleSuffix}
+                </p>
               </div>
 
-              {error && (
-                <div className="alert alert-error text-xs py-2.5 px-3">
-                  <span className="material-symbols-outlined text-base">error</span>
-                  <span>{error}</span>
+              <div className="rounded-xl border border-[#e4e7f2] bg-[#f5f6fb] p-4 space-y-3 text-xs text-start">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-bold text-[#6b7194]">{copy.waybillLabel}</span>
+                  <span className="tl-ltr font-mono font-black text-[#0e1430]">
+                    {data?.trackingNumber || trackingNumber}
+                  </span>
                 </div>
-              )}
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-bold text-[#6b7194]">{copy.amountSettledLabel}</span>
+                  <span className="tl-ltr tl-tabular font-mono text-sm font-black text-[#059669]">
+                    {Number(data?.amount || data?.totalPaid || 0).toFixed(3)} {currency}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-bold text-[#6b7194]">{copy.channelLabel}</span>
+                  <span className="font-bold text-[#0e1430]">
+                    {paymentResult?.method || data?.method || copy.defaultChannel}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-bold text-[#6b7194]">{copy.referenceLabel}</span>
+                  <span className="tl-ltr font-mono text-[#0e1430]">
+                    {paymentResult?.reference || copy.defaultRef}
+                  </span>
+                </div>
+              </div>
 
-              <form onSubmit={handlePay} className="space-y-4">
-                {paymentMethod === 'KNET' && (
-                  <div className="space-y-3">
-                    <div className="space-y-1">
-                      <label className="text-xs font-bold text-base-content/70 uppercase">
-                        Select Kuwait Bank *
-                      </label>
-                      <select
-                        value={knetBank}
-                        onChange={(e) => setKnetBank(e.target.value)}
-                        className="select select-bordered w-full text-sm font-medium focus:select-primary"
-                      >
-                        <option value="NBK">National Bank of Kuwait (NBK)</option>
-                        <option value="CBK">Commercial Bank of Kuwait (CBK)</option>
-                        <option value="GBK">Gulf Bank</option>
-                        <option value="KFH">Kuwait Finance House (KFH)</option>
-                        <option value="BOUBYAN">Boubyan Bank</option>
-                        <option value="BURGAN">Burgan Bank</option>
-                        <option value="WARBA">Warba Bank</option>
-                      </select>
-                    </div>
+              <div>
+                <button
+                  type="button"
+                  onClick={() =>
+                    navigate(`/track/${data?.trackingNumber || trackingNumber}`)
+                  }
+                  className="inline-flex w-full items-center justify-center gap-2 rounded-[10px] bg-[#0019a7] px-5 py-3 text-sm font-bold text-white tl-shadow-sm transition-colors hover:bg-[#00136f]"
+                >
+                  <svg
+                    viewBox="0 0 24 24"
+                    className="w-4 h-4"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="2"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    aria-hidden="true"
+                  >
+                    <circle cx="12" cy="12" r="9" />
+                    <circle cx="12" cy="12" r="4" />
+                    <path d="M12 3v4" />
+                  </svg>
+                  <span>{copy.trackLiveBtn}</span>
+                  <span aria-hidden="true">{isRTL ? '←' : '→'}</span>
+                </button>
+              </div>
+            </div>
+          )}
 
-                    <div className="space-y-1">
-                      <label className="text-xs font-bold text-base-content/70 uppercase">
-                        K-Net Card Number *
-                      </label>
-                      <input
-                        type="text"
-                        value={cardNumber}
-                        onChange={(e) => setCardNumber(e.target.value)}
-                        placeholder="Prefix + Card digits"
-                        className="input input-bordered w-full font-mono text-sm focus:input-primary"
-                        required
-                      />
-                    </div>
-
-                    <div className="grid grid-cols-2 gap-3">
-                      <div className="space-y-1">
-                        <label className="text-xs font-bold text-base-content/70 uppercase">Expiry (MM/YY) *</label>
-                        <input
-                          type="text"
-                          value={cardExpiry}
-                          onChange={(e) => setCardExpiry(e.target.value)}
-                          placeholder="MM/YY"
-                          className="input input-bordered w-full font-mono text-sm focus:input-primary"
-                          required
-                        />
-                      </div>
-                      <div className="space-y-1">
-                        <label className="text-xs font-bold text-base-content/70 uppercase">ATM PIN *</label>
-                        <input
-                          type="password"
-                          maxLength="4"
-                          defaultValue="••••"
-                          placeholder="4-digit PIN"
-                          className="input input-bordered w-full font-mono text-sm focus:input-primary"
-                          required
-                        />
-                      </div>
-                    </div>
+          {!loading && data && !paidSuccess && (
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+              {/* Left: Summary & Invoice Breakdown */}
+              <div className="lg:col-span-5 rounded-2xl bg-white border border-[#e4e7f2] tl-shadow-md p-6 space-y-5">
+                <div className="flex items-center gap-2.5 font-black text-base text-[#0e1430]">
+                  <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#eef0fa] text-[#0019a7]">
+                    <svg
+                      viewBox="0 0 24 24"
+                      className="w-5 h-5"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="2"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      aria-hidden="true"
+                    >
+                      <path d="M4 2v20l2-1 2 1 2-1 2 1 2-1 2 1 2-1 2 1V2l-2 1-2-1-2 1-2-1-2 1-2-1-2 1Z" />
+                      <path d="M8 7h8M8 11h8M8 15h5" />
+                    </svg>
                   </div>
-                )}
+                  <span>{copy.invoiceTitle}</span>
+                </div>
 
-                {paymentMethod === 'CARD' && (
-                  <div className="space-y-3">
-                    <div className="space-y-1">
-                      <label className="text-xs font-bold text-base-content/70 uppercase">
-                        Cardholder Name *
-                      </label>
-                      <input
-                        type="text"
-                        value={cardName}
-                        onChange={(e) => setCardName(e.target.value)}
-                        placeholder="Full name as printed on card"
-                        className="input input-bordered w-full text-sm font-medium focus:input-primary"
-                        required
-                      />
-                    </div>
-
-                    <div className="space-y-1">
-                      <label className="text-xs font-bold text-base-content/70 uppercase">
-                        Card Number *
-                      </label>
-                      <input
-                        type="text"
-                        value={cardNumber}
-                        onChange={(e) => setCardNumber(e.target.value)}
-                        placeholder="4111 0000 0000 0000"
-                        className="input input-bordered w-full font-mono text-sm focus:input-primary"
-                        required
-                      />
-                    </div>
-
-                    <div className="grid grid-cols-2 gap-3">
-                      <div className="space-y-1">
-                        <label className="text-xs font-bold text-base-content/70 uppercase">Expiry *</label>
-                        <input
-                          type="text"
-                          value={cardExpiry}
-                          onChange={(e) => setCardExpiry(e.target.value)}
-                          placeholder="MM/YY"
-                          className="input input-bordered w-full font-mono text-sm focus:input-primary"
-                          required
-                        />
-                      </div>
-                      <div className="space-y-1">
-                        <label className="text-xs font-bold text-base-content/70 uppercase">CVV / CVC *</label>
-                        <input
-                          type="password"
-                          maxLength="4"
-                          value={cardCvv}
-                          onChange={(e) => setCardCvv(e.target.value)}
-                          placeholder="123"
-                          className="input input-bordered w-full font-mono text-sm focus:input-primary"
-                          required
-                        />
-                      </div>
-                    </div>
+                <div className="rounded-xl border border-[#e4e7f2] bg-[#f5f6fb] p-4 space-y-2">
+                  <div className="text-[11px] font-bold uppercase tracking-wider text-[#6b7194]">
+                    {copy.waybillRefLabel}
                   </div>
-                )}
-
-                {paymentMethod === 'APPLE_PAY' && (
-                  <div className="p-8 text-center bg-base-200/50 rounded-xl space-y-2 border border-base-200">
-                    <div className="text-4xl"></div>
-                    <div className="font-extrabold text-sm text-base-content">Apple Pay Express Settlement</div>
-                    <p className="text-xs text-base-content/60 max-w-xs mx-auto">
-                      Confirm payment with Touch ID or Face ID directly on your Apple device.
-                    </p>
+                  <div className="tl-ltr font-mono text-base font-black text-[#0019a7]">
+                    {data?.trackingNumber}
                   </div>
-                )}
+                  <div className="flex items-center gap-1.5 pt-1 text-xs font-bold text-[#0e1430]">
+                    <span>{data?.origin?.city || copy.defaultOrigin}</span>
+                    <span className="font-black text-[#0019a7]" aria-hidden="true">
+                      {isRTL ? '←' : '→'}
+                    </span>
+                    <span>{data?.destination?.city || copy.defaultDest}</span>
+                  </div>
+                  <div className="text-[11px] text-[#6b7194]">
+                    {copy.carrierLabel}{' '}
+                    <strong className="text-[#0e1430]">
+                      {data?.carrierName || copy.defaultCarrier}
+                    </strong>{' '}
+                    • {data?.parcelsCount || 1} {copy.pcsUnit} ({data?.totalWeight || 1}{' '}
+                    {copy.kgUnit})
+                  </div>
+                </div>
 
-                <div className="pt-2">
+                <div className="space-y-2.5 border-t border-[#e4e7f2] pt-3 text-xs">
+                  <div className="flex items-center justify-between text-[#6b7194]">
+                    <span>{copy.baseFeeLabel}</span>
+                    <span className="tl-ltr tl-tabular font-mono font-semibold text-[#0e1430]">
+                      {baseFreight} {currency}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between text-[#6b7194]">
+                    <span>{copy.surchargeLabel}</span>
+                    <span className="tl-ltr tl-tabular font-mono font-semibold text-[#0e1430]">
+                      {surchargeAmount} {currency}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between border-t border-[#e4e7f2] pt-3 text-sm font-black text-[#0e1430]">
+                    <span>{copy.totalPayableLabel}</span>
+                    <span className="tl-ltr tl-tabular font-mono text-base text-[#0019a7]">
+                      {formattedAmount} {currency}
+                    </span>
+                  </div>
+                </div>
+              </div>
+
+              {/* Right: Payment Method Selector & Gateway Form */}
+              <div className="lg:col-span-7 rounded-2xl bg-white border border-[#e4e7f2] tl-shadow-md p-6 space-y-5">
+                <div className="flex items-center gap-2.5 font-black text-base text-[#0e1430]">
+                  <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#eef0fa] text-[#0019a7]">
+                    <svg
+                      viewBox="0 0 24 24"
+                      className="w-5 h-5"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="2"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      aria-hidden="true"
+                    >
+                      <rect x="2" y="5" width="20" height="14" rx="2" />
+                      <line x1="2" y1="10" x2="22" y2="10" />
+                    </svg>
+                  </div>
+                  <span>{copy.selectChannelTitle}</span>
+                </div>
+
+                {/* Payment Tabs */}
+                <div
+                  role="tablist"
+                  aria-label={copy.selectChannelTitle}
+                  className="grid grid-cols-3 gap-1.5 rounded-xl bg-[#f5f6fb] border border-[#e4e7f2] p-1"
+                >
                   <button
-                    type="submit"
-                    disabled={paying}
-                    className={`btn w-full font-bold text-sm shadow-md transition-all ${
-                      paymentMethod === 'APPLE_PAY'
-                        ? 'btn-neutral'
-                        : 'btn-primary shadow-primary/20'
+                    type="button"
+                    role="tab"
+                    aria-selected={paymentMethod === 'KNET'}
+                    onClick={() => setPaymentMethod('KNET')}
+                    className={`rounded-[8px] px-3 py-2 text-xs font-bold transition-all ${
+                      paymentMethod === 'KNET'
+                        ? 'bg-[#0019a7] text-white tl-shadow-sm'
+                        : 'text-[#6b7194] hover:text-[#0019a7]'
                     }`}
                   >
-                    {paying ? (
-                      <>
-                        <span className="loading loading-spinner loading-xs" />
-                        <span>Processing Gateway Settlement...</span>
-                      </>
-                    ) : paymentMethod === 'APPLE_PAY' ? (
-                      <span> Pay {data?.amount?.toFixed(3)} {data?.currency || 'KWD'}</span>
-                    ) : (
-                      <span>Settle {data?.amount?.toFixed(3)} {data?.currency || 'KWD'} Now</span>
-                    )}
+                    {copy.tabKnet}
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={paymentMethod === 'CARD'}
+                    onClick={() => setPaymentMethod('CARD')}
+                    className={`rounded-[8px] px-3 py-2 text-xs font-bold transition-all ${
+                      paymentMethod === 'CARD'
+                        ? 'bg-[#0019a7] text-white tl-shadow-sm'
+                        : 'text-[#6b7194] hover:text-[#0019a7]'
+                    }`}
+                  >
+                    {copy.tabCard}
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={paymentMethod === 'APPLE_PAY'}
+                    onClick={() => setPaymentMethod('APPLE_PAY')}
+                    className={`rounded-[8px] px-3 py-2 text-xs font-bold transition-all ${
+                      paymentMethod === 'APPLE_PAY'
+                        ? 'bg-[#0e1430] text-white tl-shadow-sm'
+                        : 'text-[#6b7194] hover:text-[#0e1430]'
+                    }`}
+                  >
+                     {copy.tabApplePay}
                   </button>
                 </div>
-              </form>
 
-              <div className="text-center text-[11px] text-base-content/40">
-                Target Logistics processes transactions through Central Bank of Kuwait licensed gateways.
+                {error && (
+                  <div
+                    role="alert"
+                    className="flex items-start gap-2.5 rounded-xl border border-[#dc2626]/25 bg-[#fef2f2] px-4 py-3 text-xs sm:text-sm font-semibold text-[#dc2626]"
+                  >
+                    <svg
+                      viewBox="0 0 24 24"
+                      className="w-4 h-4 mt-0.5 shrink-0"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="2"
+                      strokeLinecap="round"
+                      aria-hidden="true"
+                    >
+                      <circle cx="12" cy="12" r="10" />
+                      <line x1="12" y1="8" x2="12" y2="12" />
+                      <line x1="12" y1="16" x2="12.01" y2="16" />
+                    </svg>
+                    <span>{error}</span>
+                  </div>
+                )}
+
+                <form onSubmit={handlePay} className="space-y-4">
+                  {paymentMethod === 'KNET' && (
+                    <div className="space-y-3.5">
+                      <div className="space-y-1.5">
+                        <label
+                          htmlFor="checkout-knet-bank"
+                          className="block text-xs font-bold uppercase tracking-wider text-[#6b7194]"
+                        >
+                          {copy.bankLabel}
+                        </label>
+                        <select
+                          id="checkout-knet-bank"
+                          value={knetBank}
+                          onChange={(e) => setKnetBank(e.target.value)}
+                          className="w-full rounded-[10px] border border-[#e4e7f2] bg-[#f5f6fb] px-3.5 py-2.5 text-sm font-medium text-[#0e1430] transition focus:border-[#0019a7] focus:bg-white focus:outline-none"
+                        >
+                          {copy.banks.map((bank) => (
+                            <option key={bank.value} value={bank.value}>
+                              {bank.label}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+
+                      <div className="space-y-1.5">
+                        <label
+                          htmlFor="checkout-knet-card"
+                          className="block text-xs font-bold uppercase tracking-wider text-[#6b7194]"
+                        >
+                          {copy.knetCardLabel}
+                        </label>
+                        <input
+                          id="checkout-knet-card"
+                          type="text"
+                          dir="ltr"
+                          value={cardNumber}
+                          onChange={(e) => setCardNumber(e.target.value)}
+                          placeholder={copy.knetCardPlaceholder}
+                          className="w-full rounded-[10px] border border-[#e4e7f2] bg-[#f5f6fb] px-3.5 py-2.5 font-mono text-sm font-medium text-[#0e1430] placeholder:text-[#9aa0bd] transition focus:border-[#0019a7] focus:bg-white focus:outline-none"
+                          required
+                        />
+                      </div>
+
+                      <div className="grid grid-cols-2 gap-3">
+                        <div className="space-y-1.5">
+                          <label
+                            htmlFor="checkout-knet-expiry"
+                            className="block text-xs font-bold uppercase tracking-wider text-[#6b7194]"
+                          >
+                            {copy.expiryLabel}
+                          </label>
+                          <input
+                            id="checkout-knet-expiry"
+                            type="text"
+                            dir="ltr"
+                            value={cardExpiry}
+                            onChange={(e) => setCardExpiry(e.target.value)}
+                            placeholder="MM/YY"
+                            className="w-full rounded-[10px] border border-[#e4e7f2] bg-[#f5f6fb] px-3.5 py-2.5 font-mono text-sm font-medium text-[#0e1430] placeholder:text-[#9aa0bd] transition focus:border-[#0019a7] focus:bg-white focus:outline-none"
+                            required
+                          />
+                        </div>
+                        <div className="space-y-1.5">
+                          <label
+                            htmlFor="checkout-knet-pin"
+                            className="block text-xs font-bold uppercase tracking-wider text-[#6b7194]"
+                          >
+                            {copy.pinLabel}
+                          </label>
+                          <input
+                            id="checkout-knet-pin"
+                            type="password"
+                            dir="ltr"
+                            maxLength="4"
+                            defaultValue="••••"
+                            placeholder={copy.pinPlaceholder}
+                            className="w-full rounded-[10px] border border-[#e4e7f2] bg-[#f5f6fb] px-3.5 py-2.5 font-mono text-sm font-medium text-[#0e1430] placeholder:text-[#9aa0bd] transition focus:border-[#0019a7] focus:bg-white focus:outline-none"
+                            required
+                          />
+                        </div>
+                      </div>
+                    </div>
+                  )}
+
+                  {paymentMethod === 'CARD' && (
+                    <div className="space-y-3.5">
+                      <div className="space-y-1.5">
+                        <label
+                          htmlFor="checkout-card-name"
+                          className="block text-xs font-bold uppercase tracking-wider text-[#6b7194]"
+                        >
+                          {copy.cardholderLabel}
+                        </label>
+                        <input
+                          id="checkout-card-name"
+                          type="text"
+                          value={cardName}
+                          onChange={(e) => setCardName(e.target.value)}
+                          placeholder={copy.cardholderPlaceholder}
+                          className="w-full rounded-[10px] border border-[#e4e7f2] bg-[#f5f6fb] px-3.5 py-2.5 text-sm font-medium text-[#0e1430] placeholder:text-[#9aa0bd] transition focus:border-[#0019a7] focus:bg-white focus:outline-none"
+                          required
+                        />
+                      </div>
+
+                      <div className="space-y-1.5">
+                        <label
+                          htmlFor="checkout-card-number"
+                          className="block text-xs font-bold uppercase tracking-wider text-[#6b7194]"
+                        >
+                          {copy.cardNumberLabel}
+                        </label>
+                        <input
+                          id="checkout-card-number"
+                          type="text"
+                          dir="ltr"
+                          value={cardNumber}
+                          onChange={(e) => setCardNumber(e.target.value)}
+                          placeholder="4111 0000 0000 0000"
+                          className="w-full rounded-[10px] border border-[#e4e7f2] bg-[#f5f6fb] px-3.5 py-2.5 font-mono text-sm font-medium text-[#0e1430] placeholder:text-[#9aa0bd] transition focus:border-[#0019a7] focus:bg-white focus:outline-none"
+                          required
+                        />
+                      </div>
+
+                      <div className="grid grid-cols-2 gap-3">
+                        <div className="space-y-1.5">
+                          <label
+                            htmlFor="checkout-card-expiry"
+                            className="block text-xs font-bold uppercase tracking-wider text-[#6b7194]"
+                          >
+                            {copy.cardExpiryShortLabel}
+                          </label>
+                          <input
+                            id="checkout-card-expiry"
+                            type="text"
+                            dir="ltr"
+                            value={cardExpiry}
+                            onChange={(e) => setCardExpiry(e.target.value)}
+                            placeholder="MM/YY"
+                            className="w-full rounded-[10px] border border-[#e4e7f2] bg-[#f5f6fb] px-3.5 py-2.5 font-mono text-sm font-medium text-[#0e1430] placeholder:text-[#9aa0bd] transition focus:border-[#0019a7] focus:bg-white focus:outline-none"
+                            required
+                          />
+                        </div>
+                        <div className="space-y-1.5">
+                          <label
+                            htmlFor="checkout-card-cvv"
+                            className="block text-xs font-bold uppercase tracking-wider text-[#6b7194]"
+                          >
+                            {copy.cvvLabel}
+                          </label>
+                          <input
+                            id="checkout-card-cvv"
+                            type="password"
+                            dir="ltr"
+                            maxLength="4"
+                            value={cardCvv}
+                            onChange={(e) => setCardCvv(e.target.value)}
+                            placeholder="123"
+                            className="w-full rounded-[10px] border border-[#e4e7f2] bg-[#f5f6fb] px-3.5 py-2.5 font-mono text-sm font-medium text-[#0e1430] placeholder:text-[#9aa0bd] transition focus:border-[#0019a7] focus:bg-white focus:outline-none"
+                            required
+                          />
+                        </div>
+                      </div>
+                    </div>
+                  )}
+
+                  {paymentMethod === 'APPLE_PAY' && (
+                    <div className="rounded-xl border border-[#e4e7f2] bg-[#f5f6fb] p-8 text-center space-y-2">
+                      <div className="text-4xl text-[#0e1430]"></div>
+                      <div className="text-sm font-extrabold text-[#0e1430]">
+                        {copy.applePayTitle}
+                      </div>
+                      <p className="mx-auto max-w-xs text-xs text-[#6b7194]">
+                        {copy.applePayDesc}
+                      </p>
+                    </div>
+                  )}
+
+                  <div className="pt-2">
+                    <button
+                      type="submit"
+                      disabled={paying}
+                      className={`inline-flex w-full items-center justify-center gap-2 rounded-[10px] px-6 py-3.5 text-sm font-bold text-white tl-shadow-sm transition-colors disabled:cursor-not-allowed disabled:opacity-60 ${
+                        paymentMethod === 'APPLE_PAY'
+                          ? 'bg-[#0e1430] hover:bg-black'
+                          : 'bg-[#0019a7] hover:bg-[#00136f]'
+                      }`}
+                    >
+                      {paying ? (
+                        <>
+                          <span
+                            className="h-4 w-4 rounded-full border-2 border-white/30 border-t-white animate-spin"
+                            aria-hidden="true"
+                          />
+                          <span>{copy.processingBtn}</span>
+                        </>
+                      ) : paymentMethod === 'APPLE_PAY' ? (
+                        <span className="tl-tabular">
+                           {copy.applePayBtn(formattedAmount, currency)}
+                        </span>
+                      ) : (
+                        <span className="tl-tabular">
+                          {copy.settleBtn(formattedAmount, currency)}
+                        </span>
+                      )}
+                    </button>
+                  </div>
+                </form>
+
+                <p className="text-center text-[11px] text-[#9aa0bd]">{copy.cbkNotice}</p>
               </div>
             </div>
-          </div>
-        )}
-      </main>
-    </div>
+          )}
+        </div>
+      </div>
+    </PublicTrackingShell>
   );
 };
 
