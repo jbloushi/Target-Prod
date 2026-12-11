@@ -118,9 +118,14 @@ const AppRoutes = () => {
         <Route path="/track/:trackingNumber" element={<PublicTrackingLandingPage />} />
 
         {/* Standalone Customer Self-Service GPS Pin Portal */}
+        <Route path="/track/:trackingNumber/location" element={<PublicLocationPage />} />
         <Route path="/location" element={<PublicLocationPage />} />
         <Route path="/location/:token" element={<PublicLocationPage />} />
         <Route path="location/:token" element={<PublicLocationPage />} />
+
+        {/* Standalone Legal Pages */}
+        <Route path="/privacy" element={<PrivacyPage />} />
+        <Route path="/terms" element={<TermsPage />} />
 
         {/* Standalone Driver Route (No Sidebar) */}
         <Route path="/driver/pickup" element={
@@ -315,7 +320,6 @@ const AppRoutes = () => {
           } />
 
           {/* Public Routes */}
-          <Route path="track/:trackingNumber/location" element={<PublicLocationPage />} />
           <Route path="shipments/:trackingNumber" element={<RedirectToShipment />} />
 
           {/* Placeholder Routes for Premium UI Demo */}
@@ -419,8 +423,6 @@ const AppRoutes = () => {
           <Route path="forgot-password" element={<InConstructionPage title="Password Reset" description="Password recovery is coming soon." />} />
           <Route path="forgot-password-v2" element={<ModuleHubV2Page module="forgot-password" />} />
 
-          <Route path="privacy" element={<PrivacyPage />} />
-          <Route path="terms" element={<TermsPage />} />
           <Route path="*" element={<NotFoundPage />} />
         </Route>
       </Routes>

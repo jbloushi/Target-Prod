@@ -50,6 +50,7 @@ describe('PublicLocationPage', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     window.localStorage.clear();
+    window.history.replaceState(null, '', '/');
     delete window.google;
     delete window.__googleMapsAuthFailed;
     mockUseJsApiLoader.mockReturnValue({ isLoaded: false, loadError: null });
@@ -222,10 +223,10 @@ describe('PublicLocationPage', () => {
     renderLocationPage();
 
     await screen.findByText('****5678');
-    const langBtn = screen.getByRole('button', { name: /التبديل إلى العربية/i });
+    const langBtn = screen.getByRole('button', { name: /switch to arabic/i });
     fireEvent.click(langBtn);
 
-    expect(screen.getByText(/تأكيد موقع المستلم عبر GPS/i)).toBeInTheDocument();
+    expect(screen.getAllByText(/تأكيد موقع المستلم عبر GPS/i).length).toBeGreaterThan(0);
     expect(screen.getByText(/١\. تأكيد الهاتف/)).toBeInTheDocument();
     expect(document.documentElement.dir).toBe('rtl');
   });
@@ -255,5 +256,94 @@ describe('PublicLocationPage', () => {
     });
     expect(screen.getByText(/update delivery gps & address/i)).toBeInTheDocument();
     expect(screen.queryByLabelText(/full receiver mobile number/i)).not.toBeInTheDocument();
+  });
+
+  it('renders a single PublicTrackingShell header & footer with .tl-public-track styling', async () => {
+    globalThis.fetch.mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({ success: true, data: SAMPLE_SHIPMENT }),
+    });
+
+    const { container } = renderLocationPage();
+
+    await screen.findByText('****5678');
+    expect(container.querySelectorAll('header')).toHaveLength(1);
+    expect(container.querySelectorAll('footer')).toHaveLength(1);
+    expect(container.querySelector('.tl-public-track')).not.toBeNull();
+    expect(container.querySelector('.tl-triangle-cluster')).not.toBeNull();
+  });
+
+  it('submits PATCH location payload with default Kuwait coordinates and address fields without dragging pin', async () => {
+    globalThis.fetch
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({ success: true, data: SAMPLE_SHIPMENT }),
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          success: true,
+          maskedPhone: '****5678',
+        }),
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          success: true,
+          otpToken: 'OTP_TOKEN_XYZ',
+        }),
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          success: true,
+          message: 'Location pinned successfully!',
+        }),
+      });
+
+    renderLocationPage();
+
+    fireEvent.change(await screen.findByLabelText(/full receiver mobile number/i), {
+      target: { value: '+965 9911 5678' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /verify & send whatsapp otp/i }));
+
+    fireEvent.change(await screen.findByPlaceholderText(/123456/i), {
+      target: { value: '654321' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /verify otp & unlock map pin/i }));
+
+    await screen.findByText(/update delivery gps & address/i);
+
+    fireEvent.change(screen.getByPlaceholderText(/near mosque/i), {
+      target: { value: 'Call on arrival' },
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: /confirm exact location/i }));
+
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { name: /location confirmed!/i })).toBeInTheDocument();
+    });
+
+    const patchCall = globalThis.fetch.mock.calls.find(
+      ([url, opts]) =>
+        String(url).includes('/public/shipments/DGR-2RVN36ZRHRG0/location') &&
+        opts?.method === 'PATCH'
+    );
+    expect(patchCall).toBeDefined();
+    const sentPayload = JSON.parse(patchCall[1].body);
+    expect(sentPayload).toMatchObject({
+      coordinates: [47.9774, 29.3759],
+      latitude: 29.3759,
+      longitude: 47.9774,
+      formattedAddress: 'Salmiya, Kuwait',
+      address: 'Salmiya, Kuwait',
+      city: 'Kuwait City',
+      countryCode: 'KW',
+      country: 'Kuwait',
+      landmark: 'Call on arrival',
+      deliveryNotes: 'Call on arrival',
+      otpToken: 'OTP_TOKEN_XYZ',
+    });
   });
 });
