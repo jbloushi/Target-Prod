@@ -12,6 +12,7 @@ const { canAccessShipment } = require('../middleware/authorize.middleware');
 const { isTrackingSyncDue, markTrackingSynced, triggerBackgroundTrackingSync } = require('../services/queue/trackingCache');
 const chatwootNotificationService = require('../services/chatwootNotificationService');
 const financeLedgerService = require('../services/financeLedger.service');
+const { maskPhone } = require('../utils/whatsappRedaction.util');
 
 /**
  * Public tracking view for customers
@@ -233,7 +234,10 @@ exports.getPublicShipment = async (req, res) => {
 
                 // Public update settings
                 allowPublicLocationUpdate: shipment.allowPublicLocationUpdate || false,
-                allowPublicInfoUpdate: shipment.allowPublicInfoUpdate || false
+                allowPublicInfoUpdate: shipment.allowPublicInfoUpdate || false,
+
+                // Masked receiver phone hint for pre-OTP location verification
+                ...getMaskedReceiverPhoneInfo(shipment)
             }
         });
     } catch (error) {
@@ -245,8 +249,13 @@ exports.getPublicShipment = async (req, res) => {
 /**
  * Receiver Location Pinning OTP Controllers
  */
-const locationOtpStore = new Map(); // trackingNumber -> { otp, expiresAt, verified, otpToken, attempts }
+const locationOtpStore = new Map(); // trackingNumber -> { otp, expiresAt, sentAt, verified, otpToken, attempts }
+const phoneVerifyAttemptStore = new Map(); // trackingNumber -> { count, windowStart }
 const MAX_LOCATION_OTP_ATTEMPTS = 5;
+const MAX_PHONE_MISMATCH_ATTEMPTS = 5;
+const PHONE_MISMATCH_WINDOW_MS = 15 * 60 * 1000;
+const OTP_RESEND_COOLDOWN_MS = 30 * 1000;
+const KNOWN_COUNTRY_PREFIXES = ['965', '966', '971', '974', '973', '968', '20'];
 
 const DESTINATION_DIAL_CODES = {
     KW: '965',
@@ -280,23 +289,215 @@ function resolveReceiverCountryDialCode(shipment) {
     return DESTINATION_DIAL_CODES[isoCode] || '965';
 }
 
+function resolveReceiverPhone(shipment) {
+    return shipment?.destination?.phone || shipment?.documents?.receiverPhone || shipment?.customerPhone || null;
+}
+
+function sanitizePhoneInput(value) {
+    if (value === null || value === undefined) return '';
+    const ascii = String(value)
+        .replace(/[\u0660-\u0669]/g, (ch) => String(ch.charCodeAt(0) - 0x0660))
+        .replace(/[\u06F0-\u06F9]/g, (ch) => String(ch.charCodeAt(0) - 0x06F0));
+    return ascii.trim().replace(/[\s\-().\u200E\u200F\u202A-\u202E\u2066-\u2069]/g, '');
+}
+
+function getMaskedReceiverPhoneInfo(shipment) {
+    const rawPhone = resolveReceiverPhone(shipment);
+    const sanitized = sanitizePhoneInput(rawPhone);
+    const digits = sanitized.replace(/\D/g, '');
+    const receiverCountryDialCode = `+${resolveReceiverCountryDialCode(shipment)}`;
+
+    if (!rawPhone || digits.length < 4) {
+        return {
+            receiverPhoneMasked: null,
+            receiverPhoneLast4: null,
+            hasReceiverPhone: false,
+            receiverCountryDialCode
+        };
+    }
+
+    return {
+        receiverPhoneMasked: maskPhone(sanitized),
+        receiverPhoneLast4: digits.slice(-4),
+        hasReceiverPhone: true,
+        receiverCountryDialCode
+    };
+}
+
+function hasExplicitOrKnownCountryCode(cleanPhone, defaultDialCode) {
+    if (!cleanPhone) return false;
+    if (cleanPhone.startsWith('+') || cleanPhone.startsWith('00')) return true;
+    const digits = cleanPhone.replace(/\D/g, '');
+    if (defaultDialCode && digits.startsWith(defaultDialCode) && digits.length >= defaultDialCode.length + 7) {
+        return true;
+    }
+    return KNOWN_COUNTRY_PREFIXES.some((cc) => digits.startsWith(cc) && digits.length >= cc.length + 7);
+}
+
+function detectKnownCountryCode(cleanPhone, defaultDialCode) {
+    if (!cleanPhone) return null;
+    let digits = cleanPhone.replace(/\D/g, '');
+    if (cleanPhone.startsWith('00')) {
+        digits = digits.slice(2);
+    }
+    if (defaultDialCode && digits.startsWith(defaultDialCode) && digits.length >= defaultDialCode.length + 7) {
+        return defaultDialCode;
+    }
+    return KNOWN_COUNTRY_PREFIXES.find(
+        (cc) => digits.startsWith(cc) && digits.length >= cc.length + 7
+    ) || null;
+}
+
+function extractNationalSubscriberDigits(cleanPhone, defaultDialCode) {
+    if (!cleanPhone) return '';
+    let digits = cleanPhone.replace(/\D/g, '');
+    if (!digits) return '';
+
+    if (cleanPhone.startsWith('00')) {
+        digits = digits.slice(2);
+    }
+
+    if (defaultDialCode && digits.startsWith(defaultDialCode) && digits.length >= defaultDialCode.length + 7) {
+        return digits.slice(defaultDialCode.length).replace(/^0+/, '');
+    }
+
+    const matchedCc = KNOWN_COUNTRY_PREFIXES.find(
+        (cc) => digits.startsWith(cc) && digits.length >= cc.length + 7
+    );
+    if (matchedCc) {
+        return digits.slice(matchedCc.length).replace(/^0+/, '');
+    }
+
+    return digits.replace(/^0+/, '');
+}
+
+function phonesMatch(inputPhone, storedPhone, defaultDialCode = '965') {
+    const cleanInput = sanitizePhoneInput(inputPhone);
+    const cleanStored = sanitizePhoneInput(storedPhone);
+    if (!cleanInput || !cleanStored) return false;
+    if (!/^\+?\d{7,16}$/.test(cleanInput)) return false;
+
+    const dialDigits = String(defaultDialCode || '965').replace(/\D/g, '') || '965';
+    const whatsappService = require('../services/whatsappIntegration.service');
+    const normalizedInput = whatsappService.normalizePhone(cleanInput, dialDigits);
+    const normalizedStored = whatsappService.normalizePhone(cleanStored, dialDigits);
+
+    if (normalizedInput && normalizedStored && normalizedInput === normalizedStored) {
+        return true;
+    }
+
+    const inputHasCc = hasExplicitOrKnownCountryCode(cleanInput, dialDigits);
+    const storedHasCc = hasExplicitOrKnownCountryCode(cleanStored, dialDigits);
+    if (inputHasCc && storedHasCc) {
+        const inputCc = detectKnownCountryCode(cleanInput, dialDigits);
+        const storedCc = detectKnownCountryCode(cleanStored, dialDigits);
+        if (!inputCc || !storedCc || inputCc !== storedCc) {
+            return false;
+        }
+    }
+
+    const inputNational = extractNationalSubscriberDigits(cleanInput, dialDigits);
+    const storedNational = extractNationalSubscriberDigits(cleanStored, dialDigits);
+    if (inputNational.length < 7 || storedNational.length < 7) {
+        return false;
+    }
+
+    return inputNational === storedNational;
+}
+
+exports.resolveReceiverPhone = resolveReceiverPhone;
+exports.sanitizePhoneInput = sanitizePhoneInput;
+exports.getMaskedReceiverPhoneInfo = getMaskedReceiverPhoneInfo;
+exports.phonesMatch = phonesMatch;
+exports.__resetLocationOtpStores = () => {
+    locationOtpStore.clear();
+    phoneVerifyAttemptStore.clear();
+};
+
 exports.sendReceiverLocationOtp = async (req, res) => {
     try {
         const { trackingNumber } = req.params;
         const shipment = await prisma.shipment.findUnique({ where: { trackingNumber } });
-        if (!shipment) return res.status(404).json({ success: false, error: 'Shipment not found' });
+        if (!shipment) {
+            return res.status(404).json({
+                success: false,
+                code: 'SHIPMENT_NOT_FOUND',
+                error: 'Shipment not found'
+            });
+        }
 
-        const phone = shipment.destination?.phone || shipment.documents?.receiverPhone || shipment.customerPhone || null;
+        const phone = resolveReceiverPhone(shipment);
         const countryCode = resolveReceiverCountryDialCode(shipment);
-        
-        if (!phone) {
-            return res.status(400).json({ success: false, error: 'No recipient phone number found on shipment' });
+        const sanitizedStored = sanitizePhoneInput(phone);
+        const storedDigits = sanitizedStored.replace(/\D/g, '');
+
+        if (!phone || storedDigits.length < 4) {
+            return res.status(400).json({
+                success: false,
+                code: 'RECEIVER_PHONE_MISSING',
+                error: 'No recipient phone number found on shipment'
+            });
+        }
+
+        const rawInputPhone = req.body?.phone;
+        const inputPhone = (typeof rawInputPhone === 'string' || typeof rawInputPhone === 'number')
+            ? String(rawInputPhone).trim()
+            : '';
+        if (!inputPhone) {
+            return res.status(400).json({
+                success: false,
+                code: 'PHONE_REQUIRED',
+                error: 'Please enter the receiver mobile number to verify.'
+            });
+        }
+
+        const now = Date.now();
+        let attemptRecord = phoneVerifyAttemptStore.get(trackingNumber);
+        if (attemptRecord && now - attemptRecord.windowStart >= PHONE_MISMATCH_WINDOW_MS) {
+            phoneVerifyAttemptStore.delete(trackingNumber);
+            attemptRecord = null;
+        }
+        if (attemptRecord && attemptRecord.count >= MAX_PHONE_MISMATCH_ATTEMPTS) {
+            return res.status(429).json({
+                success: false,
+                code: 'TOO_MANY_PHONE_ATTEMPTS',
+                error: 'Too many incorrect phone attempts. Please try again later.'
+            });
+        }
+
+        if (!phonesMatch(inputPhone, phone, countryCode)) {
+            const nextRecord = attemptRecord
+                ? { count: attemptRecord.count + 1, windowStart: attemptRecord.windowStart }
+                : { count: 1, windowStart: now };
+            phoneVerifyAttemptStore.set(trackingNumber, nextRecord);
+            logger.warn(`[Receiver OTP Gate] Phone mismatch for shipment ${trackingNumber} (registered ${maskPhone(sanitizedStored)})`);
+            return res.status(403).json({
+                success: false,
+                code: 'PHONE_MISMATCH',
+                error: 'The mobile number entered does not match the registered receiver phone number.'
+            });
+        }
+
+        phoneVerifyAttemptStore.delete(trackingNumber);
+
+        const existingOtp = locationOtpStore.get(trackingNumber);
+        if (
+            existingOtp
+            && !existingOtp.verified
+            && existingOtp.sentAt
+            && (now - existingOtp.sentAt) < OTP_RESEND_COOLDOWN_MS
+        ) {
+            return res.status(429).json({
+                success: false,
+                code: 'OTP_COOLDOWN',
+                error: 'A verification code was just sent. Please wait 30 seconds before requesting another.'
+            });
         }
 
         // Generate 6-digit OTP
         const otp = String(randomInt(100000, 1000000));
-        const expiresAt = Date.now() + 5 * 60 * 1000; // 5 minutes
-        locationOtpStore.set(trackingNumber, { otp, expiresAt, verified: false, attempts: 0 });
+        const expiresAt = now + 5 * 60 * 1000; // 5 minutes
+        locationOtpStore.set(trackingNumber, { otp, expiresAt, sentAt: now, verified: false, attempts: 0 });
 
         // Dispatch OTP only through the approved authentication template.
         try {
@@ -332,10 +533,12 @@ exports.sendReceiverLocationOtp = async (req, res) => {
             });
         }
 
-        logger.info(`[Receiver OTP Generated] Verification code issued for shipment ${trackingNumber}`);
+        const maskedPhone = maskPhone(sanitizedStored) || '****';
+        logger.info(`[Receiver OTP Generated] Verification code issued for shipment ${trackingNumber} (${maskedPhone})`);
         return res.json({
             success: true,
-            message: `OTP sent via WhatsApp to registered receiver phone (${phone.slice(-4)})`,
+            message: `OTP sent via WhatsApp to registered receiver phone (${maskedPhone})`,
+            maskedPhone,
             // Provide OTP in response only in dev environment for easy debugging
             devOtp: process.env.NODE_ENV !== 'production' ? otp : undefined
         });
