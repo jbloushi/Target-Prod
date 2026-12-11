@@ -12,6 +12,7 @@ vi.mock('../../services/supportChatService', () => ({
         getMessages: vi.fn(),
         getLogisticsContext: vi.fn(),
         getShipmentConversation: vi.fn(),
+        getTemplates: vi.fn(),
         sendMessage: vi.fn(),
         toggleStatus: vi.fn(),
         updateLabels: vi.fn(),
@@ -106,6 +107,15 @@ describe('SupportChatContext & Provider', () => {
             ],
             pastShipments: []
         });
+
+        supportChatService.getTemplates.mockResolvedValue({
+            success: true,
+            source: 'chatwoot',
+            templates: [
+                { name: 'customer_inquiry_start', language: 'en_US', bodyFields: [] },
+                { name: 'otptargetlogin', language: 'en_US', bodyFields: [] }
+            ]
+        });
     });
 
     afterEach(() => {
@@ -125,7 +135,11 @@ describe('SupportChatContext & Provider', () => {
             toggleConversationStatus,
             sendLocationRequest,
             windowStatus,
-            loadingMessages
+            loadingMessages,
+            templates,
+            templatesSource,
+            sseStatus,
+            loadTemplates
         } = useSupportChat();
 
         return (
@@ -136,6 +150,9 @@ describe('SupportChatContext & Provider', () => {
                 <span data-testid="active-id">{activeConversation?.id || 'none'}</span>
                 <span data-testid="window-status">{windowStatus.inside24hWindow ? 'active' : 'expired'}</span>
                 <span data-testid="loading-messages">{String(loadingMessages)}</span>
+                <span data-testid="templates-count">{templates.length}</span>
+                <span data-testid="templates-source">{templatesSource || 'none'}</span>
+                <span data-testid="sse-status">{sseStatus}</span>
                 <div data-testid="message-list">
                     {messages.map(m => (
                         <div key={m.id} data-testid={`msg-${m.id}`}>
@@ -176,6 +193,30 @@ describe('SupportChatContext & Provider', () => {
                     })}
                 >
                     Request Location
+                </button>
+                <button
+                    data-testid="refresh-templates-ctx-btn"
+                    onClick={() => loadTemplates(true)}
+                >
+                    Refresh Templates
+                </button>
+                <button
+                    data-testid="send-template-bypass-btn"
+                    onClick={() => sendMessage({
+                        content: 'Template body',
+                        isTemplate: true,
+                        templateName: 'payment_request_v1',
+                        templateParams: { header: [], body: ['Nawaf', 'TRG-KW-101', '15.000 KWD', 'https://target-kw.com/pay/TRG-KW-101'], buttons: [] },
+                        language: 'en_US',
+                        recipientPhone: '+965 99887766',
+                        recipientName: 'Nawaf',
+                        trackingNumber: 'TRG-KW-101',
+                        quietHoursExceptionRequested: true,
+                        operatorReason: 'Urgent COD invoice',
+                        confirmed: true
+                    })}
+                >
+                    Send Template Bypass
                 </button>
             </div>
         );
@@ -610,6 +651,54 @@ describe('SupportChatContext & Provider', () => {
                 quietHoursExceptionRequested: true,
                 confirmed: true
             });
+        });
+    });
+
+    it('loads live templates excluding otptargetlogin and forwards quiet-hours bypass + templateParams in sendMessage', async () => {
+        supportChatService.sendMessage.mockResolvedValueOnce({
+            success: true,
+            message: { id: 901, content: 'Template body' }
+        });
+
+        render(
+            <SupportChatProvider>
+                <TestConsumer />
+            </SupportChatProvider>
+        );
+
+        await waitFor(() => {
+            expect(screen.getByTestId('templates-count').textContent).toBe('1');
+            expect(screen.getByTestId('templates-source').textContent).toBe('chatwoot');
+        });
+
+        await act(async () => {
+            screen.getByTestId('refresh-templates-ctx-btn').click();
+        });
+        expect(supportChatService.getTemplates).toHaveBeenCalledWith({ refresh: true });
+
+        await act(async () => {
+            screen.getByTestId('select-btn').click();
+        });
+
+        await act(async () => {
+            screen.getByTestId('send-template-bypass-btn').click();
+        });
+
+        await waitFor(() => {
+            expect(supportChatService.sendMessage).toHaveBeenCalledWith(101, expect.objectContaining({
+                isTemplate: true,
+                templateName: 'payment_request_v1',
+                language: 'en_US',
+                recipientPhone: '+965 99887766',
+                recipientName: 'Nawaf',
+                trackingNumber: 'TRG-KW-101',
+                quietHoursExceptionRequested: true,
+                operatorReason: 'Urgent COD invoice',
+                confirmed: true,
+                templateParams: expect.objectContaining({
+                    body: ['Nawaf', 'TRG-KW-101', '15.000 KWD', 'https://target-kw.com/pay/TRG-KW-101']
+                })
+            }));
         });
     });
 });

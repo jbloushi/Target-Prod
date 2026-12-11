@@ -22,7 +22,8 @@ export const SupportCenterV2Page = () => {
         loadConversations,
         loadConversationByTrackingNumber,
         loadConversationByPhone,
-        loadingConversations
+        loadingConversations,
+        sseStatus
     } = useSupportChat();
 
     const [draftText, setDraftText] = useState('');
@@ -97,37 +98,25 @@ export const SupportCenterV2Page = () => {
         }
     };
 
+    const sseBadgeLabel = sseStatus === 'connected'
+        ? (isRTL ? 'بث مباشر' : 'Live')
+        : sseStatus === 'polling'
+            ? (isRTL ? 'مزامنة صامتة' : 'Sync')
+            : (isRTL ? 'إعادة الاتصال' : 'Reconnecting');
+
+    const sseDotClass = sseStatus === 'connected'
+        ? 'bg-emerald-500'
+        : sseStatus === 'polling'
+            ? 'bg-sky-500'
+            : 'bg-amber-500 animate-pulse';
+
     return (
         <div
             data-testid="support-center-v2-page"
-            className="w-full h-full min-h-0 flex flex-col bg-slate-50 dark:bg-slate-950 overflow-hidden"
+            className="w-full h-[calc(100vh-64px)] min-h-0 flex flex-col bg-slate-50 dark:bg-slate-950 overflow-hidden"
         >
-            {/* Keep the workspace header short; global navigation already provides app links and version switching. */}
-            <div className="px-3 sm:px-5 py-2 border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 flex items-center justify-between gap-3 shrink-0">
-                <div className="flex items-center gap-2 min-w-0">
-                    <span className="inline-flex items-center px-3 py-1 rounded-full text-[11px] font-extrabold uppercase tracking-wider bg-primary text-white whitespace-nowrap shrink-0">
-                        {isRTL ? 'مركز الدعم V2' : 'Support Center V2'}
-                    </span>
-                    <span className="hidden md:block text-xs font-medium text-slate-600 dark:text-slate-300 truncate">
-                        {isRTL
-                            ? 'المحادثات الموحدة وسياق الشحنات الفوري'
-                            : 'Omnichannel support inbox with live shipment context'}
-                    </span>
-                </div>
-                <button
-                    type="button"
-                    onClick={handleRefresh}
-                    disabled={loadingConversations}
-                    aria-label={isRTL ? 'تحديث المحادثات' : 'Refresh conversations'}
-                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-bold text-slate-700 dark:text-slate-200 cursor-pointer disabled:opacity-50 shrink-0"
-                >
-                    <span className="material-symbols-outlined text-sm" aria-hidden="true">refresh</span>
-                    <span className="hidden sm:inline">{isRTL ? 'تحديث' : 'Refresh'}</span>
-                </button>
-            </div>
-
             {syncError && (
-                <div className="px-4 pt-3 shrink-0">
+                <div className="px-4 pt-2 shrink-0">
                     <ErrorBannerV2
                         message={syncError}
                         onRetry={handleRefresh}
@@ -136,8 +125,8 @@ export const SupportCenterV2Page = () => {
                 </div>
             )}
 
-            {/* Compact navigation for phones; tablet keeps inbox and thread side by side. */}
-            <div className="lg:hidden px-3 py-2 border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 flex items-center justify-between gap-2 shrink-0">
+            {/* Compact navigation for phones & tablets (< lg); desktop uses 3-pane layout */}
+            <div className="lg:hidden px-3 py-1.5 border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 flex items-center justify-between gap-2 shrink-0">
                 {mobileView !== 'list' && (
                     <button
                         type="button"
@@ -193,13 +182,23 @@ export const SupportCenterV2Page = () => {
                         <span>{isRTL ? 'الشحنات' : 'Logistics'}</span>
                     </button>
                 </div>
+                <button
+                    type="button"
+                    onClick={handleRefresh}
+                    disabled={loadingConversations}
+                    aria-label={isRTL ? 'تحديث المحادثات' : 'Refresh conversations'}
+                    className="inline-flex items-center justify-center h-8 w-8 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-600 dark:text-slate-300 cursor-pointer disabled:opacity-50 shrink-0"
+                >
+                    <span className={`material-symbols-outlined text-sm ${loadingConversations ? 'animate-spin' : ''}`} aria-hidden="true">refresh</span>
+                </button>
             </div>
 
-            {/* Two panes on tablet/laptop; shipment context joins as a third pane on wide screens. */}
+            {/* Full-height 3-pane workspace: Conversations (left) · Thread & Composer (center) · Context (right on xl+) */}
             <div className="relative flex-1 flex min-h-0 overflow-hidden">
                 {/* Pane 1: Conversations */}
                 <div
-                    className={`w-full lg:w-72 xl:w-80 2xl:w-80 shrink-0 h-full border-e border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 ${
+                    data-testid="pane-conversations"
+                    className={`w-full lg:w-72 xl:w-80 shrink-0 h-full border-e border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 ${
                         mobileView === 'list' ? 'flex flex-col' : 'hidden lg:flex lg:flex-col'
                     }`}
                 >
@@ -208,44 +207,72 @@ export const SupportCenterV2Page = () => {
 
                 {/* Pane 2: Thread & Composer */}
                 <div
+                    data-testid="pane-thread"
                     className={`flex-1 min-w-0 flex-col h-full overflow-hidden bg-white dark:bg-slate-950 ${
                         mobileView === 'thread' ? 'flex' : 'hidden lg:flex'
                     }`}
                 >
                     {activeConversation ? (
                         <>
-                            <div className="hidden lg:flex items-center justify-end px-3 sm:px-4 py-1.5 border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shrink-0">
-                                <button
-                                    type="button"
-                                    onClick={() => setMobileView((view) => view === 'context' ? 'thread' : 'context')}
-                                    aria-pressed={mobileView === 'context'}
-                                    className="2xl:hidden inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-bold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
-                                >
-                                    <span className="material-symbols-outlined text-sm" aria-hidden="true">local_shipping</span>
-                                    <span>{mobileView === 'context'
-                                        ? isRTL ? 'إخفاء الشحنات' : 'Hide shipments'
-                                        : isRTL ? 'عرض الشحنات' : 'Shipments'}</span>
-                                </button>
-                                <button
-                                    type="button"
-                                    onClick={() => setShowContextPanel((prev) => !prev)}
-                                    aria-pressed={showContextPanel}
-                                    className="hidden 2xl:inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-bold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
-                                >
-                                    <span className="material-symbols-outlined text-sm" aria-hidden="true">
-                                        {showContextPanel ? 'side_navigation' : 'dock_to_right'}
+                            {/* Slim Workspace Toolbar (replaces redundant V2 banner) */}
+                            <div className="hidden lg:flex items-center justify-between gap-2 px-3 py-1 border-b border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/90 shrink-0">
+                                <div className="flex items-center gap-2 min-w-0">
+                                    <button
+                                        type="button"
+                                        data-testid="support-v2-refresh-btn"
+                                        onClick={handleRefresh}
+                                        disabled={loadingConversations}
+                                        aria-label={isRTL ? 'تحديث المحادثات' : 'Refresh conversations'}
+                                        className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-bold text-slate-600 dark:text-slate-300 hover:bg-slate-200/60 dark:hover:bg-slate-800 cursor-pointer disabled:opacity-50"
+                                    >
+                                        <span className={`material-symbols-outlined text-xs ${loadingConversations ? 'animate-spin' : ''}`} aria-hidden="true">refresh</span>
+                                        <span>{isRTL ? 'تحديث' : 'Refresh'}</span>
+                                    </button>
+                                    <span
+                                        data-testid="support-v2-sse-status"
+                                        className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[10px] font-semibold text-slate-500 dark:text-slate-400 bg-white dark:bg-slate-800 border border-slate-200/80 dark:border-slate-700"
+                                    >
+                                        <span className={`w-1.5 h-1.5 rounded-full ${sseDotClass}`} />
+                                        <span>{sseBadgeLabel}</span>
                                     </span>
-                                    <span>{showContextPanel
-                                        ? isRTL ? 'إخفاء الشحنات' : 'Hide shipments'
-                                        : isRTL ? 'إظهار الشحنات' : 'Show shipments'}</span>
-                                </button>
+                                </div>
+
+                                <div className="flex items-center gap-1.5">
+                                    <button
+                                        type="button"
+                                        onClick={() => setMobileView((view) => view === 'context' ? 'thread' : 'context')}
+                                        aria-pressed={mobileView === 'context'}
+                                        className="xl:hidden inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold text-slate-600 dark:text-slate-300 hover:bg-slate-200/60 dark:hover:bg-slate-800 cursor-pointer"
+                                    >
+                                        <span className="material-symbols-outlined text-sm" aria-hidden="true">local_shipping</span>
+                                        <span>{mobileView === 'context'
+                                            ? isRTL ? 'إخفاء الشحنات' : 'Hide shipments'
+                                            : isRTL ? 'عرض الشحنات' : 'Shipments'}</span>
+                                    </button>
+                                    <button
+                                        type="button"
+                                        onClick={() => setShowContextPanel((prev) => !prev)}
+                                        aria-pressed={showContextPanel}
+                                        className="hidden xl:inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold text-slate-600 dark:text-slate-300 hover:bg-slate-200/60 dark:hover:bg-slate-800 cursor-pointer"
+                                    >
+                                        <span className="material-symbols-outlined text-sm" aria-hidden="true">
+                                            {showContextPanel ? 'side_navigation' : 'dock_to_right'}
+                                        </span>
+                                        <span>{showContextPanel
+                                            ? isRTL ? 'إخفاء الشحنات' : 'Hide shipments'
+                                            : isRTL ? 'إظهار الشحنات' : 'Show shipments'}</span>
+                                    </button>
+                                </div>
                             </div>
 
-                            <div className="flex-1 overflow-y-auto min-h-0">
-                                <MessageThread conversation={activeConversation} />
+                            <div className="flex-1 min-h-[240px] flex flex-col overflow-hidden">
+                                <MessageThread
+                                    conversation={activeConversation}
+                                    onToggleContext={() => setMobileView((view) => view === 'context' ? 'thread' : 'context')}
+                                />
                             </div>
 
-                            <div className="border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shrink-0">
+                            <div className="bg-white dark:bg-slate-900 shrink-0">
                                 <ReplyComposer
                                     conversation={activeConversation}
                                     shipment={activeConversation.activeShipment}
@@ -255,28 +282,46 @@ export const SupportCenterV2Page = () => {
                             </div>
                         </>
                     ) : (
-                        <div className="flex-1 flex items-center justify-center p-6">
-                            <EmptyStateV2
-                                icon="support_agent"
-                                title={isRTL ? 'مركز دعم العملاء الموحد' : 'Target Logistics Support Center'}
-                                description={
-                                    isRTL
-                                        ? 'اختر محادثة من القائمة للرد على استفسارات العملاء ومتابعة الشحنات.'
-                                        : 'Select a conversation from the list to respond to inquiries and track active waybills.'
-                                }
-                                actionLabel={
-                                    conversations.length > 0
-                                        ? isRTL
-                                            ? 'فتح أول محادثة'
-                                            : 'Open First Conversation'
-                                        : undefined
-                                }
-                                onAction={
-                                    conversations.length > 0
-                                        ? () => handleSelectConversation(conversations[0])
-                                        : undefined
-                                }
-                            />
+                        <div className="flex-1 flex flex-col min-h-0">
+                            <div className="hidden lg:flex items-center justify-between px-3 py-1.5 border-b border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/90 shrink-0">
+                                <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[10px] font-semibold text-slate-500 dark:text-slate-400">
+                                    <span className={`w-1.5 h-1.5 rounded-full ${sseDotClass}`} />
+                                    <span>{sseBadgeLabel}</span>
+                                </span>
+                                <button
+                                    type="button"
+                                    data-testid="support-v2-refresh-btn"
+                                    onClick={handleRefresh}
+                                    disabled={loadingConversations}
+                                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold text-slate-600 dark:text-slate-300 hover:bg-slate-200/60 dark:hover:bg-slate-800 cursor-pointer disabled:opacity-50"
+                                >
+                                    <span className={`material-symbols-outlined text-xs ${loadingConversations ? 'animate-spin' : ''}`} aria-hidden="true">refresh</span>
+                                    <span>{isRTL ? 'تحديث' : 'Refresh'}</span>
+                                </button>
+                            </div>
+                            <div className="flex-1 flex items-center justify-center p-6">
+                                <EmptyStateV2
+                                    icon="support_agent"
+                                    title={isRTL ? 'مركز دعم العملاء الموحد' : 'Target Logistics Support Center'}
+                                    description={
+                                        isRTL
+                                            ? 'اختر محادثة من القائمة للرد على استفسارات العملاء ومتابعة الشحنات.'
+                                            : 'Select a conversation from the list to respond to inquiries and track active waybills.'
+                                    }
+                                    actionLabel={
+                                        conversations.length > 0
+                                            ? isRTL
+                                                ? 'فتح أول محادثة'
+                                                : 'Open First Conversation'
+                                            : undefined
+                                    }
+                                    onAction={
+                                        conversations.length > 0
+                                            ? () => handleSelectConversation(conversations[0])
+                                            : undefined
+                                    }
+                                />
+                            </div>
                         </div>
                     )}
                 </div>
@@ -284,11 +329,12 @@ export const SupportCenterV2Page = () => {
                 {/* Pane 3: Customer Context */}
                 {activeConversation && (showContextPanel || mobileView === 'context') && (
                     <div
-                        className={`w-full lg:w-80 2xl:w-80 shrink-0 h-full border-s border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-y-auto ${
-                            mobileView === 'context' ? 'flex flex-col' : 'hidden 2xl:flex 2xl:flex-col'
-                        } ${mobileView === 'context' ? 'lg:absolute lg:z-30 lg:inset-y-0 lg:end-0 lg:shadow-2xl 2xl:static 2xl:shadow-none' : ''}`}
+                        data-testid="pane-context"
+                        className={`w-full lg:w-80 xl:w-80 shrink-0 h-full border-s border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-y-auto ${
+                            mobileView === 'context' ? 'flex flex-col' : 'hidden xl:flex xl:flex-col'
+                        } ${mobileView === 'context' ? 'lg:absolute lg:z-30 lg:inset-y-0 lg:end-0 lg:shadow-2xl xl:static xl:shadow-none' : ''}`}
                     >
-                        <div className="hidden lg:flex 2xl:hidden absolute z-10 top-2 end-2">
+                        <div className="hidden lg:flex xl:hidden absolute z-10 top-2 end-2">
                             <button
                                 type="button"
                                 onClick={() => setMobileView('thread')}

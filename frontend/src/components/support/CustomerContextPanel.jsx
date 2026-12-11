@@ -49,15 +49,17 @@ export const CustomerContextPanel = ({
     const customerRole = customer.role || conversation?.contact?.role || 'receiver';
     const organization = customer.organization || null;
 
-    // Active shipments prioritize active, then past
-    const activeShipments = logisticsContext?.activeShipments || (conversation?.activeShipment?.trackingNumber ? [{
-        trackingNumber: conversation.activeShipment.trackingNumber,
-        status: conversation.activeShipment.status || 'in_transit',
-        carrierCode: conversation.activeShipment.carrierCode || 'TARGET',
-        carrierName: conversation.activeShipment.carrierCode === 'DGR' ? 'DHL Express' : 'Target Logistics',
-        codAmount: conversation.activeShipment.codAmount || null,
-        isPaid: false
-    }] : (propShipment ? [propShipment] : []));
+    // Active shipments prioritize non-empty logisticsContext, falling back to linked conversation/prop shipment
+    const activeShipments = logisticsContext?.activeShipments?.length > 0
+        ? logisticsContext.activeShipments
+        : (conversation?.activeShipment?.trackingNumber ? [{
+            trackingNumber: conversation.activeShipment.trackingNumber,
+            status: conversation.activeShipment.status || 'in_transit',
+            carrierCode: conversation.activeShipment.carrierCode || 'TARGET',
+            carrierName: conversation.activeShipment.carrierCode === 'DGR' ? 'DHL Express' : 'Target Logistics',
+            codAmount: conversation.activeShipment.codAmount || null,
+            isPaid: Boolean(conversation.activeShipment.isPaid)
+        }] : (propShipment?.trackingNumber ? [propShipment] : []));
 
     const pastShipments = logisticsContext?.pastShipments || [];
     const primaryActiveShipment = activeShipments[0] || propShipment || null;
@@ -185,9 +187,9 @@ export const CustomerContextPanel = ({
             )}
 
             {/* Header: Customer Profile */}
-            <div className="p-4 border-b border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-900/50">
+            <div className="p-3.5 border-b border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/60">
                 <div className="flex items-center gap-3">
-                    <div className="bg-primary/10 text-primary rounded-full w-12 h-12 flex items-center justify-center font-black text-lg border border-primary/20 shrink-0">
+                    <div className="bg-primary/10 text-primary rounded-2xl w-11 h-11 flex items-center justify-center font-black text-base border border-primary/20 shrink-0 shadow-2xs">
                         {customerName.charAt(0).toUpperCase()}
                     </div>
                     <div className="flex-1 min-w-0">
@@ -293,15 +295,18 @@ export const CustomerContextPanel = ({
             )}
 
             {/* Section 1: Pinned Active Shipments */}
-            <div className="p-4 border-b border-slate-200 dark:border-slate-800">
-                <div className="flex items-center justify-between mb-2.5">
+            <div className="p-3.5 border-b border-slate-200 dark:border-slate-800">
+                <div className="flex items-center justify-between mb-2">
                     <div className="flex items-center gap-1.5">
                         <span className="material-symbols-outlined text-primary text-base">local_shipping</span>
                         <h3 className="font-black text-xs uppercase tracking-wider text-slate-900 dark:text-white">
                             {isRTL ? 'الشحنات النشطة' : 'Active Shipments'}
                         </h3>
                     </div>
-                    <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-mono font-bold bg-primary/10 text-primary border border-primary/20">
+                    <span
+                        data-testid="context-active-shipments-count"
+                        className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-mono font-bold bg-primary/10 text-primary border border-primary/20"
+                    >
                         {activeShipments.length}
                     </span>
                 </div>
@@ -375,8 +380,8 @@ export const CustomerContextPanel = ({
                                     </div>
                                 </div>
 
-                                {/* Keep the shipment summary clear; less frequent actions stay grouped. */}
-                                <details className="group border-t border-slate-200/70 dark:border-slate-700/70 pt-1.5">
+                                {/* Keep the shipment summary clear; primary shipment actions expanded by default. */}
+                                <details open className="group border-t border-slate-200/70 dark:border-slate-700/70 pt-1.5">
                                     <summary className="list-none flex items-center justify-between min-h-9 px-1 cursor-pointer text-[11px] font-bold text-slate-600 dark:text-slate-300">
                                         <span>{isRTL ? 'إجراءات الشحنة' : 'Shipment actions'}</span>
                                         <span className="material-symbols-outlined text-base transition-transform group-open:rotate-180" aria-hidden="true">expand_more</span>

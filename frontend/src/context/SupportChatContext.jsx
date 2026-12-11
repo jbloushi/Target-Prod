@@ -90,6 +90,12 @@ export const SupportChatProvider = ({ children }) => {
     const [loadingContext, setLoadingContext] = useState(false);
     const [sendingMessage, setSendingMessage] = useState(false);
 
+    // Live Meta template catalog cache & SSE status
+    const [templates, setTemplates] = useState([]);
+    const [templatesSource, setTemplatesSource] = useState(null);
+    const [loadingTemplates, setLoadingTemplates] = useState(false);
+    const [sseStatus, setSseStatus] = useState('reconnecting');
+
     // Active refs to avoid stale closure in event handlers & intervals
     const activeConvRef = useRef(activeConversation);
     activeConvRef.current = activeConversation;
@@ -101,6 +107,34 @@ export const SupportChatProvider = ({ children }) => {
     conversationsRef.current = conversations;
 
     const prevSearchRef = useRef(filters.search);
+    const eventSourceRef = useRef(null);
+    const sseStatusRef = useRef(sseStatus);
+    sseStatusRef.current = sseStatus;
+
+    /**
+     * Load Meta-approved WhatsApp templates for Support Center
+     */
+    const loadTemplates = useCallback(async (refresh = false) => {
+        if (!user || !isSupportStaff || typeof supportChatService.getTemplates !== 'function') {
+            return [];
+        }
+        setLoadingTemplates(true);
+        try {
+            const data = await supportChatService.getTemplates({ refresh: Boolean(refresh) });
+            if (data?.success && Array.isArray(data.templates)) {
+                const filtered = data.templates.filter((t) => t?.name && t.name !== 'otptargetlogin');
+                setTemplates(filtered);
+                setTemplatesSource(data.source || 'chatwoot');
+                return filtered;
+            }
+            return [];
+        } catch (err) {
+            console.debug('[SupportChatContext] loadTemplates error:', err);
+            return [];
+        } finally {
+            setLoadingTemplates(false);
+        }
+    }, [user, isSupportStaff]);
 
     /**
      * Refresh aggregate unread count for navbar badge
@@ -327,7 +361,13 @@ export const SupportChatProvider = ({ children }) => {
         templateName = null,
         templateParams = null,
         language = 'en',
-        isPrivate = false
+        isPrivate = false,
+        recipientPhone = undefined,
+        recipientName = undefined,
+        trackingNumber = undefined,
+        quietHoursExceptionRequested = undefined,
+        operatorReason = undefined,
+        confirmed = undefined
     }) => {
         const activeId = activeConvRef.current?.id;
         if (!activeId) {
@@ -337,7 +377,7 @@ export const SupportChatProvider = ({ children }) => {
         setSendingMessage(true);
         const clientMessageId = globalThis.crypto?.randomUUID?.() || `client-${Date.now()}-${Math.random().toString(36).slice(2)}`;
         try {
-            const result = await supportChatService.sendMessage(activeId, {
+            const payload = {
                 content,
                 isTemplate,
                 templateName,
@@ -345,14 +385,24 @@ export const SupportChatProvider = ({ children }) => {
                 language,
                 isPrivate,
                 clientMessageId
-            });
+            };
+            if (recipientPhone !== undefined) payload.recipientPhone = recipientPhone;
+            if (recipientName !== undefined) payload.recipientName = recipientName;
+            if (trackingNumber !== undefined) payload.trackingNumber = trackingNumber;
+            if (quietHoursExceptionRequested !== undefined) {
+                payload.quietHoursExceptionRequested = quietHoursExceptionRequested;
+            }
+            if (operatorReason !== undefined) payload.operatorReason = operatorReason;
+            if (confirmed !== undefined) payload.confirmed = confirmed;
+
+            const result = await supportChatService.sendMessage(activeId, payload);
 
             // Optimistically append new message to thread
             const newMsg = {
                 id: result?.message?.id ?? `pending-${clientMessageId}`,
                 clientMessageId,
                 conversationId: activeId,
-                content: content || `[Template: ${templateName}]`,
+                content: result?.message?.content || content || `[Template: ${templateName}]`,
                 messageType: isPrivate ? 'note' : 'outgoing',
                 private: Boolean(isPrivate),
                 isTemplate: Boolean(isTemplate || templateName),
@@ -360,7 +410,7 @@ export const SupportChatProvider = ({ children }) => {
                 templateParams,
                 sender: { id: user?.id, name: user?.name, type: 'user' },
                 createdAt: new Date().toISOString(),
-                status: 'delivered'
+                status: result?.queued || result?.dispatchStatus === 'QUEUED' ? 'queued' : 'delivered'
             };
 
             setMessages(prev => normalizeMessages([...prev, newMsg], activeId));
@@ -465,8 +515,14 @@ export const SupportChatProvider = ({ children }) => {
         loadConversations(filters);
     }, [user, isSupportStaff, filters.status, filters.label, filters.unread, filters.search, loadConversations]);
 
+    // Load live templates once per authenticated support staff session
+    useEffect(() => {
+        if (!user || !isSupportStaff) return;
+        loadTemplates(false);
+    }, [user, isSupportStaff, loadTemplates]);
+
     /**
-     * Real-time handling: SSE + Visibility-aware polling
+     * Real-time handling: SSE stream lifecycle with backoff + state tracking
      */
     useEffect(() => {
         if (!user || !isSupportStaff) return;
@@ -478,8 +534,13 @@ export const SupportChatProvider = ({ children }) => {
         let eventSource = null;
         try {
             eventSource = supportChatService.createEventsSource();
+            eventSourceRef.current = eventSource;
 
             if (eventSource) {
+                eventSource.onStateChange = (nextState) => {
+                    setSseStatus(nextState);
+                };
+
                 eventSource.addEventListener('message', (e) => {
                     try {
                         const event = JSON.parse(e.data);
@@ -536,54 +597,78 @@ export const SupportChatProvider = ({ children }) => {
                     }
                 });
 
-                eventSource.onerror = (err) => {
+                eventSource.onerror = () => {
                     // Fall back cleanly to polling without crashing
                     console.debug('[SupportChatContext] SSE connection fallback to smart polling');
                 };
             }
         } catch (sseErr) {
             console.debug('[SupportChatContext] SSE unavailable:', sseErr);
+            setSseStatus('polling');
         }
 
-        // 3. Tab visibility smart polling fallback
-        const unreadInterval = setInterval(() => {
-            if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
-                refreshUnreadCount();
-            }
-        }, 15000); // Poll unread every 15s
-
-        const activeMsgInterval = setInterval(() => {
-            if (typeof document !== 'undefined' && document.visibilityState === 'visible' && activeConvRef.current?.id) {
-                // Poll active conversation messages silently every 4s
+        // 3. Handle tab refocus & network reconnect (immediately sync + re-probe SSE if in polling mode)
+        const handleSyncNow = () => {
+            if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
+            refreshUnreadCount();
+            if (activeConvRef.current?.id) {
                 loadConversationMessages(activeConvRef.current.id, { silent: true });
             }
-        }, 4000);
-
-        // 4. Handle tab refocus (immediately sync)
-        const handleVisibilityChange = () => {
-            if (document.visibilityState === 'visible') {
-                refreshUnreadCount();
-                if (activeConvRef.current?.id) {
-                    loadConversationMessages(activeConvRef.current.id, { silent: true });
-                }
+            if (sseStatusRef.current === 'polling' && typeof eventSourceRef.current?.reconnectNow === 'function') {
+                eventSourceRef.current.reconnectNow();
             }
         };
 
         if (typeof document !== 'undefined') {
-            document.addEventListener('visibilitychange', handleVisibilityChange);
+            document.addEventListener('visibilitychange', handleSyncNow);
+        }
+        if (typeof window !== 'undefined') {
+            window.addEventListener('online', handleSyncNow);
         }
 
         return () => {
             if (eventSource) {
                 eventSource.close();
             }
-            clearInterval(unreadInterval);
-            clearInterval(activeMsgInterval);
+            if (eventSourceRef.current === eventSource) {
+                eventSourceRef.current = null;
+            }
             if (typeof document !== 'undefined') {
-                document.removeEventListener('visibilitychange', handleVisibilityChange);
+                document.removeEventListener('visibilitychange', handleSyncNow);
+            }
+            if (typeof window !== 'undefined') {
+                window.removeEventListener('online', handleSyncNow);
             }
         };
-    }, [user, refreshUnreadCount, loadConversationMessages]);
+    }, [user, isSupportStaff, refreshUnreadCount, loadConversationMessages]);
+
+    /**
+     * Adaptive polling: slower when SSE is connected, faster silent polling when reconnecting/polling
+     */
+    useEffect(() => {
+        if (!user || !isSupportStaff) return;
+
+        const isConnected = sseStatus === 'connected';
+        const unreadPollMs = isConnected ? 20000 : 15000;
+        const activeMsgPollMs = isConnected ? 12000 : 4000;
+
+        const unreadInterval = setInterval(() => {
+            if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+                refreshUnreadCount();
+            }
+        }, unreadPollMs);
+
+        const activeMsgInterval = setInterval(() => {
+            if (typeof document !== 'undefined' && document.visibilityState === 'visible' && activeConvRef.current?.id) {
+                loadConversationMessages(activeConvRef.current.id, { silent: true });
+            }
+        }, activeMsgPollMs);
+
+        return () => {
+            clearInterval(unreadInterval);
+            clearInterval(activeMsgInterval);
+        };
+    }, [user, isSupportStaff, sseStatus, refreshUnreadCount, loadConversationMessages]);
 
     // Live countdown timer for 24h window
     useEffect(() => {
@@ -622,7 +707,12 @@ export const SupportChatProvider = ({ children }) => {
         loadingMessages,
         loadingContext,
         sendingMessage,
+        templates,
+        templatesSource,
+        loadingTemplates,
+        sseStatus,
         loadConversations,
+        loadTemplates,
         selectConversation,
         loadConversationByPhone,
         loadConversationByTrackingNumber,

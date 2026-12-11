@@ -91,21 +91,62 @@ export const supportChatService = {
     },
 
     /**
-     * Connect to SSE stream
+     * Get live Meta-approved WhatsApp templates from configured Chatwoot inbox
+     */
+    async getTemplates({ refresh = false } = {}) {
+        const params = refresh ? { refresh: 'true' } : undefined;
+        const response = await api.get('/support/templates', { params });
+        return response.data;
+    },
+
+    /**
+     * Connect to SSE stream with exponential backoff and polling fallback
      */
     createEventsSource() {
         const baseUrl = API_URL.endsWith('/api') ? API_URL : `${API_URL}/api`;
         if (typeof globalThis.fetch !== 'function' || typeof AbortController === 'undefined') return null;
 
-        const controller = new AbortController();
+        const BACKOFF_SCHEDULE_MS = [1000, 2000, 4000, 8000, 15000, 30000];
+        const MAX_CONSECUTIVE_FAILURES = 5;
+        const POLLING_REPROBE_MS = 60000;
+
+        let controller = new AbortController();
         const listeners = new Map();
         let closed = false;
         let retryTimer = null;
         let resolveRetry = null;
+        let consecutiveFailures = 0;
+        let currentState = 'reconnecting';
         const url = `${baseUrl}/support/events`;
+
+        const notifyState = (nextState) => {
+            if (currentState === nextState) return;
+            currentState = nextState;
+            try {
+                source.onStateChange?.(nextState);
+            } catch (_) {
+                // Consumer state callback errors must not interrupt stream lifecycle.
+            }
+        };
 
         const source = {
             onerror: null,
+            onStateChange: null,
+            getState() {
+                return currentState;
+            },
+            reconnectNow() {
+                if (closed) return;
+                if (retryTimer) {
+                    clearTimeout(retryTimer);
+                    retryTimer = null;
+                }
+                if (resolveRetry) {
+                    const wake = resolveRetry;
+                    resolveRetry = null;
+                    wake();
+                }
+            },
             addEventListener(eventName, handler) {
                 if (!listeners.has(eventName)) listeners.set(eventName, new Set());
                 listeners.get(eventName).add(handler);
@@ -116,8 +157,12 @@ export const supportChatService = {
             close() {
                 closed = true;
                 controller.abort();
-                if (retryTimer) clearTimeout(retryTimer);
+                if (retryTimer) {
+                    clearTimeout(retryTimer);
+                    retryTimer = null;
+                }
                 resolveRetry?.();
+                resolveRetry = null;
             }
         };
 
@@ -140,17 +185,28 @@ export const supportChatService = {
             });
         };
 
-        const waitBeforeRetry = () => new Promise((resolve) => {
+        const computeRetryDelay = () => {
+            if (consecutiveFailures >= MAX_CONSECUTIVE_FAILURES) {
+                return POLLING_REPROBE_MS;
+            }
+            const baseDelay = BACKOFF_SCHEDULE_MS[Math.min(consecutiveFailures - 1, BACKOFF_SCHEDULE_MS.length - 1)] || 1000;
+            const jitter = Math.round(baseDelay * (Math.random() * 0.25 - 0.1));
+            return Math.max(500, baseDelay + jitter);
+        };
+
+        const waitBeforeRetry = (delayMs) => new Promise((resolve) => {
             resolveRetry = resolve;
             retryTimer = setTimeout(() => {
                 retryTimer = null;
                 resolveRetry = null;
                 resolve();
-            }, 3000);
+            }, delayMs);
         });
 
         const connect = async () => {
             while (!closed) {
+                let receivedDataInAttempt = false;
+                controller = new AbortController();
                 try {
                     const response = await globalThis.fetch(url, {
                         method: 'GET',
@@ -163,12 +219,18 @@ export const supportChatService = {
                         throw new Error(`SSE connection failed (${response.status})`);
                     }
 
+                    notifyState('connected');
                     const reader = response.body.getReader();
                     const decoder = new TextDecoder();
                     let buffer = '';
                     while (!closed) {
                         const { value, done } = await reader.read();
                         if (done) break;
+                        if (value && value.length > 0) {
+                            receivedDataInAttempt = true;
+                            consecutiveFailures = 0;
+                            notifyState('connected');
+                        }
                         buffer += decoder.decode(value, { stream: true }).replace(/\r\n/g, '\n');
                         const blocks = buffer.split('\n\n');
                         buffer = blocks.pop() || '';
@@ -177,12 +239,18 @@ export const supportChatService = {
                     if (!closed) throw new Error('SSE connection closed');
                 } catch (error) {
                     if (closed) return;
+                    if (!receivedDataInAttempt) {
+                        consecutiveFailures += 1;
+                    } else {
+                        consecutiveFailures = 1;
+                    }
+                    notifyState(consecutiveFailures >= MAX_CONSECUTIVE_FAILURES ? 'polling' : 'reconnecting');
                     try {
                         source.onerror?.(error);
                     } catch (_) {
                         // Keep retry handling alive if a consumer error handler throws.
                     }
-                    await waitBeforeRetry();
+                    await waitBeforeRetry(computeRetryDelay());
                 }
             }
         };
