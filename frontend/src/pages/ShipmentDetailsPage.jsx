@@ -19,6 +19,7 @@ import {
 import { getCarrierDisplayName, getEventDisplayMessage } from '../utils/shipmentDisplay';
 import { generateWaybillPDF } from '../utils/pdfGenerator';
 import { dedupeTrackingEvents } from '../utils/dedupeTrackingEvents';
+import { extractGpsPin, buildGoogleMapsPinUrl, formatGpsCoords } from '../utils/gpsCoordinates';
 import StatusBadge from '../components/common/StatusBadge';
 import TradeRouteDisplay from '../components/common/TradeRouteDisplay';
 import ProofOfDeliveryModal from '../components/ProofOfDeliveryModal';
@@ -358,6 +359,12 @@ const ShipmentDetailsPage = () => {
     const [isGeneratingTargetReceipt, setIsGeneratingTargetReceipt] = useState(false);
     const [isGeneratingInternalReceipt, setIsGeneratingInternalReceipt] = useState(false);
     const [copiedTracking, setCopiedTracking] = useState(false);
+    const [copiedGpsCoords, setCopiedGpsCoords] = useState(false);
+    const copyGpsTimeoutRef = useRef(null);
+
+    useEffect(() => () => {
+        if (copyGpsTimeoutRef.current) clearTimeout(copyGpsTimeoutRef.current);
+    }, []);
     const [isCarrierDocsCollapsed, setIsCarrierDocsCollapsed] = useState(false);
     const [isPodModalOpen, setIsPodModalOpen] = useState(false);
     const [isUploadModalOpen, setIsUploadModalOpen] = useState(false);
@@ -762,6 +769,21 @@ const ShipmentDetailsPage = () => {
         const url = `${window.location.origin}/track/${shipment.trackingNumber}/location`;
         navigator.clipboard.writeText(url);
         enqueueSnackbar(isRTL ? 'تم نسخ رابط موقع التسليم (GPS) بنجاح' : 'Delivery GPS Location link copied!', { variant: 'success' });
+    };
+
+    const handleCopyGpsCoords = async (coordsText) => {
+        if (!coordsText) return;
+        try {
+            if (navigator.clipboard?.writeText) {
+                await navigator.clipboard.writeText(coordsText);
+            }
+            setCopiedGpsCoords(true);
+            if (copyGpsTimeoutRef.current) clearTimeout(copyGpsTimeoutRef.current);
+            copyGpsTimeoutRef.current = setTimeout(() => setCopiedGpsCoords(false), 2000);
+            enqueueSnackbar(isRTL ? 'تم نسخ إحداثيات GPS' : 'GPS coordinates copied!', { variant: 'success' });
+        } catch {
+            enqueueSnackbar(isRTL ? 'تعذر نسخ الإحداثيات' : 'Failed to copy GPS coordinates', { variant: 'error' });
+        }
     };
 
     // Share Returns & Paperwork with Carrier / Shipper
@@ -1326,6 +1348,26 @@ const ShipmentDetailsPage = () => {
     // Resolved Derived Variables
     const sender = shipment.origin || shipment.sender || {};
     const receiver = shipment.destination || shipment.receiver || {};
+    const gpsLocationSource = extractGpsPin(shipment.destination)
+        ? shipment.destination
+        : (extractGpsPin(receiver) ? receiver : (shipment.destination || receiver));
+    const destinationGpsPin = extractGpsPin(gpsLocationSource);
+    const destinationMapsUrl = buildGoogleMapsPinUrl(gpsLocationSource);
+    const formattedDestinationCoords = destinationGpsPin
+        ? formatGpsCoords(destinationGpsPin.lat, destinationGpsPin.lng)
+        : '';
+    const destinationPinConfirmedDate = destinationGpsPin?.confirmedAt ? new Date(destinationGpsPin.confirmedAt) : null;
+    const formattedDestinationPinConfirmedAt = (
+        destinationPinConfirmedDate && !Number.isNaN(destinationPinConfirmedDate.getTime())
+    )
+        ? destinationPinConfirmedDate.toLocaleString(isRTL ? 'ar-KW' : 'en-GB', {
+            year: 'numeric',
+            month: 'short',
+            day: 'numeric',
+            hour: '2-digit',
+            minute: '2-digit'
+        })
+        : null;
     const parcels = shipment.parcels || [];
     const items = shipment.items || [];
     const totalWeight = parcels.reduce((sum, p) => sum + (Number(p.weight) || 0), 0);
@@ -2267,9 +2309,55 @@ const ShipmentDetailsPage = () => {
                             </div>
 
                             <div className="p-2.5 bg-base-200/40 rounded-xl border border-base-200 text-xs text-base-content/80 space-y-0.5">
-                                <p>{[receiver.line1, receiver.line2, receiver.address].filter(Boolean).join(', ') || 'Address on file'}</p>
+                                <p>{receiver.formattedAddress || [receiver.line1, receiver.line2, receiver.address].filter(Boolean).join(', ') || 'Address on file'}</p>
                                 <p className="font-extrabold text-base-content">{receiver.city}, {receiver.countryCode || 'GCC'}</p>
                             </div>
+                            {destinationGpsPin ? (
+                                <div className="p-2.5 rounded-xl bg-success/10 border border-success/30 text-xs space-y-1.5">
+                                    <div className="flex flex-wrap items-center justify-between gap-1.5">
+                                        <span className="inline-flex items-center gap-1 font-extrabold text-success text-[11px]">
+                                            <span className="material-symbols-outlined text-xs">pin_drop</span>
+                                            <span>{isRTL ? 'تم تأكيد موقع GPS' : 'GPS Pin Confirmed'}</span>
+                                        </span>
+                                        {formattedDestinationPinConfirmedAt && (
+                                            <span className="text-[11px] text-base-content/70">{formattedDestinationPinConfirmedAt}</span>
+                                        )}
+                                    </div>
+                                    <div className="flex flex-wrap items-center justify-between gap-2">
+                                        <span dir="ltr" className="font-mono font-bold text-xs text-base-content select-all">
+                                            {formattedDestinationCoords}
+                                        </span>
+                                        <div className="flex flex-wrap items-center gap-1.5">
+                                            <button
+                                                type="button"
+                                                onClick={() => handleCopyGpsCoords(formattedDestinationCoords)}
+                                                className="btn btn-xs btn-ghost border border-base-300 font-bold gap-1"
+                                            >
+                                                <span className="material-symbols-outlined text-[11px]">
+                                                    {copiedGpsCoords ? 'check' : 'content_copy'}
+                                                </span>
+                                                <span>{copiedGpsCoords ? (isRTL ? 'تم النسخ' : 'Copied') : (isRTL ? 'نسخ الإحداثيات' : 'Copy Coords')}</span>
+                                            </button>
+                                            {destinationMapsUrl && (
+                                                <a
+                                                    href={destinationMapsUrl}
+                                                    target="_blank"
+                                                    rel="noopener noreferrer"
+                                                    className="btn btn-xs btn-success text-white font-bold gap-1"
+                                                >
+                                                    <span className="material-symbols-outlined text-[11px]">open_in_new</span>
+                                                    <span>{isRTL ? 'فتح الموقع في خرائط جوجل' : 'Open Pin in Google Maps'}</span>
+                                                </a>
+                                            )}
+                                        </div>
+                                    </div>
+                                </div>
+                            ) : (
+                                <div className="px-2.5 py-1.5 rounded-xl bg-base-200/40 border border-dashed border-base-300 text-[11px] text-base-content/60 flex items-center gap-1.5">
+                                    <span className="material-symbols-outlined text-sm">location_off</span>
+                                    <span>{isRTL ? 'لم يتم تأكيد موقع GPS بعد' : 'No GPS pin confirmed yet'}</span>
+                                </div>
+                            )}
                         </div>
 
                     </div>
@@ -2645,17 +2733,53 @@ const ShipmentDetailsPage = () => {
                                         </span>
                                     )}
                                 </div>
+                                {destinationGpsPin && (
+                                    <div className="mt-2 p-2 rounded-lg bg-success/10 border border-success/30 flex flex-wrap items-center justify-between gap-2 text-xs">
+                                        <div className="flex flex-wrap items-center gap-2">
+                                            <span className="inline-flex items-center gap-1 font-extrabold text-success text-[11px]">
+                                                <span className="material-symbols-outlined text-xs">pin_drop</span>
+                                                <span>{isRTL ? 'موقع GPS مؤكد' : 'Pinned GPS'}:</span>
+                                            </span>
+                                            <span dir="ltr" className="font-mono font-bold text-base-content select-all">
+                                                {formattedDestinationCoords}
+                                            </span>
+                                        </div>
+                                        <button
+                                            type="button"
+                                            onClick={() => handleCopyGpsCoords(formattedDestinationCoords)}
+                                            className="btn btn-xs btn-ghost border border-base-300 font-bold gap-1"
+                                        >
+                                            <span className="material-symbols-outlined text-[11px]">
+                                                {copiedGpsCoords ? 'check' : 'content_copy'}
+                                            </span>
+                                            <span>{copiedGpsCoords ? (isRTL ? 'تم النسخ' : 'Copied') : (isRTL ? 'نسخ الإحداثيات' : 'Copy Coords')}</span>
+                                        </button>
+                                    </div>
+                                )}
                             </div>
 
                             <div className="pt-2 border-t border-base-200 flex items-center justify-between gap-1.5 flex-wrap">
-                                <button
-                                    type="button"
-                                    onClick={() => window.open(`/track/${shipment.trackingNumber}/location`, '_blank')}
-                                    className="btn btn-xs btn-outline btn-primary font-bold gap-1"
-                                >
-                                    <span className="material-symbols-outlined text-[11px]">map</span>
-                                    <span>{isRTL ? 'فتح موقع GPS' : 'Open Location Pin'}</span>
-                                </button>
+                                <div className="flex items-center gap-1.5 flex-wrap">
+                                    <button
+                                        type="button"
+                                        onClick={() => window.open(`/track/${shipment.trackingNumber}/location`, '_blank')}
+                                        className="btn btn-xs btn-outline btn-primary font-bold gap-1"
+                                    >
+                                        <span className="material-symbols-outlined text-[11px]">map</span>
+                                        <span>{isRTL ? 'فتح موقع GPS' : 'Open Location Pin'}</span>
+                                    </button>
+                                    {destinationGpsPin && destinationMapsUrl && (
+                                        <a
+                                            href={destinationMapsUrl}
+                                            target="_blank"
+                                            rel="noopener noreferrer"
+                                            className="btn btn-xs btn-success text-white font-bold gap-1"
+                                        >
+                                            <span className="material-symbols-outlined text-[11px]">open_in_new</span>
+                                            <span>{isRTL ? 'فتح الموقع في خرائط جوجل' : 'Open Pin in Google Maps'}</span>
+                                        </a>
+                                    )}
+                                </div>
 
                                 <div className="flex items-center gap-1 flex-wrap">
                                     <button

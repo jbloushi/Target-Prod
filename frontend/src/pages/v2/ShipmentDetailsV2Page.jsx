@@ -10,6 +10,7 @@ import { CAPABILITIES, hasCapability, isPlatformRole, isUserRateSuppressed } fro
 import { canDeleteShipmentStatus, getShipmentDeleteErrorMessage } from '../../utils/shipmentDeletionPolicy';
 import { getCarrierDisplayName } from '../../utils/shipmentDisplay';
 import { canViewCarrier, sanitizeCarrierTextForRole } from '../../utils/carrierVisibility';
+import { extractGpsPin, buildGoogleMapsPinUrl, formatGpsCoords } from '../../utils/gpsCoordinates';
 import { generateWaybillPDF } from '../../utils/pdfGenerator';
 import { normalizeStatus, getStepIndex, isNegativeOrExceptionPhrase } from '../../constants/statusConfig';
 import StatusBadge from '../../components/common/StatusBadge';
@@ -81,6 +82,12 @@ export const ShipmentDetailsV2Page = () => {
     const [whatsappConfirmAction, setWhatsappConfirmAction] = useState(null);
     const [isSubmittingComment, setIsSubmittingComment] = useState(false);
     const [statusUpdating, setStatusUpdating] = useState(false);
+    const [copiedGpsCoords, setCopiedGpsCoords] = useState(false);
+    const copyGpsTimeoutRef = useRef(null);
+
+    useEffect(() => () => {
+        if (copyGpsTimeoutRef.current) clearTimeout(copyGpsTimeoutRef.current);
+    }, []);
 
     const loadShipmentData = useCallback(async () => {
         if (!trackingNumber) return;
@@ -178,6 +185,21 @@ export const ShipmentDetailsV2Page = () => {
         if (!shipment?.trackingNumber) return;
         navigator.clipboard.writeText(`${window.location.origin}/track/${shipment.trackingNumber}`);
         enqueueSnackbar(isRTL ? 'تم نسخ رابط التتبع العام' : 'Public tracking link copied!', { variant: 'success' });
+    };
+
+    const handleCopyGpsCoords = async (coordsText) => {
+        if (!coordsText) return;
+        try {
+            if (navigator.clipboard?.writeText) {
+                await navigator.clipboard.writeText(coordsText);
+            }
+            setCopiedGpsCoords(true);
+            if (copyGpsTimeoutRef.current) clearTimeout(copyGpsTimeoutRef.current);
+            copyGpsTimeoutRef.current = setTimeout(() => setCopiedGpsCoords(false), 2000);
+            enqueueSnackbar(isRTL ? 'تم نسخ إحداثيات GPS' : 'GPS coordinates copied!', { variant: 'success' });
+        } catch {
+            enqueueSnackbar(isRTL ? 'تعذر نسخ الإحداثيات' : 'Failed to copy GPS coordinates', { variant: 'error' });
+        }
     };
 
     const handleOpenPdf = (pdfData) => {
@@ -605,6 +627,24 @@ export const ShipmentDetailsV2Page = () => {
     // Derived Data
     const sender = shipment?.sender || shipment?.origin || {};
     const receiver = shipment?.receiver || shipment?.destination || {};
+    const receiverGpsSource = extractGpsPin(receiver)
+        ? receiver
+        : (extractGpsPin(shipment?.destination) ? shipment.destination : receiver);
+    const receiverGpsPin = extractGpsPin(receiverGpsSource);
+    const receiverMapsUrl = buildGoogleMapsPinUrl(receiverGpsSource);
+    const formattedReceiverCoords = receiverGpsPin ? formatGpsCoords(receiverGpsPin.lat, receiverGpsPin.lng) : '';
+    const receiverPinConfirmedDate = receiverGpsPin?.confirmedAt ? new Date(receiverGpsPin.confirmedAt) : null;
+    const formattedReceiverPinConfirmedAt = (
+        receiverPinConfirmedDate && !Number.isNaN(receiverPinConfirmedDate.getTime())
+    )
+        ? receiverPinConfirmedDate.toLocaleString(isRTL ? 'ar-KW' : 'en-GB', {
+            year: 'numeric',
+            month: 'short',
+            day: 'numeric',
+            hour: '2-digit',
+            minute: '2-digit'
+        })
+        : null;
     const parcels = useMemo(() => (Array.isArray(shipment?.parcels) ? shipment.parcels : []), [shipment?.parcels]);
     const items = useMemo(() => (Array.isArray(shipment?.items) ? shipment.items : []), [shipment?.items]);
 
@@ -1013,6 +1053,54 @@ export const ShipmentDetailsV2Page = () => {
                                                 </p>
                                             )}
                                         </div>
+                                        {receiverGpsPin ? (
+                                            <div className="p-2.5 rounded-xl bg-emerald-50/80 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800/70 text-xs space-y-2">
+                                                <div className="flex flex-wrap items-center justify-between gap-1.5">
+                                                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-100 dark:bg-emerald-500/20 text-emerald-800 dark:text-emerald-200 text-[11px] font-extrabold">
+                                                        <span className="material-symbols-outlined text-xs" aria-hidden="true">pin_drop</span>
+                                                        <span>{isRTL ? 'تم تأكيد موقع GPS' : 'GPS Pin Confirmed'}</span>
+                                                    </span>
+                                                    {formattedReceiverPinConfirmedAt && (
+                                                        <span className="text-[11px] text-emerald-700 dark:text-emerald-300 font-medium">
+                                                            {formattedReceiverPinConfirmedAt}
+                                                        </span>
+                                                    )}
+                                                </div>
+                                                <div className="flex flex-wrap items-center justify-between gap-2">
+                                                    <span dir="ltr" className="font-mono text-xs font-bold text-slate-900 dark:text-white select-all">
+                                                        {formattedReceiverCoords}
+                                                    </span>
+                                                    <div className="flex flex-wrap items-center gap-1.5">
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => handleCopyGpsCoords(formattedReceiverCoords)}
+                                                            className="px-2 py-1 rounded-lg border border-emerald-300 dark:border-emerald-700 bg-white dark:bg-slate-900 text-emerald-800 dark:text-emerald-200 text-[11px] font-bold inline-flex items-center gap-1 hover:bg-emerald-50 dark:hover:bg-emerald-900/40 cursor-pointer"
+                                                        >
+                                                            <span className="material-symbols-outlined text-xs" aria-hidden="true">
+                                                                {copiedGpsCoords ? 'check' : 'content_copy'}
+                                                            </span>
+                                                            <span>{copiedGpsCoords ? (isRTL ? 'تم النسخ' : 'Copied') : (isRTL ? 'نسخ' : 'Copy')}</span>
+                                                        </button>
+                                                        {receiverMapsUrl && (
+                                                            <a
+                                                                href={receiverMapsUrl}
+                                                                target="_blank"
+                                                                rel="noopener noreferrer"
+                                                                className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold inline-flex items-center gap-1"
+                                                            >
+                                                                <span className="material-symbols-outlined text-xs" aria-hidden="true">open_in_new</span>
+                                                                <span>{isRTL ? 'فتح الموقع في خرائط جوجل' : 'Open Pin in Google Maps'}</span>
+                                                            </a>
+                                                        )}
+                                                    </div>
+                                                </div>
+                                            </div>
+                                        ) : (
+                                            <div className="px-2.5 py-2 rounded-xl bg-slate-50/70 dark:bg-slate-800/40 border border-dashed border-slate-200 dark:border-slate-700 text-[11px] text-slate-500 dark:text-slate-400 flex items-center gap-1.5">
+                                                <span className="material-symbols-outlined text-sm text-slate-400" aria-hidden="true">location_off</span>
+                                                <span>{isRTL ? 'لم يتم تأكيد موقع GPS بعد' : 'No GPS pin confirmed yet'}</span>
+                                            </div>
+                                        )}
                                     </section>
                                 </div>
 
