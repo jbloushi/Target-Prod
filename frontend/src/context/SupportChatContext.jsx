@@ -156,6 +156,22 @@ export const SupportChatProvider = ({ children }) => {
             const data = await supportChatService.getConversations(params);
             if (data?.success && Array.isArray(data.conversations)) {
                 setConversations(data.conversations);
+                setInboxes((prev) => {
+                    if (prev.length > 0) return prev;
+                    const derived = new Map();
+                    data.conversations.forEach((conv) => {
+                        if (conv.inboxId !== undefined && conv.inboxId !== null && !derived.has(String(conv.inboxId))) {
+                            derived.set(String(conv.inboxId), {
+                                id: conv.inboxId,
+                                name: conv.inboxName || `Inbox #${conv.inboxId}`,
+                                channelType: conv.channelType || 'whatsapp',
+                                isReadOnly: Boolean(conv.isReadOnly),
+                                capabilities: conv.channelCapabilities || null
+                            });
+                        }
+                    });
+                    return derived.size > 0 ? Array.from(derived.values()) : prev;
+                });
                 if (typeof data.meta?.unreadTotal === 'number') {
                     // Update unread count if returned by list
                     setUnreadCount(data.meta.unreadTotal);

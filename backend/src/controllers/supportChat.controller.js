@@ -96,12 +96,6 @@ function normalizeChannelType(rawChannel) {
 
 function isLockedWhatsAppInbox(inboxId, rawInbox = null, channelType = 'whatsapp') {
     if (rawInbox?.reauthorization_required === true) return true;
-    if (channelType !== 'whatsapp') return false;
-    const expectedInboxId = String(config.chatwoot?.inboxId || '').trim();
-    const idStr = inboxId !== null && inboxId !== undefined ? String(inboxId) : '';
-    const phoneDigits = String(rawInbox?.phone_number || '').replace(/\D/g, '');
-    if (phoneDigits === '96569656563') return true;
-    if (expectedInboxId && idStr && idStr === '1' && expectedInboxId !== '1') return true;
     return false;
 }
 
@@ -133,10 +127,32 @@ function normalizeInboxItem(inbox) {
     };
 }
 
+async function fetchRawInboxes(accountId, userHeaders) {
+    // Prefer the account-level Chatwoot API token (with DB credential refresh) because
+    // GET /accounts/:id/inboxes lists all account channels reliably even for non-admin agents.
+    try {
+        const res = await chatwootService.request('get', `/api/v1/accounts/${accountId}/inboxes`);
+        const list = res?.payload || res?.data?.payload || res?.data || (Array.isArray(res) ? res : []);
+        if (Array.isArray(list) && list.length > 0) {
+            return list;
+        }
+    } catch (sysErr) {
+        logger.warn('[supportChat] system token /inboxes fetch failed, falling back to agent token:', sysErr?.message || sysErr);
+    }
+
+    if (userHeaders) {
+        const res = await chatwootService.request('get', `/api/v1/accounts/${accountId}/inboxes`, undefined, undefined, userHeaders);
+        const list = res?.payload || res?.data?.payload || res?.data || (Array.isArray(res) ? res : []);
+        if (Array.isArray(list)) {
+            return list;
+        }
+    }
+    return [];
+}
+
 async function fetchInboxesMapSafe(accountId, headers) {
     try {
-        const res = await chatwootService.request('get', `/api/v1/accounts/${accountId}/inboxes`, undefined, undefined, headers);
-        const rawList = res?.payload || res?.data?.payload || res?.data || (Array.isArray(res) ? res : []);
+        const rawList = await fetchRawInboxes(accountId, headers);
         const map = new Map();
         if (Array.isArray(rawList)) {
             for (const item of rawList) {
@@ -211,8 +227,7 @@ function normalizeConversationItem(conv, inboxMap = null) {
 exports.getInboxes = async (req, res) => {
     try {
         const accountId = getAccountId();
-        const rawResponse = await chatwootService.request('get', `/api/v1/accounts/${accountId}/inboxes`, undefined, undefined, resolveRequestHeaders(req));
-        const rawList = rawResponse?.payload || rawResponse?.data?.payload || rawResponse?.data || (Array.isArray(rawResponse) ? rawResponse : []);
+        const rawList = await fetchRawInboxes(accountId, resolveRequestHeaders(req));
         const inboxes = (Array.isArray(rawList) ? rawList : []).map(normalizeInboxItem).filter(Boolean);
 
         return res.status(200).json({

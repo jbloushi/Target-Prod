@@ -75,6 +75,10 @@ export const ChannelRail = ({ onRefresh }) => {
                         ? `${inbox.name} (${isRTL ? 'للقراءة فقط — قناة مقفلة' : 'Read-only — Locked'})`
                         : `${inbox.name}${inbox.phoneNumber ? ` · ${inbox.phoneNumber}` : ''}`;
 
+                    const shortTag = inbox.phoneNumber
+                        ? String(inbox.phoneNumber).replace(/\D/g, '').slice(-4)
+                        : (inbox.name ? inbox.name.slice(0, 4) : `#${idStr}`);
+
                     return (
                         <button
                             key={idStr}
@@ -83,7 +87,7 @@ export const ChannelRail = ({ onRefresh }) => {
                             onClick={() => handleSelectInbox(idStr)}
                             aria-pressed={isActive}
                             title={tooltip}
-                            className={`relative w-9 h-9 rounded-xl flex items-center justify-center transition-colors cursor-pointer shrink-0 ${
+                            className={`relative w-10 py-1.5 rounded-xl flex flex-col items-center justify-center gap-0.5 transition-colors cursor-pointer shrink-0 ${
                                 isActive
                                     ? `${meta.activeBg} shadow-xs`
                                     : inbox.isReadOnly
@@ -91,8 +95,13 @@ export const ChannelRail = ({ onRefresh }) => {
                                         : 'text-slate-600 dark:text-slate-300 hover:bg-slate-200/80 dark:hover:bg-slate-800'
                             }`}
                         >
-                            <span className="material-symbols-outlined text-[19px]" aria-hidden="true">
+                            <span className="material-symbols-outlined text-[18px] leading-none" aria-hidden="true">
                                 {meta.icon}
+                            </span>
+                            <span className={`text-[9px] font-mono font-bold leading-none max-w-[36px] truncate ${
+                                isActive ? 'text-white/95' : 'text-slate-500 dark:text-slate-400'
+                            }`}>
+                                {shortTag}
                             </span>
 
                             {/* Locked indicator for read-only/legacy inboxes */}
