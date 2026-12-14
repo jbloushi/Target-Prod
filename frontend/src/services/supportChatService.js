@@ -2,6 +2,14 @@ import api, { API_URL } from './api';
 
 export const supportChatService = {
     /**
+     * Get list of configured channels / inboxes in the Chatwoot account
+     */
+    async getInboxes() {
+        const response = await api.get('/support/inboxes');
+        return response.data;
+    },
+
+    /**
      * Get list of conversations with filtering
      */
     async getConversations(params = {}) {

@@ -8,6 +8,9 @@ router.use(authController.protect);
 // Inbox threads, private notes and SSE are internal staff data.
 router.use(authController.restrictTo('admin', 'staff', 'manager', 'accounting'));
 
+// Inboxes / Channels
+router.get('/inboxes', supportChatController.getInboxes);
+
 // Conversations & Thread Operations
 router.get('/conversations', supportChatController.getConversations);
 router.get('/conversations/:id', supportChatController.getConversationById);

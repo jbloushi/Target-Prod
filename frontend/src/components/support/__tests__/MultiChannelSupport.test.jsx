@@ -1,0 +1,140 @@
+import React from 'react';
+import { describe, it, expect, vi, afterEach } from 'vitest';
+import { render, screen, cleanup, fireEvent } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
+import { ChannelRail } from '../ChannelRail';
+import { MessageThread } from '../MessageThread';
+import { ReplyComposer } from '../ReplyComposer';
+
+const chat = vi.hoisted(() => ({
+    inboxes: [],
+    conversations: [],
+    messages: [],
+    filters: { status: 'open', inboxId: '' },
+    setFilters: vi.fn(),
+    windowStatus: { inside24hWindow: false, remainingSeconds: 0 },
+    loadingConversations: false,
+    loadingMessages: false,
+    sendingMessage: false,
+    sendMessage: vi.fn(),
+    toggleConversationStatus: vi.fn()
+}));
+const auth = vi.hoisted(() => ({ user: { name: 'Agent', hasChatwootToken: true } }));
+
+vi.mock('../../../context/AuthContext', () => ({ useAuth: () => auth }));
+vi.mock('../../../context/LanguageContext', () => ({ useLanguage: () => ({ isRTL: false }) }));
+vi.mock('../../../context/SupportChatContext', () => ({ useSupportChat: () => chat }));
+
+afterEach(() => {
+    cleanup();
+    vi.clearAllMocks();
+});
+
+describe('Multi-channel support, activity logs, and compact composer', () => {
+    it('renders all account inboxes on ChannelRail (including locked Inbox 1) and switches inboxId filter', () => {
+        chat.inboxes = [
+            { id: 1, name: 'Legacy WhatsApp', channelType: 'whatsapp', isReadOnly: true },
+            { id: 2, name: 'Target OPS WhatsApp', channelType: 'whatsapp', isReadOnly: false },
+            { id: 3, name: 'Instagram DM', channelType: 'instagram', isReadOnly: false },
+            { id: 4, name: 'Website Chat', channelType: 'web_widget', isReadOnly: false }
+        ];
+        chat.filters = { status: 'open', inboxId: '' };
+
+        render(<ChannelRail onRefresh={vi.fn()} />);
+
+        expect(screen.getByTestId('channel-rail-all')).toBeInTheDocument();
+        expect(screen.getByTestId('channel-rail-inbox-1')).toBeInTheDocument();
+        expect(screen.getByTestId('channel-rail-inbox-2')).toBeInTheDocument();
+        expect(screen.getByTestId('channel-rail-inbox-3')).toBeInTheDocument();
+        expect(screen.getByTestId('channel-rail-inbox-4')).toBeInTheDocument();
+
+        fireEvent.click(screen.getByTestId('channel-rail-inbox-3'));
+        expect(chat.setFilters).toHaveBeenCalledTimes(1);
+        const updater = chat.setFilters.mock.calls[0][0];
+        expect(updater({ status: 'open', inboxId: '' })).toEqual({ status: 'open', inboxId: '3' });
+    });
+
+    it('renders Chatwoot activity events as centered activity pills rather than outbound WhatsApp bubbles', () => {
+        chat.messages = [
+            {
+                id: 901,
+                content: 'Jassim Bloushi removed out_for_delivery',
+                messageType: 'activity',
+                createdAt: '2026-12-14T12:16:00Z'
+            }
+        ];
+
+        render(
+            <MemoryRouter initialEntries={['/support-v2/10']}>
+                <MessageThread
+                    conversation={{
+                        id: 10,
+                        status: 'open',
+                        channelType: 'whatsapp',
+                        inboxName: 'Target OPS WhatsApp',
+                        contact: { name: 'Om Rakan', phone: '+96566637062', role: 'sender' },
+                        activeShipment: { trackingNumber: 'TRK-38272050740' }
+                    }}
+                />
+            </MemoryRouter>
+        );
+
+        expect(screen.getByTestId('message-activity-901')).toBeInTheDocument();
+        expect(screen.queryByTestId('message-outgoing-901')).toBeNull();
+        expect(screen.getByText('TRK-38272050740').closest('a')).toHaveAttribute(
+            'href',
+            '/shipment-v2/TRK-38272050740'
+        );
+    });
+
+    it('hides WhatsApp Meta Templates on non-24h channels like Web Chat and locks replies on read-only inboxes', () => {
+        chat.windowStatus = { inside24hWindow: false, remainingSeconds: 0 };
+
+        const { rerender } = render(
+            <ReplyComposer
+                conversation={{
+                    id: 20,
+                    channelType: 'web_widget',
+                    channelCapabilities: { has24hWindow: false, supportsMetaTemplates: false, isReadOnly: false }
+                }}
+            />
+        );
+
+        expect(screen.queryByTestId('composer-mode-template')).toBeNull();
+        expect(screen.getByTestId('free-text-input')).toBeInTheDocument();
+        expect(screen.getByTestId('free-text-input').disabled).toBe(false);
+
+        rerender(
+            <ReplyComposer
+                conversation={{
+                    id: 21,
+                    channelType: 'whatsapp',
+                    isReadOnly: true,
+                    channelCapabilities: { has24hWindow: true, supportsMetaTemplates: false, isReadOnly: true }
+                }}
+            />
+        );
+
+        expect(screen.getByTestId('readonly-channel-banner')).toBeInTheDocument();
+        expect(screen.queryByTestId('composer-mode-free')).toBeNull();
+        expect(screen.getByTestId('private-note-toggle')).toHaveAttribute('aria-pressed', 'true');
+    });
+
+    it('does not prefill fake TRG-KW-001 tracking number when no active shipment exists', () => {
+        chat.windowStatus = { inside24hWindow: false, remainingSeconds: 0 };
+
+        render(
+            <ReplyComposer
+                conversation={{
+                    id: 30,
+                    channelType: 'whatsapp',
+                    contact: { name: 'Om Rakan' },
+                    activeShipment: {}
+                }}
+            />
+        );
+
+        expect(screen.getByTestId('template-value-shipment')).toHaveValue('');
+        expect(screen.getByTestId('send-template-btn')).toBeDisabled();
+    });
+});

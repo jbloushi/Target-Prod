@@ -63,6 +63,8 @@ export const SupportChatProvider = ({ children }) => {
     const isSupportStaff = ['admin', 'staff', 'manager', 'accounting'].includes(user?.role);
 
     // Core Conversation & Navigation State
+    const [inboxes, setInboxes] = useState([]);
+    const [loadingInboxes, setLoadingInboxes] = useState(false);
     const [conversations, setConversations] = useState([]);
     const [activeConversation, setActiveConversation] = useState(null);
     const [messages, setMessages] = useState([]);
@@ -80,6 +82,7 @@ export const SupportChatProvider = ({ children }) => {
     const [filters, setFilters] = useState({
         status: 'open',
         label: '',
+        inboxId: '',
         unread: false,
         search: ''
     });
@@ -118,6 +121,24 @@ export const SupportChatProvider = ({ children }) => {
     }, [user, isSupportStaff]);
 
     /**
+     * Load all configured Chatwoot inboxes / channels for the account
+     */
+    const loadInboxes = useCallback(async () => {
+        if (!user || !isSupportStaff || typeof supportChatService.getInboxes !== 'function') return;
+        setLoadingInboxes(true);
+        try {
+            const data = await supportChatService.getInboxes();
+            if (data?.success && Array.isArray(data.inboxes)) {
+                setInboxes(data.inboxes);
+            }
+        } catch (err) {
+            console.error('[SupportChatContext] loadInboxes error:', err);
+        } finally {
+            setLoadingInboxes(false);
+        }
+    }, [user, isSupportStaff]);
+
+    /**
      * Load conversations list with current filters
      */
     const loadConversations = useCallback(async (customFilters = null) => {
@@ -127,6 +148,7 @@ export const SupportChatProvider = ({ children }) => {
             const f = customFilters || filtersRef.current;
             const params = {
                 status: f.status || 'open',
+                inboxId: f.inboxId || undefined,
                 unread: f.unread ? 'true' : undefined,
                 label: f.label || undefined,
                 q: f.search ? f.search.trim() : undefined
@@ -463,7 +485,7 @@ export const SupportChatProvider = ({ children }) => {
         }
 
         loadConversations(filters);
-    }, [user, isSupportStaff, filters.status, filters.label, filters.unread, filters.search, loadConversations]);
+    }, [user, isSupportStaff, filters.status, filters.label, filters.inboxId, filters.unread, filters.search, loadConversations]);
 
     /**
      * Real-time handling: SSE + Visibility-aware polling
@@ -471,8 +493,9 @@ export const SupportChatProvider = ({ children }) => {
     useEffect(() => {
         if (!user || !isSupportStaff) return;
 
-        // 1. Initial unread count fetch (conversations loaded via reactive filter effect)
+        // 1. Initial unread count & channel inbox list fetch
         refreshUnreadCount();
+        loadInboxes();
 
         // 2. Setup Server-Sent Events (SSE) listener
         let eventSource = null;
@@ -583,7 +606,7 @@ export const SupportChatProvider = ({ children }) => {
                 document.removeEventListener('visibilitychange', handleVisibilityChange);
             }
         };
-    }, [user, refreshUnreadCount, loadConversationMessages]);
+    }, [user, isSupportStaff, refreshUnreadCount, loadInboxes, loadConversationMessages]);
 
     // Live countdown timer for 24h window
     useEffect(() => {
@@ -610,6 +633,9 @@ export const SupportChatProvider = ({ children }) => {
     }, [windowStatus.inside24hWindow, windowStatus.remainingSeconds]);
 
     const value = {
+        inboxes,
+        loadingInboxes,
+        loadInboxes,
         conversations,
         activeConversation,
         messages,

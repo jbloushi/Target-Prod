@@ -21,6 +21,7 @@ export const CustomerContextPanel = ({
     conversation,
     shipment: propShipment,
     onSelectQuickReply,
+    compactHeader = false,
     className = ''
 }) => {
     const { isRTL } = useLanguage();
@@ -29,8 +30,18 @@ export const CustomerContextPanel = ({
     const {
         logisticsContext,
         loadingContext,
+        windowStatus = { inside24hWindow: true },
         sendLocationRequest
     } = useSupportChat();
+
+    const capabilities = conversation?.channelCapabilities || {
+        has24hWindow: true,
+        supportsMetaTemplates: true,
+        isReadOnly: Boolean(conversation?.isReadOnly)
+    };
+    const isReadOnlyChannel = Boolean(conversation?.isReadOnly || capabilities.isReadOnly);
+    const has24hWindow = capabilities.has24hWindow !== false;
+    const quickRepliesDisabled = isReadOnlyChannel || (has24hWindow && windowStatus.inside24hWindow === false);
 
     // Local modal and action states
     const [paymentModalOpen, setPaymentModalOpen] = useState(false);
@@ -184,40 +195,40 @@ export const CustomerContextPanel = ({
                 </div>
             )}
 
-            {/* Header: Customer Profile */}
-            <div className="p-4 border-b border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-900/50">
-                <div className="flex items-center gap-3">
-                    <div className="bg-primary/10 text-primary rounded-full w-12 h-12 flex items-center justify-center font-black text-lg border border-primary/20 shrink-0">
-                        {customerName.charAt(0).toUpperCase()}
-                    </div>
-                    <div className="flex-1 min-w-0">
-                        <div className="flex items-center gap-2 flex-wrap">
-                            <h2
-                                data-testid="context-customer-name"
-                                className="font-black text-sm text-slate-900 dark:text-white truncate"
-                            >
-                                {customerName}
-                            </h2>
-                            <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-mono font-bold uppercase bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700">
-                                {customerRole}
-                            </span>
-                        </div>
-
-                        {customerPhone ? (
-                            <div className="flex items-center gap-1.5 mt-1 flex-wrap">
+            {/* Header: Customer Profile (compact in V2 since Thread Header already shows identity) */}
+            <div className={`${compactHeader ? 'p-3' : 'p-4'} border-b border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-900/50`}>
+                {compactHeader ? (
+                    <div className="flex items-center justify-between gap-2">
+                        <div className="min-w-0">
+                            <div className="flex items-center gap-1.5">
+                                <h2
+                                    data-testid="context-customer-name"
+                                    className="font-bold text-xs text-slate-900 dark:text-white truncate"
+                                >
+                                    {customerName}
+                                </h2>
+                                <span className="inline-flex items-center px-1.5 py-0 rounded-full text-[10px] font-mono font-bold uppercase bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700 shrink-0">
+                                    {customerRole}
+                                </span>
+                            </div>
+                            {customerPhone && (
                                 <span
                                     data-testid="context-customer-phone"
                                     dir="ltr"
-                                    className="font-mono text-xs text-slate-700 dark:text-slate-300 font-bold"
+                                    className="font-mono text-[11px] text-slate-500 dark:text-slate-400 block mt-0.5"
                                 >
                                     {customerPhone}
                                 </span>
+                            )}
+                        </div>
+                        {customerPhone && (
+                            <div className="flex items-center gap-1 shrink-0">
                                 <button
                                     type="button"
                                     data-testid="context-copy-phone-btn"
                                     onClick={handleCopyPhone}
                                     title={isRTL ? 'نسخ رقم الهاتف' : 'Copy phone number'}
-                                    className="inline-flex items-center justify-center h-6 w-6 rounded-lg text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-white transition-colors"
+                                    className="inline-flex items-center justify-center h-7 w-7 rounded-lg text-slate-500 dark:text-slate-400 hover:bg-slate-200/70 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-white transition-colors cursor-pointer"
                                 >
                                     <span className="material-symbols-outlined text-xs">
                                         {phoneCopied ? 'check' : 'content_copy'}
@@ -230,23 +241,77 @@ export const CustomerContextPanel = ({
                                         target="_blank"
                                         rel="noopener noreferrer"
                                         title={isRTL ? 'محادثة عبر واتساب' : 'Chat on WhatsApp'}
-                                        className="inline-flex items-center justify-center h-6 w-6 rounded-lg text-emerald-600 dark:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-950/50 transition-colors"
+                                        className="inline-flex items-center justify-center h-7 w-7 rounded-lg text-emerald-600 dark:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-950/50 transition-colors"
                                     >
                                         <span className="material-symbols-outlined text-xs">chat</span>
                                     </a>
                                 )}
                             </div>
-                        ) : (
-                            <span className="text-xs text-slate-400 dark:text-slate-500 italic">
-                                {isRTL ? 'لا يوجد رقم هاتف مسجل' : 'No phone registered'}
-                            </span>
                         )}
                     </div>
-                </div>
+                ) : (
+                    <div className="flex items-center gap-3">
+                        <div className="bg-primary/10 text-primary rounded-full w-12 h-12 flex items-center justify-center font-black text-lg border border-primary/20 shrink-0">
+                            {customerName.charAt(0).toUpperCase()}
+                        </div>
+                        <div className="flex-1 min-w-0">
+                            <div className="flex items-center gap-2 flex-wrap">
+                                <h2
+                                    data-testid="context-customer-name"
+                                    className="font-black text-sm text-slate-900 dark:text-white truncate"
+                                >
+                                    {customerName}
+                                </h2>
+                                <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-mono font-bold uppercase bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700">
+                                    {customerRole}
+                                </span>
+                            </div>
+
+                            {customerPhone ? (
+                                <div className="flex items-center gap-1.5 mt-1 flex-wrap">
+                                    <span
+                                        data-testid="context-customer-phone"
+                                        dir="ltr"
+                                        className="font-mono text-xs text-slate-700 dark:text-slate-300 font-bold"
+                                    >
+                                        {customerPhone}
+                                    </span>
+                                    <button
+                                        type="button"
+                                        data-testid="context-copy-phone-btn"
+                                        onClick={handleCopyPhone}
+                                        title={isRTL ? 'نسخ رقم الهاتف' : 'Copy phone number'}
+                                        className="inline-flex items-center justify-center h-6 w-6 rounded-lg text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-white transition-colors"
+                                    >
+                                        <span className="material-symbols-outlined text-xs">
+                                            {phoneCopied ? 'check' : 'content_copy'}
+                                        </span>
+                                    </button>
+                                    {cleanPhone && (
+                                        <a
+                                            data-testid="context-whatsapp-btn"
+                                            href={`https://wa.me/${cleanPhone}`}
+                                            target="_blank"
+                                            rel="noopener noreferrer"
+                                            title={isRTL ? 'محادثة عبر واتساب' : 'Chat on WhatsApp'}
+                                            className="inline-flex items-center justify-center h-6 w-6 rounded-lg text-emerald-600 dark:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-950/50 transition-colors"
+                                        >
+                                            <span className="material-symbols-outlined text-xs">chat</span>
+                                        </a>
+                                    )}
+                                </div>
+                            ) : (
+                                <span className="text-xs text-slate-400 dark:text-slate-500 italic">
+                                    {isRTL ? 'لا يوجد رقم هاتف مسجل' : 'No phone registered'}
+                                </span>
+                            )}
+                        </div>
+                    </div>
+                )}
 
                 {/* Organization Details (B2B Accounts) */}
                 {organization && (
-                    <div className="mt-3 p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700/80 text-xs">
+                    <div className="mt-2.5 p-2 rounded-xl bg-white dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700/80 text-xs">
                         <div className="flex items-center justify-between gap-2 mb-1">
                             <span className="font-bold text-slate-600 dark:text-slate-400">
                                 {isRTL ? 'الشركة / المنشأة:' : 'Organization:'}
@@ -293,22 +358,22 @@ export const CustomerContextPanel = ({
             )}
 
             {/* Section 1: Pinned Active Shipments */}
-            <div className="p-4 border-b border-slate-200 dark:border-slate-800">
-                <div className="flex items-center justify-between mb-2.5">
+            <div className="p-3 border-b border-slate-200 dark:border-slate-800">
+                <div className="flex items-center justify-between mb-2">
                     <div className="flex items-center gap-1.5">
                         <span className="material-symbols-outlined text-primary text-base">local_shipping</span>
                         <h3 className="font-black text-xs uppercase tracking-wider text-slate-900 dark:text-white">
                             {isRTL ? 'الشحنات النشطة' : 'Active Shipments'}
                         </h3>
                     </div>
-                    <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-mono font-bold bg-primary/10 text-primary border border-primary/20">
+                    <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-mono font-bold bg-primary/10 text-primary border border-primary/20">
                         {activeShipments.length}
                     </span>
                 </div>
 
                 {activeShipments.length === 0 ? (
-                    <div className="text-center py-4 px-2 rounded-xl bg-slate-50 dark:bg-slate-800/40 border border-dashed border-slate-200 dark:border-slate-700">
-                        <span className="material-symbols-outlined text-2xl text-slate-400 dark:text-slate-500 mb-1">
+                    <div className="flex items-center gap-2 py-2 px-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/40 border border-dashed border-slate-200 dark:border-slate-700">
+                        <span className="material-symbols-outlined text-base text-slate-400 dark:text-slate-500">
                             inventory_2
                         </span>
                         <p className="text-xs text-slate-500 dark:text-slate-400">
@@ -440,12 +505,21 @@ export const CustomerContextPanel = ({
             </div>
 
             {/* Section 2: Logistics Quick Replies */}
-            <div className="p-4 border-b border-slate-200 dark:border-slate-800">
-                <div className="flex items-center gap-1.5 mb-2.5">
-                    <span className="material-symbols-outlined text-amber-500 text-base">bolt</span>
-                    <h3 className="font-black text-xs uppercase tracking-wider text-slate-900 dark:text-white">
-                        {isRTL ? 'ردود لوجستية سريعة' : 'Quick Replies'}
-                    </h3>
+            <div className="p-3 border-b border-slate-200 dark:border-slate-800">
+                <div className="flex items-center justify-between gap-1.5 mb-2">
+                    <div className="flex items-center gap-1.5">
+                        <span className="material-symbols-outlined text-amber-500 text-base">bolt</span>
+                        <h3 className="font-black text-xs uppercase tracking-wider text-slate-900 dark:text-white">
+                            {isRTL ? 'ردود لوجستية سريعة' : 'Quick Replies'}
+                        </h3>
+                    </div>
+                    {quickRepliesDisabled && (
+                        <span className="text-[10px] font-semibold text-amber-700 dark:text-amber-300">
+                            {isReadOnlyChannel
+                                ? (isRTL ? 'للقراءة فقط' : 'Read-only')
+                                : (isRTL ? 'خارج 24 ساعة' : '24h expired')}
+                        </span>
+                    )}
                 </div>
 
                 <div className="flex flex-wrap gap-1.5">
@@ -453,10 +527,13 @@ export const CustomerContextPanel = ({
                         <button
                             key={qr.id}
                             type="button"
+                            disabled={quickRepliesDisabled}
                             data-testid={`context-quick-reply-chip-${qr.id}`}
                             onClick={() => onSelectQuickReply?.(qr.text)}
-                            className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800/80 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 text-[11px] text-start font-semibold transition-colors ${qr.id !== 'status_update' && !expandedQuickReplies ? 'hidden' : ''}`}
-                            title={qr.text}
+                            className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800/80 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 text-[11px] text-start font-semibold transition-colors disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer ${qr.id !== 'status_update' && !expandedQuickReplies ? 'hidden' : ''}`}
+                            title={quickRepliesDisabled
+                                ? (isRTL ? 'الردود السريعة متاحة فقط داخل نافذة الـ 24 ساعة' : 'Quick replies require an active 24h free-text window — use Meta Templates instead')
+                                : qr.text}
                         >
                             <span className="material-symbols-outlined text-xs text-slate-500 dark:text-slate-400">
                                 {qr.icon}
@@ -468,7 +545,7 @@ export const CustomerContextPanel = ({
                         type="button"
                         onClick={() => setExpandedQuickReplies((expanded) => !expanded)}
                         aria-expanded={expandedQuickReplies}
-                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-primary text-[11px] font-bold"
+                        className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-primary text-[11px] font-bold cursor-pointer"
                     >
                         {expandedQuickReplies ? (isRTL ? 'أقل' : 'Less') : (isRTL ? 'المزيد' : 'More')}
                     </button>
@@ -476,7 +553,7 @@ export const CustomerContextPanel = ({
             </div>
 
             {/* Section 3: Past Shipment History */}
-            <div className="p-4 flex-1">
+            <div className="p-3 flex-1">
                 <div className="flex items-center justify-between mb-2.5">
                     <div className="flex items-center gap-1.5">
                         <span className="material-symbols-outlined text-slate-500 dark:text-slate-400 text-base">history</span>
@@ -567,6 +644,7 @@ CustomerContextPanel.propTypes = {
     conversation: PropTypes.object,
     shipment: PropTypes.object,
     onSelectQuickReply: PropTypes.func,
+    compactHeader: PropTypes.bool,
     className: PropTypes.string
 };
 

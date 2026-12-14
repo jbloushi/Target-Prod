@@ -80,11 +80,87 @@ async function synthesizeMessagesFromLocalLogs(whereClause) {
     }
 }
 
-function normalizeConversationItem(conv) {
+function normalizeChannelType(rawChannel) {
+    const val = String(rawChannel || '').trim().toLowerCase();
+    if (!val) return 'whatsapp';
+    if (val.includes('whatsapp')) return 'whatsapp';
+    if (val.includes('instagram')) return 'instagram';
+    if (val.includes('facebook') || val.includes('messenger')) return 'facebook';
+    if (val.includes('webwidget') || val.includes('web_widget') || val.includes('web')) return 'web_widget';
+    if (val.includes('email')) return 'email';
+    if (val.includes('telegram')) return 'telegram';
+    if (val.includes('sms') || val.includes('twilio')) return 'sms';
+    if (val.includes('api')) return 'api';
+    return 'other';
+}
+
+function isLockedWhatsAppInbox(inboxId, rawInbox = null, channelType = 'whatsapp') {
+    if (rawInbox?.reauthorization_required === true) return true;
+    if (channelType !== 'whatsapp') return false;
+    const expectedInboxId = String(config.chatwoot?.inboxId || '').trim();
+    const idStr = inboxId !== null && inboxId !== undefined ? String(inboxId) : '';
+    const phoneDigits = String(rawInbox?.phone_number || '').replace(/\D/g, '');
+    if (phoneDigits === '96569656563') return true;
+    if (expectedInboxId && idStr && idStr === '1' && expectedInboxId !== '1') return true;
+    return false;
+}
+
+function buildChannelCapabilities(channelType, isReadOnly = false) {
+    if (channelType === 'whatsapp') {
+        return { has24hWindow: true, supportsMetaTemplates: !isReadOnly, isReadOnly };
+    }
+    if (channelType === 'instagram' || channelType === 'facebook') {
+        return { has24hWindow: true, supportsMetaTemplates: false, isReadOnly };
+    }
+    return { has24hWindow: false, supportsMetaTemplates: false, isReadOnly };
+}
+
+function normalizeInboxItem(inbox) {
+    if (!inbox || inbox.id === undefined || inbox.id === null) return null;
+    const rawChannelType = inbox.channel_type || inbox.channel || '';
+    const channelType = normalizeChannelType(rawChannelType);
+    const isReadOnly = isLockedWhatsAppInbox(inbox.id, inbox, channelType);
+    return {
+        id: inbox.id,
+        name: inbox.name || `${channelType} #${inbox.id}`,
+        channelType,
+        rawChannelType: rawChannelType || null,
+        phoneNumber: inbox.phone_number || null,
+        avatarUrl: inbox.avatar_url || null,
+        isReadOnly,
+        readOnlyReason: isReadOnly ? 'INBOX_LOCKED' : null,
+        capabilities: buildChannelCapabilities(channelType, isReadOnly)
+    };
+}
+
+async function fetchInboxesMapSafe(accountId, headers) {
+    try {
+        const res = await chatwootService.request('get', `/api/v1/accounts/${accountId}/inboxes`, undefined, undefined, headers);
+        const rawList = res?.payload || res?.data?.payload || res?.data || (Array.isArray(res) ? res : []);
+        const map = new Map();
+        if (Array.isArray(rawList)) {
+            for (const item of rawList) {
+                const normalized = normalizeInboxItem(item);
+                if (normalized) map.set(String(normalized.id), normalized);
+            }
+        }
+        return map;
+    } catch (_) {
+        return new Map();
+    }
+}
+
+function normalizeConversationItem(conv, inboxMap = null) {
     if (!conv) return null;
     const sender = conv.meta?.sender || conv.contact || {};
     const customAttrs = conv.custom_attributes || {};
     const senderCustomAttrs = sender.custom_attributes || {};
+    const inboxId = conv.inbox_id ?? conv.inbox?.id ?? null;
+    const matchedInbox = inboxId !== null && inboxMap ? inboxMap.get(String(inboxId)) : null;
+    const rawChannel = conv.meta?.channel || conv.inbox?.channel_type || matchedInbox?.rawChannelType || null;
+    const channelType = matchedInbox?.channelType || normalizeChannelType(rawChannel);
+    const isReadOnly = matchedInbox ? matchedInbox.isReadOnly : isLockedWhatsAppInbox(inboxId, conv.inbox, channelType);
+    const channelCapabilities = matchedInbox?.capabilities || buildChannelCapabilities(channelType, isReadOnly);
 
     // Extract last message
     const messages = Array.isArray(conv.messages) ? conv.messages : [];
@@ -92,6 +168,12 @@ function normalizeConversationItem(conv) {
 
     return {
         id: conv.id,
+        inboxId,
+        inboxName: matchedInbox?.name || conv.inbox?.name || null,
+        channelType,
+        isReadOnly,
+        readOnlyReason: isReadOnly ? 'INBOX_LOCKED' : null,
+        channelCapabilities,
         status: conv.status || 'open',
         unreadCount: Number(conv.unread_count || 0),
         labels: Array.isArray(conv.labels) ? conv.labels : [],
@@ -113,7 +195,9 @@ function normalizeConversationItem(conv) {
             id: lastMsg.id,
             content: lastMsg.content,
             createdAt: lastMsg.created_at,
-            messageType: (lastMsg.message_type === 0 || lastMsg.message_type === 'incoming') ? 'incoming' : (lastMsg.private ? 'note' : 'outgoing'),
+            messageType: (lastMsg.message_type === 2 || lastMsg.message_type === 'activity')
+                ? 'activity'
+                : ((lastMsg.message_type === 0 || lastMsg.message_type === 'incoming') ? 'incoming' : (lastMsg.private ? 'note' : 'outgoing')),
             isTemplate: Boolean(lastMsg.content_attributes?.template_params || lastMsg.template_params)
         } : null,
         updatedAt: conv.updated_at || conv.last_activity_at || new Date().toISOString()
@@ -121,31 +205,64 @@ function normalizeConversationItem(conv) {
 }
 
 /**
+ * GET /api/support/inboxes
+ * List all configured channels/inboxes in the Chatwoot account
+ */
+exports.getInboxes = async (req, res) => {
+    try {
+        const accountId = getAccountId();
+        const rawResponse = await chatwootService.request('get', `/api/v1/accounts/${accountId}/inboxes`, undefined, undefined, resolveRequestHeaders(req));
+        const rawList = rawResponse?.payload || rawResponse?.data?.payload || rawResponse?.data || (Array.isArray(rawResponse) ? rawResponse : []);
+        const inboxes = (Array.isArray(rawList) ? rawList : []).map(normalizeInboxItem).filter(Boolean);
+
+        return res.status(200).json({
+            success: true,
+            inboxes
+        });
+    } catch (err) {
+        logger.error('[supportChat] getInboxes error:', err);
+        return res.status(500).json({ success: false, error: err.message });
+    }
+};
+
+/**
  * GET /api/support/conversations
- * List conversations with filtering by status, label, unread toggle, search query
+ * List conversations with filtering by status, label, inboxId, unread toggle, search query
  */
 exports.getConversations = async (req, res) => {
     try {
         const accountId = getAccountId();
         const status = req.query.status || 'open';
         const label = req.query.label || null;
+        const inboxId = req.query.inboxId && req.query.inboxId !== 'all' ? String(req.query.inboxId).trim() : null;
         const unreadOnly = req.query.unread === 'true' || req.query.unread === true;
         const search = (req.query.search || req.query.q || '').trim().toLowerCase();
         const page = parseInt(req.query.page, 10) || 1;
+        const headers = resolveRequestHeaders(req);
 
         let queryPath = `/api/v1/accounts/${accountId}/conversations?page=${page}`;
         if (status && status !== 'all') {
             queryPath += `&status=${encodeURIComponent(status)}`;
         }
+        if (inboxId) {
+            queryPath += `&inbox_id=${encodeURIComponent(inboxId)}`;
+        }
 
-        const rawResponse = await chatwootService.request('get', queryPath, undefined, undefined, resolveRequestHeaders(req));
+        const [rawResponse, inboxMap] = await Promise.all([
+            chatwootService.request('get', queryPath, undefined, undefined, headers),
+            fetchInboxesMapSafe(accountId, headers)
+        ]);
         const rawPayloads = rawResponse?.data?.payload || rawResponse?.data?.payloads || rawResponse?.payload || rawResponse?.payloads || (Array.isArray(rawResponse) ? rawResponse : []);
 
-        let conversations = rawPayloads.map(normalizeConversationItem).filter(Boolean);
+        let conversations = rawPayloads.map((c) => normalizeConversationItem(c, inboxMap)).filter(Boolean);
 
         // Apply filters
         if (status && status !== 'all') {
             conversations = conversations.filter(c => c.status === status);
+        }
+
+        if (inboxId) {
+            conversations = conversations.filter(c => String(c.inboxId) === inboxId);
         }
 
         if (label) {
@@ -244,14 +361,15 @@ exports.getMessages = async (req, res) => {
         const rawMessages = msgResponse?.payload || msgResponse?.data || (Array.isArray(msgResponse) ? msgResponse : []);
 
         const messages = rawMessages.map(m => {
+            const isActivity = m.message_type === 2 || m.message_type === 'activity';
             const isIncoming = m.message_type === 0 || m.message_type === 'incoming';
             const templateParams = m.content_attributes?.template_params || m.template_params || null;
-            const isTemplate = Boolean(templateParams || m.content_attributes?.is_template);
+            const isTemplate = !isActivity && Boolean(templateParams || m.content_attributes?.is_template);
 
             return {
                 id: m.id,
                 content: m.content,
-                messageType: isIncoming ? 'incoming' : (m.private ? 'note' : 'outgoing'),
+                messageType: isActivity ? 'activity' : (isIncoming ? 'incoming' : (m.private ? 'note' : 'outgoing')),
                 private: Boolean(m.private),
                 isTemplate,
                 templateName: templateParams?.name || null,

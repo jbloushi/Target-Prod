@@ -1,10 +1,13 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import PropTypes from 'prop-types';
 import { useLocation } from 'react-router-dom';
 import { useLanguage } from '../../context/LanguageContext';
 import { useSupportChat } from '../../context/SupportChatContext';
+import { getChannelMeta } from './channelMeta';
 
-export const MessageThread = ({ conversation, onToggleContext }) => {
+const ACTIVITY_CONTENT_PATTERN = /\b(added|removed)\s+[a-z0-9_-]+$|^Conversation was marked\b|^Assigned to\b/i;
+
+export const MessageThread = ({ conversation, onToggleContext, showContextPanel }) => {
     const { isRTL } = useLanguage();
     const location = useLocation();
     const isV2Route = location.pathname.includes('-v2') || location.pathname.includes('/v2');
@@ -15,6 +18,7 @@ export const MessageThread = ({ conversation, onToggleContext }) => {
         toggleConversationStatus
     } = useSupportChat();
 
+    const [phoneCopied, setPhoneCopied] = useState(false);
     const messagesContainerRef = useRef(null);
     const shouldStickToBottomRef = useRef(true);
 
@@ -78,7 +82,10 @@ export const MessageThread = ({ conversation, onToggleContext }) => {
 
     const handleCopyPhone = () => {
         if (activeConv.contact?.phone && navigator.clipboard) {
-            navigator.clipboard.writeText(activeConv.contact.phone);
+            navigator.clipboard.writeText(activeConv.contact.phone).then(() => {
+                setPhoneCopied(true);
+                setTimeout(() => setPhoneCopied(false), 2000);
+            }).catch(() => {});
         }
     };
 
@@ -87,31 +94,58 @@ export const MessageThread = ({ conversation, onToggleContext }) => {
         toggleConversationStatus(activeConv.id, nextStatus);
     };
 
+    const channelMeta = getChannelMeta(activeConv.channelType);
+    const has24hWindow = activeConv.channelCapabilities?.has24hWindow !== false;
+    const isReadOnlyChannel = Boolean(activeConv.isReadOnly || activeConv.channelCapabilities?.isReadOnly);
+
     return (
         <div data-testid="message-thread-pane" className="flex-1 flex flex-col h-full bg-white dark:bg-slate-900 overflow-hidden">
             {/* Thread Header */}
-            <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 bg-white/95 dark:bg-slate-900/95 backdrop-blur-sm flex items-center justify-between gap-2 flex-wrap shrink-0">
+            <div className="px-3 py-2 border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 flex items-center justify-between gap-2 flex-wrap shrink-0">
                 {/* Contact info & Active shipment */}
-                <div className="flex items-center gap-3 min-w-0">
-                    <div className="w-10 h-10 rounded-xl bg-primary/15 text-primary border border-primary/20 flex items-center justify-center font-bold text-sm shrink-0">
-                        {(activeConv.contact?.name || 'C').slice(0, 2).toUpperCase()}
+                <div className="flex items-center gap-2.5 min-w-0">
+                    <div className="relative shrink-0">
+                        <div className="w-9 h-9 rounded-xl bg-primary/12 text-primary border border-primary/20 flex items-center justify-center font-bold text-xs">
+                            {(activeConv.contact?.name || 'C').slice(0, 2).toUpperCase()}
+                        </div>
+                        <span
+                            className={`absolute -bottom-1 -end-1 w-4 h-4 rounded-full ${isReadOnlyChannel ? 'bg-amber-500' : channelMeta.dotBg} text-white border-2 border-white dark:border-slate-900 flex items-center justify-center`}
+                            title={activeConv.inboxName || (isRTL ? channelMeta.labelAr : channelMeta.labelEn)}
+                        >
+                            <span className="material-symbols-outlined text-[9px] leading-none" aria-hidden="true">
+                                {isReadOnlyChannel ? 'lock' : channelMeta.icon}
+                            </span>
+                        </span>
                     </div>
                     <div className="min-w-0">
-                        <div className="flex items-center gap-2 flex-wrap">
+                        <div className="flex items-center gap-1.5 flex-wrap">
                             <h2 className="font-bold text-sm text-slate-900 dark:text-white truncate">
                                 {activeConv.contact?.name || 'Customer'}
                             </h2>
                             {activeConv.contact?.role && (
-                                <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-mono font-bold uppercase bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
+                                <span className="inline-flex items-center px-1.5 py-0.5 rounded-full text-[10px] font-mono font-bold uppercase bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
                                     {activeConv.contact.role}
                                 </span>
                             )}
+                            <span
+                                data-testid="thread-channel-badge"
+                                className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[10px] font-bold border ${channelMeta.softBadge}`}
+                            >
+                                <span className="material-symbols-outlined text-[11px]" aria-hidden="true">{channelMeta.icon}</span>
+                                <span>{activeConv.inboxName || (isRTL ? channelMeta.labelAr : channelMeta.labelEn)}</span>
+                            </span>
+                            {isReadOnlyChannel && (
+                                <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-amber-50 dark:bg-amber-950/50 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-800/60">
+                                    <span className="material-symbols-outlined text-[11px]" aria-hidden="true">lock</span>
+                                    <span>{isRTL ? 'للقراءة فقط' : 'Read-only'}</span>
+                                </span>
+                            )}
                             {activeConv.status === 'resolved' ? (
-                                <span className="inline-flex items-center px-2 py-0.5 rounded-full font-bold text-[10px] bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700">
+                                <span className="inline-flex items-center px-1.5 py-0.5 rounded-full font-bold text-[10px] bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700">
                                     {isRTL ? 'مغلقة' : 'Resolved'}
                                 </span>
                             ) : (
-                                <span className="inline-flex items-center px-2 py-0.5 rounded-full font-bold text-[10px] bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800/60">
+                                <span className="inline-flex items-center px-1.5 py-0.5 rounded-full font-bold text-[10px] bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800/60">
                                     {isRTL ? 'مفتوحة' : 'Open'}
                                 </span>
                             )}
@@ -122,12 +156,14 @@ export const MessageThread = ({ conversation, onToggleContext }) => {
                                 <button
                                     type="button"
                                     onClick={handleCopyPhone}
-                                    className="font-mono text-[11px] hover:text-primary transition-colors flex items-center gap-1"
-                                    title="Copy phone"
+                                    className="font-mono text-[11px] hover:text-primary transition-colors flex items-center gap-1 cursor-pointer"
+                                    title={phoneCopied ? (isRTL ? 'تم النسخ' : 'Copied!') : (isRTL ? 'نسخ رقم الهاتف' : 'Copy phone')}
                                     dir="ltr"
                                 >
                                     <span>{activeConv.contact.phone}</span>
-                                    <span className="material-symbols-outlined text-[13px] opacity-60">content_copy</span>
+                                    <span className="material-symbols-outlined text-[13px] opacity-70">
+                                        {phoneCopied ? 'check' : 'content_copy'}
+                                    </span>
                                 </button>
                             )}
 
@@ -135,7 +171,9 @@ export const MessageThread = ({ conversation, onToggleContext }) => {
                                 <>
                                     <span>•</span>
                                     <a
-                                        href={isV2Route ? '/shipments-v2' : '/shipments'}
+                                        href={isV2Route
+                                            ? `/shipment-v2/${encodeURIComponent(activeConv.activeShipment.trackingNumber)}`
+                                            : `/shipments/${encodeURIComponent(activeConv.activeShipment.trackingNumber)}`}
                                         className="font-mono text-[11px] text-primary font-bold hover:underline"
                                     >
                                         {activeConv.activeShipment.trackingNumber}
@@ -146,29 +184,31 @@ export const MessageThread = ({ conversation, onToggleContext }) => {
                     </div>
                 </div>
 
-                {/* Right controls: 24h Window Badge + Status Action + Mobile Context toggle */}
-                <div className="flex items-center gap-2 flex-wrap shrink-0">
-                    {/* 24-Hour Customer Service Window Indicator */}
-                    {windowStatus.inside24hWindow ? (
-                        <div
-                            data-testid="window-active-badge"
-                            className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800/60 text-emerald-700 dark:text-emerald-300 font-bold text-[11px] py-1 px-2.5 shadow-2xs"
-                            title={isRTL ? 'النافذة نشطة: مسموح بالرد الحر' : 'Inside 24-hour window: Free text allowed'}
-                        >
-                            <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
-                            <span>
-                                {isRTL ? 'نافذة الـ 24 ساعة نشطة' : '24h Active'}: {formatRemainingTime(windowStatus.remainingSeconds)}
-                            </span>
-                        </div>
-                    ) : (
-                        <div
-                            data-testid="window-expired-badge"
-                            className="inline-flex items-center gap-1 rounded-full bg-amber-50 dark:bg-amber-950/60 border border-amber-200 dark:border-amber-800/60 text-amber-800 dark:text-amber-300 font-bold text-[11px] py-1 px-2.5 shadow-2xs"
-                            title={isRTL ? 'انتهت النافذة: يلزم إرسال قالب ميتا معتمد' : '24h Window Expired: Approved Meta templates required'}
-                        >
-                            <span className="material-symbols-outlined text-xs">warning</span>
-                            <span>{isRTL ? 'انتهت الـ 24 ساعة (قوالب فقط)' : '24h Expired (Templates Only)'}</span>
-                        </div>
+                {/* Right controls: 24h Window Badge + Status Action + Shipments Context toggle */}
+                <div className="flex items-center gap-1.5 flex-wrap shrink-0">
+                    {/* 24-Hour Customer Service Window Indicator (only for 24h-window channels) */}
+                    {has24hWindow && (
+                        windowStatus.inside24hWindow ? (
+                            <div
+                                data-testid="window-active-badge"
+                                className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800/60 text-emerald-700 dark:text-emerald-300 font-bold text-[11px] py-1 px-2.5"
+                                title={isRTL ? 'النافذة نشطة: مسموح بالرد الحر' : 'Inside 24-hour window: Free text allowed'}
+                            >
+                                <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                                <span>
+                                    {isRTL ? '24 ساعة نشطة' : '24h Active'}: {formatRemainingTime(windowStatus.remainingSeconds)}
+                                </span>
+                            </div>
+                        ) : (
+                            <div
+                                data-testid="window-expired-badge"
+                                className="inline-flex items-center gap-1 rounded-full bg-amber-50 dark:bg-amber-950/60 border border-amber-200 dark:border-amber-800/60 text-amber-800 dark:text-amber-300 font-bold text-[11px] py-1 px-2.5"
+                                title={isRTL ? 'انتهت النافذة: يلزم إرسال قالب ميتا معتمد' : '24h Window Expired: Approved Meta templates required'}
+                            >
+                                <span className="material-symbols-outlined text-xs">warning</span>
+                                <span>{isRTL ? 'انتهت الـ 24 ساعة' : '24h Expired'}</span>
+                            </div>
+                        )
                     )}
 
                     {/* Resolve / Reopen button */}
@@ -176,20 +216,29 @@ export const MessageThread = ({ conversation, onToggleContext }) => {
                         type="button"
                         data-testid="toggle-status-btn"
                         onClick={handleStatusToggle}
-                        className="inline-flex items-center justify-center px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 text-[11px] font-bold transition-colors"
+                        className="inline-flex items-center justify-center px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 text-[11px] font-bold transition-colors cursor-pointer"
                     >
-                        {activeConv.status === 'open' ? (isRTL ? 'إغلاق المحادثة' : 'Resolve') : (isRTL ? 'إعادة فتح' : 'Reopen')}
+                        {activeConv.status === 'open' ? (isRTL ? 'إغلاق' : 'Resolve') : (isRTL ? 'إعادة فتح' : 'Reopen')}
                     </button>
 
-                    {/* Toggle Context Panel for tablet/mobile */}
+                    {/* Toggle Customer & Shipments Context Panel */}
                     {onToggleContext && (
                         <button
                             type="button"
+                            data-testid="toggle-context-panel-btn"
                             onClick={onToggleContext}
-                            className="inline-flex items-center justify-center h-7 w-7 rounded-lg text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-white lg:hidden transition-colors"
-                            title="Toggle Logistics Context"
+                            aria-pressed={Boolean(showContextPanel)}
+                            className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700 hover:text-slate-900 dark:hover:text-white text-[11px] font-bold transition-colors cursor-pointer"
+                            title={isRTL ? 'إظهار أو إخفاء تفاصيل العميل والشحنات' : 'Toggle customer & shipment details'}
                         >
-                            <span className="material-symbols-outlined text-lg">info</span>
+                            <span className="material-symbols-outlined text-sm" aria-hidden="true">
+                                {showContextPanel ? 'side_navigation' : 'dock_to_right'}
+                            </span>
+                            <span className="hidden xl:inline">
+                                {showContextPanel
+                                    ? (isRTL ? 'إخفاء الشحنات' : 'Hide shipments')
+                                    : (isRTL ? 'الشحنات' : 'Shipments')}
+                            </span>
                         </button>
                     )}
                 </div>
@@ -216,9 +265,33 @@ export const MessageThread = ({ conversation, onToggleContext }) => {
                     </div>
                 ) : (
                     messages.map((msg, index) => {
+                        const isActivity =
+                            msg.messageType === 'activity' ||
+                            (!msg.sender && typeof msg.content === 'string' && ACTIVITY_CONTENT_PATTERN.test(msg.content.trim()));
                         const isIncoming = msg.messageType === 'incoming';
                         const isPrivate = msg.private || msg.messageType === 'note';
                         const isTemplate = msg.isTemplate;
+
+                        // 0. System / Chatwoot Activity Event (never render as customer-facing bubble)
+                        if (isActivity) {
+                            return (
+                                <div
+                                    key={msg.id || index}
+                                    data-testid={`message-activity-${msg.id || index}`}
+                                    className="flex justify-center"
+                                >
+                                    <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-slate-200/70 dark:bg-slate-800 text-slate-600 dark:text-slate-400 text-[11px] font-medium max-w-md text-center">
+                                        <span className="material-symbols-outlined text-xs opacity-70" aria-hidden="true">history</span>
+                                        <span className="truncate">{msg.content}</span>
+                                        {msg.createdAt && (
+                                            <span className="text-[10px] font-mono opacity-70 shrink-0">
+                                                · {formatMessageTime(msg.createdAt)}
+                                            </span>
+                                        )}
+                                    </div>
+                                </div>
+                            );
+                        }
 
                         // 1. Private Staff Note
                         if (isPrivate) {
@@ -351,7 +424,8 @@ export const MessageThread = ({ conversation, onToggleContext }) => {
 
 MessageThread.propTypes = {
     conversation: PropTypes.object,
-    onToggleContext: PropTypes.func
+    onToggleContext: PropTypes.func,
+    showContextPanel: PropTypes.bool
 };
 
 export default MessageThread;

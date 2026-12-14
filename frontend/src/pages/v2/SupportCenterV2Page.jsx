@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useLanguage } from '../../context/LanguageContext';
 import { useSupportChat } from '../../context/SupportChatContext';
+import { ChannelRail } from '../../components/support/ChannelRail';
 import { ConversationList } from '../../components/support/ConversationList';
 import { MessageThread } from '../../components/support/MessageThread';
 import { ReplyComposer } from '../../components/support/ReplyComposer';
@@ -102,32 +103,8 @@ export const SupportCenterV2Page = () => {
             data-testid="support-center-v2-page"
             className="w-full h-full min-h-0 flex flex-col bg-slate-50 dark:bg-slate-950 overflow-hidden"
         >
-            {/* Keep the workspace header short; global navigation already provides app links and version switching. */}
-            <div className="px-3 sm:px-5 py-2 border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 flex items-center justify-between gap-3 shrink-0">
-                <div className="flex items-center gap-2 min-w-0">
-                    <span className="inline-flex items-center px-3 py-1 rounded-full text-[11px] font-extrabold uppercase tracking-wider bg-primary text-white whitespace-nowrap shrink-0">
-                        {isRTL ? 'مركز الدعم V2' : 'Support Center V2'}
-                    </span>
-                    <span className="hidden md:block text-xs font-medium text-slate-600 dark:text-slate-300 truncate">
-                        {isRTL
-                            ? 'المحادثات الموحدة وسياق الشحنات الفوري'
-                            : 'Omnichannel support inbox with live shipment context'}
-                    </span>
-                </div>
-                <button
-                    type="button"
-                    onClick={handleRefresh}
-                    disabled={loadingConversations}
-                    aria-label={isRTL ? 'تحديث المحادثات' : 'Refresh conversations'}
-                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-bold text-slate-700 dark:text-slate-200 cursor-pointer disabled:opacity-50 shrink-0"
-                >
-                    <span className="material-symbols-outlined text-sm" aria-hidden="true">refresh</span>
-                    <span className="hidden sm:inline">{isRTL ? 'تحديث' : 'Refresh'}</span>
-                </button>
-            </div>
-
             {syncError && (
-                <div className="px-4 pt-3 shrink-0">
+                <div className="px-3 pt-2 shrink-0">
                     <ErrorBannerV2
                         message={syncError}
                         onRetry={handleRefresh}
@@ -195,15 +172,18 @@ export const SupportCenterV2Page = () => {
                 </div>
             </div>
 
-            {/* Two panes on tablet/laptop; shipment context joins as a third pane on wide screens. */}
+            {/* Multi-channel icon rail + inbox + thread + collapsible logistics inspector */}
             <div className="relative flex-1 flex min-h-0 overflow-hidden">
+                {/* Far-left 48px Channel Rail (zero vertical height cost on desktop/laptop) */}
+                <ChannelRail onRefresh={handleRefresh} />
+
                 {/* Pane 1: Conversations */}
                 <div
-                    className={`w-full lg:w-72 xl:w-80 2xl:w-80 shrink-0 h-full border-e border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 ${
+                    className={`w-full lg:w-68 xl:w-72 2xl:w-76 shrink-0 h-full bg-white dark:bg-slate-900 ${
                         mobileView === 'list' ? 'flex flex-col' : 'hidden lg:flex lg:flex-col'
                     }`}
                 >
-                    <ConversationList onSelectConversation={handleSelectConversation} />
+                    <ConversationList onSelectConversation={handleSelectConversation} onRefresh={handleRefresh} />
                 </div>
 
                 {/* Pane 2: Thread & Composer */}
@@ -214,38 +194,21 @@ export const SupportCenterV2Page = () => {
                 >
                     {activeConversation ? (
                         <>
-                            <div className="hidden lg:flex items-center justify-end px-3 sm:px-4 py-1.5 border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shrink-0">
-                                <button
-                                    type="button"
-                                    onClick={() => setMobileView((view) => view === 'context' ? 'thread' : 'context')}
-                                    aria-pressed={mobileView === 'context'}
-                                    className="2xl:hidden inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-bold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
-                                >
-                                    <span className="material-symbols-outlined text-sm" aria-hidden="true">local_shipping</span>
-                                    <span>{mobileView === 'context'
-                                        ? isRTL ? 'إخفاء الشحنات' : 'Hide shipments'
-                                        : isRTL ? 'عرض الشحنات' : 'Shipments'}</span>
-                                </button>
-                                <button
-                                    type="button"
-                                    onClick={() => setShowContextPanel((prev) => !prev)}
-                                    aria-pressed={showContextPanel}
-                                    className="hidden 2xl:inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-bold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
-                                >
-                                    <span className="material-symbols-outlined text-sm" aria-hidden="true">
-                                        {showContextPanel ? 'side_navigation' : 'dock_to_right'}
-                                    </span>
-                                    <span>{showContextPanel
-                                        ? isRTL ? 'إخفاء الشحنات' : 'Hide shipments'
-                                        : isRTL ? 'إظهار الشحنات' : 'Show shipments'}</span>
-                                </button>
+                            <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
+                                <MessageThread
+                                    conversation={activeConversation}
+                                    showContextPanel={showContextPanel}
+                                    onToggleContext={() => {
+                                        if (window.innerWidth >= 1536) {
+                                            setShowContextPanel((prev) => !prev);
+                                        } else {
+                                            setMobileView((view) => view === 'context' ? 'thread' : 'context');
+                                        }
+                                    }}
+                                />
                             </div>
 
-                            <div className="flex-1 overflow-y-auto min-h-0">
-                                <MessageThread conversation={activeConversation} />
-                            </div>
-
-                            <div className="border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shrink-0">
+                            <div className="bg-white dark:bg-slate-900 shrink-0">
                                 <ReplyComposer
                                     conversation={activeConversation}
                                     shipment={activeConversation.activeShipment}
@@ -284,24 +247,28 @@ export const SupportCenterV2Page = () => {
                 {/* Pane 3: Customer Context */}
                 {activeConversation && (showContextPanel || mobileView === 'context') && (
                     <div
-                        className={`w-full lg:w-80 2xl:w-80 shrink-0 h-full border-s border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-y-auto ${
+                        className={`w-full lg:w-76 2xl:w-80 shrink-0 h-full bg-white dark:bg-slate-900 overflow-hidden ${
                             mobileView === 'context' ? 'flex flex-col' : 'hidden 2xl:flex 2xl:flex-col'
                         } ${mobileView === 'context' ? 'lg:absolute lg:z-30 lg:inset-y-0 lg:end-0 lg:shadow-2xl 2xl:static 2xl:shadow-none' : ''}`}
                     >
-                        <div className="hidden lg:flex 2xl:hidden absolute z-10 top-2 end-2">
+                        <div className="hidden lg:flex 2xl:hidden items-center justify-between px-3 py-2 border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900 shrink-0">
+                            <span className="text-xs font-bold text-slate-700 dark:text-slate-200">
+                                {isRTL ? 'سياق العميل والشحنات' : 'Customer & Shipments'}
+                            </span>
                             <button
                                 type="button"
                                 onClick={() => setMobileView('thread')}
                                 aria-label={isRTL ? 'إغلاق تفاصيل الشحنة' : 'Close shipment details'}
-                                className="inline-flex items-center justify-center w-9 h-9 rounded-full bg-white/95 dark:bg-slate-900/95 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 shadow"
+                                className="inline-flex items-center justify-center w-7 h-7 rounded-lg hover:bg-slate-200/70 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 cursor-pointer"
                             >
-                                <span className="material-symbols-outlined text-lg" aria-hidden="true">close</span>
+                                <span className="material-symbols-outlined text-base" aria-hidden="true">close</span>
                             </button>
                         </div>
                         <CustomerContextPanel
                             conversation={activeConversation}
                             shipment={activeConversation.activeShipment}
                             onSelectQuickReply={handleQuickReply}
+                            compactHeader
                         />
                     </div>
                 )}
