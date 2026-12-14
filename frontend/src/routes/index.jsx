@@ -1,6 +1,7 @@
 import React, { Suspense, lazy } from 'react';
 import { Routes, Route, Navigate, useParams } from 'react-router-dom';
 import Layout from '../components/layout/Layout';
+import { RolePreviewBanner } from '../ui';
 import { useAuth } from '../context/AuthContext';
 import { getDefaultLandingPath, getStoredUiVersion } from '../utils/uiVersion';
 
@@ -97,6 +98,13 @@ const RedirectToShipment = () => {
   return <Navigate to={`${prefix}/${trackingNumber}`} replace />;
 };
 
+const StandalonePreviewShell = ({ children }) => (
+  <>
+    <RolePreviewBanner variant="standalone" />
+    {children}
+  </>
+);
+
 const AppRoutes = () => {
   return (
     <Suspense fallback={<div style={{ padding: '24px' }}>Loading...</div>}>
@@ -130,22 +138,30 @@ const AppRoutes = () => {
         {/* Standalone Driver Route (No Sidebar) */}
         <Route path="/driver/pickup" element={
           <ProtectedRoute allowedRoles={['driver', 'admin', 'staff', 'manager']}>
-            <DriverPickupPage />
+            <StandalonePreviewShell>
+              <DriverPickupPage />
+            </StandalonePreviewShell>
           </ProtectedRoute>
         } />
         <Route path="/driver/pickup-v2" element={
           <ProtectedRoute allowedRoles={['driver', 'admin', 'staff', 'manager']}>
-            <DriverPickupV2Page />
+            <StandalonePreviewShell>
+              <DriverPickupV2Page />
+            </StandalonePreviewShell>
           </ProtectedRoute>
         } />
         <Route path="/driver/runs" element={
           <ProtectedRoute allowedRoles={['driver', 'admin', 'staff', 'manager']}>
-            <DriverRunPage />
+            <StandalonePreviewShell>
+              <DriverRunPage />
+            </StandalonePreviewShell>
           </ProtectedRoute>
         } />
         <Route path="/driver/runs-v2" element={
           <ProtectedRoute allowedRoles={['driver', 'admin', 'staff', 'manager']}>
-            <DriverRunV2Page />
+            <StandalonePreviewShell>
+              <DriverRunV2Page />
+            </StandalonePreviewShell>
           </ProtectedRoute>
         } />
 

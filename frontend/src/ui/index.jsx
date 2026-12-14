@@ -6,6 +6,7 @@ export { default as Select } from './components/Select';
 export { default as Card } from './components/Card';
 export { default as WizardHeader } from './components/WizardHeader';
 export { default as Header } from './components/Header';
+export { default as RolePreviewBanner } from './components/RolePreviewBanner';
 
 
 export { default as Toggle } from './components/Toggle';

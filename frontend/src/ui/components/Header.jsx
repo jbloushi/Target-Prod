@@ -9,6 +9,11 @@ import { getRoleLabel } from '../../utils/roleLabels';
 import { CAPABILITIES, hasCapability, isUserRateSuppressed } from '../../utils/capabilities';
 import PaywallModal from '../../components/PaywallModal';
 import { setStoredUiVersion } from '../../utils/uiVersion';
+import {
+    PREVIEW_ROLE_OPTIONS,
+    getPreviewRoleLabel,
+    getPreviewLandingPath
+} from '../../utils/rolePreview';
 
 const V1_TO_V2_ROUTES = {
     '/dashboard': '/dashboard-v2',
@@ -51,7 +56,16 @@ const V2_TO_V1_ROUTES = Object.entries(V1_TO_V2_ROUTES).reduce((acc, [v1, v2]) =
  * with full Kuwait Arabic (RTL) & English (LTR) responsiveness.
  */
 const Header = () => {
-    const { user, logout, isAuthenticated } = useAuth();
+    const {
+        user,
+        logout,
+        isAuthenticated,
+        isRealAdmin = false,
+        isPreviewingRole = false,
+        previewRole = null,
+        setPreviewRole,
+        clearPreviewRole
+    } = useAuth() || {};
     const { isDark, toggleTheme } = useThemeMode();
     const { lang, toggleLanguage, t, isRTL } = useLanguage();
     const navigate = useNavigate();
@@ -182,6 +196,20 @@ const Header = () => {
         setUserMenuOpen(false);
         setMobileMenuOpen(false);
         navigate(getModeToggleTarget());
+    };
+
+    const handleSelectPreviewRole = (targetRole) => {
+        setPreviewRole?.(targetRole);
+        setUserMenuOpen(false);
+        setMobileMenuOpen(false);
+        navigate(getPreviewLandingPath(targetRole, location.pathname));
+    };
+
+    const handleExitRolePreview = () => {
+        clearPreviewRole?.();
+        setUserMenuOpen(false);
+        setMobileMenuOpen(false);
+        navigate(getPreviewLandingPath('admin', location.pathname));
     };
 
     const supportChat = useContext(SupportChatContext);
@@ -597,10 +625,12 @@ const Header = () => {
                         <div className="relative shrink-0" ref={userMenuRef}>
                             <button
                                 type="button"
+                                data-testid="header-profile-menu-btn"
+                                aria-expanded={userMenuOpen}
                                 onClick={() => setUserMenuOpen(!userMenuOpen)}
                                 className="flex items-center gap-1 p-1 rounded-xl hover:bg-base-200/80 transition-colors cursor-pointer border border-transparent hover:border-base-300 shrink-0"
                             >
-                                <div className="w-8 h-8 rounded-xl bg-gradient-to-br from-primary to-blue-700 flex items-center justify-center text-white text-xs font-black shadow-sm overflow-hidden shrink-0">
+                                <div className={`w-8 h-8 rounded-xl bg-gradient-to-br from-primary to-blue-700 flex items-center justify-center text-white text-xs font-black shadow-sm overflow-hidden shrink-0 ${isRealAdmin && isPreviewingRole ? 'ring-2 ring-amber-500/80' : ''}`}>
                                     {user?.avatar ? (
                                         <img src={user.avatar} alt="User" className="w-full h-full object-cover" />
                                     ) : (
@@ -614,13 +644,22 @@ const Header = () => {
 
                             {/* User Profile Dropdown */}
                             {userMenuOpen && (
-                                <div className="absolute top-full mt-2 end-0 w-64 p-2 bg-base-100 border border-base-200 rounded-2xl shadow-2xl z-50 animate-in fade-in slide-in-from-top-2 duration-150">
+                                <div className="absolute top-full mt-2 end-0 w-64 sm:w-72 max-h-[calc(100dvh-5rem)] overflow-y-auto p-2 bg-base-100 border border-base-200 rounded-2xl shadow-2xl z-50 animate-in fade-in slide-in-from-top-2 duration-150">
                                     <div className="px-3 py-2.5 mb-1 bg-base-200/50 rounded-xl">
                                         <p className="text-xs font-black text-base-content truncate">{user?.name}</p>
                                         <p className="text-[11px] text-base-content/60 truncate">{user?.email}</p>
                                         <div className="mt-1.5 flex items-center gap-1.5">
-                                            <span className="badge badge-primary badge-xs font-bold uppercase text-[9px] px-2 py-1">
-                                                {getRoleLabel(user?.role)}
+                                            <span
+                                                data-testid="profile-role-badge"
+                                                className={`badge badge-xs font-bold uppercase text-[9px] px-2 py-1 ${
+                                                    isRealAdmin && isPreviewingRole
+                                                        ? 'bg-amber-500/20 text-amber-800 dark:text-amber-200 border-amber-400/60'
+                                                        : 'badge-primary'
+                                                }`}
+                                            >
+                                                {isRealAdmin && isPreviewingRole
+                                                    ? getPreviewRoleLabel(user?.role, isRTL)
+                                                    : getRoleLabel(user?.role)}
                                             </span>
                                             {user?.organization?.name && (
                                                 <span className="text-[10px] text-base-content/60 font-semibold truncate">
@@ -628,6 +667,14 @@ const Header = () => {
                                                 </span>
                                             )}
                                         </div>
+                                        {isRealAdmin && isPreviewingRole && (
+                                            <p
+                                                data-testid="profile-role-preview-subtitle"
+                                                className="mt-1 text-[10px] font-semibold text-amber-700 dark:text-amber-300"
+                                            >
+                                                {isRTL ? 'معاينة · الحقيقي: المشرف العام' : 'Previewing · Real: Superadmin'}
+                                            </p>
+                                        )}
                                     </div>
 
                                     <Link
@@ -676,6 +723,61 @@ const Header = () => {
                                         <span className="material-symbols-outlined text-base text-base-content/60">travel_explore</span>
                                         <span>{isRTL ? 'بوابة التتبع العامة' : 'Public Tracking Portal'}</span>
                                     </Link>
+
+                                    {isRealAdmin && (
+                                        <div
+                                            data-testid="profile-role-preview-section"
+                                            className="my-1.5 pt-1.5 border-t border-base-200 dark:border-slate-800"
+                                        >
+                                            <p className="px-3 py-1 text-[10px] font-black uppercase tracking-wider text-base-content/50 flex items-center gap-1.5 text-start">
+                                                <span className="material-symbols-outlined text-xs text-amber-600 dark:text-amber-400" aria-hidden="true">
+                                                    visibility
+                                                </span>
+                                                <span>{isRTL ? 'معاينة كدور' : 'View As Role'}</span>
+                                            </p>
+                                            <div className="mt-0.5 space-y-0.5">
+                                                {PREVIEW_ROLE_OPTIONS.map((option) => {
+                                                    const isSelected = isPreviewingRole && previewRole === option.role;
+                                                    return (
+                                                        <button
+                                                            key={option.role}
+                                                            type="button"
+                                                            data-testid={`profile-role-preview-option-${option.role}`}
+                                                            onClick={() => handleSelectPreviewRole(option.role)}
+                                                            className={`w-full flex items-center justify-between gap-2 px-3 py-1.5 text-xs font-bold rounded-xl transition-colors text-start cursor-pointer ${
+                                                                isSelected
+                                                                    ? 'bg-amber-500/15 text-amber-800 dark:text-amber-200'
+                                                                    : 'text-base-content hover:bg-base-200/80 dark:hover:bg-slate-800'
+                                                            }`}
+                                                        >
+                                                            <span className="flex items-center gap-2 min-w-0">
+                                                                <span className="material-symbols-outlined text-sm text-amber-600 dark:text-amber-400 shrink-0" aria-hidden="true">
+                                                                    {option.icon}
+                                                                </span>
+                                                                <span className="truncate">{isRTL ? option.labelAr : option.labelEn}</span>
+                                                            </span>
+                                                            {isSelected && (
+                                                                <span className="material-symbols-outlined text-sm text-amber-600 dark:text-amber-400 shrink-0" aria-hidden="true">
+                                                                    check
+                                                                </span>
+                                                            )}
+                                                        </button>
+                                                    );
+                                                })}
+                                            </div>
+                                            {isPreviewingRole && (
+                                                <button
+                                                    type="button"
+                                                    data-testid="profile-role-preview-exit-btn"
+                                                    onClick={handleExitRolePreview}
+                                                    className="mt-1.5 flex items-center justify-center gap-1.5 w-full px-3 py-1.5 text-xs font-extrabold rounded-xl bg-amber-500/15 hover:bg-amber-500/25 text-amber-800 dark:text-amber-200 transition-colors cursor-pointer"
+                                                >
+                                                    <span className="material-symbols-outlined text-sm" aria-hidden="true">close</span>
+                                                    <span>{isRTL ? 'العودة للمشرف' : 'Exit to Admin'}</span>
+                                                </button>
+                                            )}
+                                        </div>
+                                    )}
 
                                     <div className="my-1 border-t border-base-200" />
 
@@ -917,7 +1019,7 @@ const Header = () => {
                 <div
                     role="status"
                     data-testid="header-ui-version-notice"
-                    className="fixed top-[4.25rem] end-4 z-50 flex items-center gap-2.5 px-3.5 py-2 rounded-xl bg-base-100/95 dark:bg-slate-900/95 backdrop-blur-md border border-base-300 dark:border-slate-700 shadow-lg text-xs font-bold text-base-content"
+                    className={`fixed ${isRealAdmin && isPreviewingRole ? 'top-[7rem]' : 'top-[4.25rem]'} end-4 z-50 flex items-center gap-2.5 px-3.5 py-2 rounded-xl bg-base-100/95 dark:bg-slate-900/95 backdrop-blur-md border border-base-300 dark:border-slate-700 shadow-lg text-xs font-bold text-base-content`}
                 >
                     <span className={`w-2 h-2 rounded-full shrink-0 ${versionNotice === 'v2' ? 'bg-primary' : 'bg-amber-500'}`} />
                     <span>

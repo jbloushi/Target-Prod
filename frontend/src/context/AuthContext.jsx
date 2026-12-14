@@ -2,6 +2,12 @@ import React, { createContext, useState, useContext, useEffect, useCallback, use
 import api from '../services/api';
 
 import { getCapabilitiesForRole, isPlatformRole, isOrgRole } from '../utils/capabilities';
+import {
+    isValidPreviewRole,
+    getStoredPreviewRole,
+    setStoredPreviewRole,
+    clearStoredPreviewRole,
+} from '../utils/rolePreview';
 
 const AuthContext = createContext();
 
@@ -11,14 +17,55 @@ const IDLE_TIMEOUT_MS = 30 * 60 * 1000; // 30 minutes
 const LAST_ACTIVITY_KEY = 'lastActivityAt';
 
 export const AuthProvider = ({ children }) => {
-    const [user, setUser] = useState(null);
+    const [realUser, setRealUser] = useState(null);
+    const [previewRoleState, setPreviewRoleState] = useState(() => getStoredPreviewRole());
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState(null);
 
-    // Derive capabilities from user role
+    const isRealAdmin = realUser?.role === 'admin';
+    const previewRole = isRealAdmin && isValidPreviewRole(previewRoleState) ? previewRoleState : null;
+    const isPreviewingRole = Boolean(previewRole);
+
+    const effectiveUser = useMemo(() => {
+        if (!realUser) return null;
+        return previewRole ? { ...realUser, role: previewRole } : realUser;
+    }, [realUser, previewRole]);
+
+    useEffect(() => {
+        if (realUser && realUser.role !== 'admin') {
+            clearStoredPreviewRole();
+            setPreviewRoleState(null);
+        }
+    }, [realUser]);
+
+    const clearPreviewRole = useCallback(() => {
+        clearStoredPreviewRole();
+        setPreviewRoleState(null);
+    }, []);
+
+    const setPreviewRole = useCallback((role) => {
+        if (!isRealAdmin) {
+            clearStoredPreviewRole();
+            setPreviewRoleState(null);
+            return false;
+        }
+        if (!role || role === 'admin') {
+            clearStoredPreviewRole();
+            setPreviewRoleState(null);
+            return true;
+        }
+        if (!isValidPreviewRole(role)) {
+            return false;
+        }
+        setStoredPreviewRole(role);
+        setPreviewRoleState(role);
+        return true;
+    }, [isRealAdmin]);
+
+    // Derive capabilities from effective user role
     const capabilities = useMemo(
-        () => getCapabilitiesForRole(user?.role),
-        [user?.role]
+        () => getCapabilitiesForRole(effectiveUser?.role),
+        [effectiveUser?.role]
     );
 
     const can = useCallback(
@@ -34,7 +81,9 @@ export const AuthProvider = ({ children }) => {
 
             const { data } = res.data;
             localStorage.setItem(LAST_ACTIVITY_KEY, String(Date.now()));
-            setUser(data.user);
+            clearStoredPreviewRole();
+            setPreviewRoleState(null);
+            setRealUser(data.user);
             return data.user;
         } catch (err) {
             const message = err.response?.data?.details || 
@@ -73,7 +122,9 @@ export const AuthProvider = ({ children }) => {
 
             const { data } = res.data;
             localStorage.setItem(LAST_ACTIVITY_KEY, String(Date.now()));
-            setUser(data.user);
+            clearStoredPreviewRole();
+            setPreviewRoleState(null);
+            setRealUser(data.user);
             return data.user;
         } catch (err) {
             const message = err.response?.data?.details || 
@@ -95,7 +146,9 @@ export const AuthProvider = ({ children }) => {
 
             const { data } = res.data;
             localStorage.setItem(LAST_ACTIVITY_KEY, String(Date.now()));
-            setUser(data.user);
+            clearStoredPreviewRole();
+            setPreviewRoleState(null);
+            setRealUser(data.user);
             return data.user;
         } catch (err) {
             const message = err.response?.data?.details || err.response?.data?.message || err.response?.data?.error;
@@ -110,7 +163,9 @@ export const AuthProvider = ({ children }) => {
         void api.post('/auth/logout').catch(() => {});
         localStorage.removeItem('token');
         localStorage.removeItem(LAST_ACTIVITY_KEY);
-        setUser(null);
+        clearStoredPreviewRole();
+        setPreviewRoleState(null);
+        setRealUser(null);
     }, []);
 
     const loadUser = useCallback(async () => {
@@ -119,11 +174,18 @@ export const AuthProvider = ({ children }) => {
         try {
             const res = await api.get('users/me');
             // Fix: Controller returns { data: userObject }, not { data: { user: userObject } }
-            setUser(res.data.data);
+            const fetchedUser = res.data.data;
+            if (fetchedUser && fetchedUser.role !== 'admin') {
+                clearStoredPreviewRole();
+                setPreviewRoleState(null);
+            }
+            setRealUser(fetchedUser);
         } catch (err) {
             if (err.response?.status === 401) {
                 localStorage.removeItem(LAST_ACTIVITY_KEY);
-                setUser(null);
+                clearStoredPreviewRole();
+                setPreviewRoleState(null);
+                setRealUser(null);
             } else {
                 console.error('Load user failed:', err.code || 'REQUEST_ERROR');
             }
@@ -138,7 +200,7 @@ export const AuthProvider = ({ children }) => {
 
 
     useEffect(() => {
-        if (!user) return;
+        if (!realUser) return;
 
         const touchActivity = () => {
             localStorage.setItem(LAST_ACTIVITY_KEY, String(Date.now()));
@@ -166,11 +228,17 @@ export const AuthProvider = ({ children }) => {
             activityEvents.forEach((eventName) => window.removeEventListener(eventName, touchActivity));
             window.clearInterval(intervalId);
         };
-    }, [user, logout]);
+    }, [realUser, logout]);
 
     return (
         <AuthContext.Provider value={{
-            user,
+            user: effectiveUser,
+            realUser,
+            isRealAdmin,
+            previewRole,
+            isPreviewingRole,
+            setPreviewRole,
+            clearPreviewRole,
             loading,
             error,
             login,
@@ -180,15 +248,15 @@ export const AuthProvider = ({ children }) => {
             register: signup,
             logout,
             refreshUser: loadUser,
-            isAuthenticated: !!user,
-            isPlatform: isPlatformRole(user?.role),
-            isPlatformRole: isPlatformRole(user?.role),
-            isOrgRole: isOrgRole(user?.role),
-            isStaff: ['staff', 'admin', 'manager', 'accounting', 'driver'].includes(user?.role),
-            isAdmin: user?.role === 'admin',
-            isManager: user?.role === 'manager',
-            isAccounting: user?.role === 'accounting',
-            isAccountant: user?.role === 'accounting' || user?.role === 'admin',
+            isAuthenticated: !!effectiveUser,
+            isPlatform: isPlatformRole(effectiveUser?.role),
+            isPlatformRole: isPlatformRole(effectiveUser?.role),
+            isOrgRole: isOrgRole(effectiveUser?.role),
+            isStaff: ['staff', 'admin', 'manager', 'accounting', 'driver'].includes(effectiveUser?.role),
+            isAdmin: effectiveUser?.role === 'admin',
+            isManager: effectiveUser?.role === 'manager',
+            isAccounting: effectiveUser?.role === 'accounting',
+            isAccountant: effectiveUser?.role === 'accounting' || effectiveUser?.role === 'admin',
             can,
         }}>
             {children}
