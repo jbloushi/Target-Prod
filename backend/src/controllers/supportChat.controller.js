@@ -534,13 +534,28 @@ exports.getMessages = async (req, res) => {
             });
         }
 
-        const msgResponse = await chatwootService.request(
-            'get',
-            `/api/v1/accounts/${accountId}/conversations/${id}/messages`,
-            undefined,
-            undefined,
-            resolveRequestHeaders(req)
-        );
+        const userHeaders = resolveRequestHeaders(req);
+        let msgResponse;
+        try {
+            msgResponse = await chatwootService.request(
+                'get',
+                `/api/v1/accounts/${accountId}/conversations/${id}/messages`,
+                undefined,
+                undefined,
+                userHeaders
+            );
+        } catch (msgErr) {
+            const errStatus = Number(msgErr?.status || msgErr?.response?.status || 0);
+            if (userHeaders && [401, 403, 404].includes(errStatus)) {
+                logger.warn(`[supportChat] getMessages ${id} agent token failed (${errStatus}); retrying with system token`);
+                msgResponse = await chatwootService.request(
+                    'get',
+                    `/api/v1/accounts/${accountId}/conversations/${id}/messages`
+                );
+            } else {
+                throw msgErr;
+            }
+        }
 
         const rawMessages = msgResponse?.payload || msgResponse?.data || (Array.isArray(msgResponse) ? msgResponse : []);
         const hasIncomingOnPage1 = rawMessages.some(
@@ -1057,7 +1072,6 @@ exports.getShipmentConversations = async (req, res) => {
         }
 
         const cw = await resolveActiveChatwootConfig();
-        const requestHeaders = resolveRequestHeaders(req);
 
         if (typeof chatwootService.resolveShipmentPartySummaries !== 'function') {
             return res.status(501).json({
@@ -1067,9 +1081,11 @@ exports.getShipmentConversations = async (req, res) => {
             });
         }
 
+        // Read-only party resolution uses the system Chatwoot token so agents without
+        // full Inbox 2 / contact-search permissions still see existing shipment threads.
         const summary = await chatwootService.resolveShipmentPartySummaries({
             shipment,
-            requestHeaders
+            requestHeaders: undefined
         });
 
         return res.status(200).json({
@@ -1115,7 +1131,6 @@ exports.getShipmentConversation = async (req, res) => {
         }
 
         const createIfMissing = req.query.create === 'true' || req.query.create === true;
-        const requestHeaders = resolveRequestHeaders(req);
         const cw = await resolveActiveChatwootConfig();
 
         if (
@@ -1124,14 +1139,14 @@ exports.getShipmentConversation = async (req, res) => {
         ) {
             const summaries = await chatwootService.resolveShipmentPartySummaries({
                 shipment,
-                requestHeaders
+                requestHeaders: undefined
             });
             const targetRole = roleParam.role || summaries.defaultRole || 'sender';
             const resolved = await chatwootService.resolveCanonicalConversationForParty({
                 shipment,
                 role: targetRole,
                 createIfMissing,
-                requestHeaders
+                requestHeaders: undefined
             });
 
             const activeInboxId = resolved.inboxId ?? summaries.activeInboxId ?? cw.inboxId;
@@ -1293,12 +1308,11 @@ exports.sendShipmentConversationMessage = async (req, res) => {
             });
         }
 
-        const requestHeaders = resolveRequestHeaders(req);
         const readOnlyResolved = await chatwootService.resolveCanonicalConversationForParty({
             shipment,
             role: partyRole,
             createIfMissing: false,
-            requestHeaders
+            requestHeaders: undefined
         });
 
         if (!readOnlyResolved?.exists && !readOnlyResolved?.party?.hasPhone) {
@@ -1350,7 +1364,7 @@ exports.sendShipmentConversationMessage = async (req, res) => {
                 shipment,
                 role: partyRole,
                 createIfMissing: true,
-                requestHeaders
+                requestHeaders: undefined
             });
 
         if (!resolved?.conversationId) {
