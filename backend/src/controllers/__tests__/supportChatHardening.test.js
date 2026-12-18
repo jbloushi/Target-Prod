@@ -196,8 +196,11 @@ describe('Support Chat & Canonical Party Conversation Hardening', () => {
             expect(res.status).toBe(200);
             expect(res.body.exists).toBe(false);
             expect(res.body.conversationId).toBeNull();
+            expect(chatwootService.resolveShipmentPartySummaries).toHaveBeenCalledWith(
+                expect.objectContaining({ requestHeaders: undefined })
+            );
             expect(chatwootService.resolveCanonicalConversationForParty).toHaveBeenCalledWith(
-                expect.objectContaining({ role: 'receiver', createIfMissing: false })
+                expect.objectContaining({ role: 'receiver', createIfMissing: false, requestHeaders: undefined })
             );
         });
 
@@ -372,6 +375,34 @@ describe('Support Chat & Canonical Party Conversation Hardening', () => {
             expect(res.status).toBe(200);
             expect(reqSpy).toHaveBeenCalledTimes(1);
             expect(winSpy).toHaveBeenCalledWith('202', expect.objectContaining({ messages: expect.any(Array) }));
+        });
+
+        it('GET /conversations/:id/messages retries once with system token when agent token fails with 404', async () => {
+            const reqSpy = jest.spyOn(chatwootService, 'request')
+                .mockRejectedValueOnce(Object.assign(new Error('Not Found'), { status: 404 }))
+                .mockResolvedValueOnce({
+                    payload: [
+                        { id: 2, content: 'Fallback system message', message_type: 0, created_at: Math.floor(Date.now() / 1000) - 30 }
+                    ]
+                });
+            jest.spyOn(chatwootService, 'checkCustomer24hWindow').mockResolvedValue({
+                inside24hWindow: true,
+                remainingSeconds: 86370
+            });
+
+            const res = await request(app)
+                .get('/api/support/conversations/202/messages')
+                .set('Authorization', `Bearer ${staffToken}`);
+
+            expect(res.status).toBe(200);
+            expect(res.body.messages).toHaveLength(1);
+            expect(res.body.messages[0].content).toBe('Fallback system message');
+            expect(reqSpy).toHaveBeenCalledTimes(2);
+            expect(reqSpy).toHaveBeenNthCalledWith(
+                2,
+                'get',
+                '/api/v1/accounts/1/conversations/202/messages'
+            );
         });
 
         it('fail-closed role check rejects falsy req.user.role in controller', async () => {
