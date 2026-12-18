@@ -86,11 +86,23 @@ export const PhenixAuditLogsPage = () => {
         if (search.trim()) {
             const q = search.toLowerCase().trim();
             const bill = String(item.billId || '').toLowerCase();
+            const receipt = String(item.receiptNo || '').toLowerCase();
+            const invPhBill = bill ? `inv-ph-${bill}` : '';
+            const invPhReceipt = receipt ? `inv-ph-${receipt}` : '';
             const awb = String(item.carrierTracking || '').toLowerCase();
             const receiver = String(item.receiverName || '').toLowerCase();
             const phone = String(item.receiverPhone || '').toLowerCase();
             const merchant = String(item.merchantName || '').toLowerCase();
-            return bill.includes(q) || awb.includes(q) || receiver.includes(q) || phone.includes(q) || merchant.includes(q);
+            return (
+                bill.includes(q) ||
+                receipt.includes(q) ||
+                invPhBill.includes(q) ||
+                invPhReceipt.includes(q) ||
+                awb.includes(q) ||
+                receiver.includes(q) ||
+                phone.includes(q) ||
+                merchant.includes(q)
+            );
         }
 
         return true;
@@ -250,7 +262,7 @@ export const PhenixAuditLogsPage = () => {
                     <span className="material-symbols-outlined absolute left-3 top-1/2 -translate-y-1/2 text-base-content/40 text-lg">search</span>
                     <input
                         type="text"
-                        placeholder={lang === 'ar' ? 'بحث برقم الفاتورة، البوليصة، اسم المستلم، أو الهاتف...' : 'Search by Bill ID, AWB, Receiver Name, Phone, Merchant...'}
+                        placeholder={lang === 'ar' ? 'بحث برقم الفاتورة، الإيصال (INV-PH)، البوليصة، اسم المستلم، أو الهاتف...' : 'Search by Bill ID, Receipt / INV-PH #, AWB, Receiver Name, Phone, Merchant...'}
                         className="input input-sm input-bordered w-full pl-9 bg-base-100 text-xs font-semibold"
                         value={search}
                         onChange={(e) => setSearch(e.target.value)}

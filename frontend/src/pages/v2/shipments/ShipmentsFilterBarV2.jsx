@@ -64,15 +64,15 @@ export const ShipmentsFilterBarV2 = ({
                         type="search"
                         aria-label={
                             isRTL
-                                ? 'بحث برقم البوليصة أو المستلم أو الهاتف أو الوجهة'
-                                : 'Search waybill, consignee, phone, or destination'
+                                ? 'بحث برقم البوليصة أو الفاتورة أو المستلم أو الهاتف أو الوجهة'
+                                : 'Search waybill, invoice or Phenix #, consignee, phone, or destination'
                         }
                         value={search}
                         onChange={(e) => onSearchChange(e.target.value)}
                         placeholder={
                             isRTL
-                                ? 'ابحث برقم الشحنة، المستلم، الهاتف، المدينة...'
-                                : 'Search waybill, consignee, phone, city...'
+                                ? 'ابحث برقم الشحنة، الفاتورة / فينيكس، المستلم، الهاتف...'
+                                : 'Search waybill, invoice / Phenix #, consignee, phone, city...'
                         }
                         className="w-full h-9 ps-9 pe-8 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-semibold text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-primary"
                     />

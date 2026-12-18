@@ -426,7 +426,7 @@ export const ShipmentList = ({
                 type="text"
                 value={search}
                 onChange={(e) => { setSearch(e.target.value); setPage(1); }}
-                placeholder={t('search_shipments_placeholder', 'Search waybill, recipient, phone, destination...')}
+                placeholder={t('search_shipments_placeholder', 'Search waybill, invoice / Phenix #, recipient, phone, destination...')}
                 className="input input-bordered input-sm rounded-xl w-full ps-9 pe-8 font-medium text-xs text-base-content bg-base-100"
               />
               {search && (
