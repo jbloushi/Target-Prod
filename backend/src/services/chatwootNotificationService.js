@@ -2166,6 +2166,42 @@ class ChatwootNotificationService {
             }
         };
 
+        // 0. Check ShipmentNotificationLog for this shipment & partyRole (authoritative for existing shipments & repairs drifted links)
+        if ((shipment?.id || shipment?.trackingNumber) && prisma?.shipmentNotificationLog?.findFirst) {
+            const roleAliases = partyRole === 'sender'
+                ? ['sender', 'shipper', 'merchant']
+                : ['receiver', 'consignee', 'customer'];
+            const orConditions = [
+                ...(shipment?.id ? [{ shipmentId: String(shipment.id) }] : []),
+                ...(shipment?.trackingNumber ? [{ trackingNumber: String(shipment.trackingNumber) }] : [])
+            ];
+            if (orConditions.length > 0) {
+                try {
+                    const latestLogged = await prisma.shipmentNotificationLog.findFirst({
+                        where: {
+                            OR: orConditions,
+                            recipientRole: { in: roleAliases },
+                            chatwootConversationId: { not: null }
+                        },
+                        orderBy: { updatedAt: 'desc' }
+                    });
+                    if (latestLogged?.chatwootConversationId) {
+                        const conv = await verifyConversationById(latestLogged.chatwootConversationId);
+                        if (conv) {
+                            const resolved = await buildResolvedResult({
+                                conversation: conv,
+                                contact: conv.meta?.sender || null,
+                                created: false
+                            });
+                            if (resolved) return resolved;
+                        }
+                    }
+                } catch (err) {
+                    if (err?.response?.status === 401 || err?.response?.status === 403) throw err;
+                }
+            }
+        }
+
         // 1. Check ShipmentConversationLink for (shipmentId, partyRole, activeInboxId)
         if (shipment?.id && prisma?.shipmentConversationLink?.findUnique) {
             try {

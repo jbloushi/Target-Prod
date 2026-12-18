@@ -120,6 +120,7 @@ describe('chatwootNotificationService canonical conversation & 24h window', () =
         prisma.whatsAppConfig.findFirst.mockResolvedValue(null);
         prisma.shipmentConversationLink.findUnique.mockResolvedValue(null);
         prisma.shipmentConversationLink.findFirst.mockResolvedValue(null);
+        prisma.shipmentNotificationLog.findFirst.mockResolvedValue(null);
         prisma.shipmentConversationLink.upsert.mockImplementation(async ({ create }) => ({
             id: 'link-1',
             ...create
@@ -339,6 +340,79 @@ describe('chatwootNotificationService canonical conversation & 24h window', () =
                 create: expect.objectContaining({
                     chatwootConversationId: '3301',
                     chatwootContactId: '701'
+                })
+            })
+        );
+    });
+
+    test('ShipmentNotificationLog wins over newer duplicate Inbox 2 conversation and repairs drifted ShipmentConversationLink', async () => {
+        prisma.shipmentNotificationLog.findFirst.mockResolvedValue({
+            id: 'log-1294',
+            shipmentId: 'shp-100',
+            trackingNumber: 'TRK-100',
+            recipientRole: 'sender',
+            chatwootConversationId: '1294'
+        });
+        prisma.shipmentConversationLink.findUnique.mockResolvedValue({
+            id: 'link-drifted',
+            shipmentId: 'shp-100',
+            partyRole: 'sender',
+            chatwootInboxId: '2',
+            chatwootConversationId: '1925'
+        });
+
+        requestSpy.mockImplementation(async (method, path) => {
+            if (method === 'get' && path.endsWith('/conversations/1294')) {
+                return {
+                    payload: {
+                        id: 1294,
+                        inbox_id: 2,
+                        status: 'open',
+                        meta: { sender: { id: 501, phone_number: '+96597959567' }, channel: 'Channel::Whatsapp' }
+                    }
+                };
+            }
+            if (method === 'get' && path.endsWith('/conversations/1294/messages')) {
+                return { payload: [{ id: 10, message_type: 0, created_at: Math.floor(Date.now() / 1000) - 60 }] };
+            }
+            if (method === 'get' && path.includes('/contacts/501/conversations')) {
+                return {
+                    payload: [
+                        { id: 1294, inbox_id: 2, status: 'open', can_reply: true, last_activity_at: 1000 },
+                        { id: 1925, inbox_id: 2, status: 'open', can_reply: true, last_activity_at: 2000 }
+                    ]
+                };
+            }
+            throw new Error(`Unexpected ${method} ${path}`);
+        });
+
+        const result = await chatwootService.resolveCanonicalConversationForParty({
+            shipment: sampleShipment,
+            role: 'sender',
+            createIfMissing: false
+        });
+
+        expect(result.exists).toBe(true);
+        expect(result.conversationId).toBe('1294');
+        expect(prisma.shipmentNotificationLog.findFirst).toHaveBeenCalledWith({
+            where: {
+                OR: [{ shipmentId: 'shp-100' }, { trackingNumber: 'TRK-100' }],
+                recipientRole: { in: ['sender', 'shipper', 'merchant'] },
+                chatwootConversationId: { not: null }
+            },
+            orderBy: { updatedAt: 'desc' }
+        });
+        expect(prisma.shipmentConversationLink.upsert).toHaveBeenCalledWith(
+            expect.objectContaining({
+                where: {
+                    shipmentId_partyRole_chatwootInboxId: {
+                        shipmentId: 'shp-100',
+                        partyRole: 'sender',
+                        chatwootInboxId: '2'
+                    }
+                },
+                update: expect.objectContaining({
+                    chatwootConversationId: '1294'
                 })
             })
         );
