@@ -38,6 +38,7 @@ export const NativeChatDrawer = ({
     const [activeTab, setActiveTab] = useState('chat'); // 'chat' | 'context'
     const [draftText, setDraftText] = useState('');
     const [localLoading, setLocalLoading] = useState(false);
+    const [legacyViewMode, setLegacyViewMode] = useState('legacy'); // 'legacy' | 'active'
     const dialogRef = useRef(null);
     const previousActiveElementRef = useRef(null);
     const onCloseRef = useRef(onClose);
@@ -52,6 +53,10 @@ export const NativeChatDrawer = ({
     const activePartySummary = shipmentParties?.[currentPartyRole] || pendingDraftConversation?.party || null;
     const headerDisplayName = activePartySummary?.name || activeConversation?.contact?.name || displayName;
     const headerPhone = activePartySummary?.phone || activePartySummary?.phoneMasked || activeConversation?.contact?.phone || effectivePhone;
+
+    useEffect(() => {
+        setLegacyViewMode('legacy');
+    }, [pendingDraftConversation?.legacyConversationId, currentPartyRole, effectiveTrackingNumber]);
 
     // Auto-bind / select conversation when drawer opens
     const initDrawerConversation = useCallback(async () => {
@@ -385,6 +390,8 @@ export const NativeChatDrawer = ({
                     ) : activeTab === 'chat' ? (
                         (() => {
                             const isLazyDraft = Boolean(pendingDraftConversation && !activeConversation);
+                            const hasLegacyInbox = Boolean(isLazyDraft && pendingDraftConversation?.legacyConversationId);
+                            const showingLegacyHistory = hasLegacyInbox && legacyViewMode === 'legacy';
                             const composerConversation = activeConversation || (isLazyDraft ? {
                                 id: null,
                                 isDraft: true,
@@ -414,18 +421,28 @@ export const NativeChatDrawer = ({
                                         data-testid="native-chat-drawer-thread"
                                         className="flex-1 overflow-y-auto flex flex-col"
                                     >
-                                        {isLazyDraft && pendingDraftConversation?.legacyConversationId ? (
+                                        {showingLegacyHistory ? (
                                             <>
                                                 <div
                                                     data-testid="legacy-inbox-banner"
-                                                    className="px-4 py-2 bg-amber-50 dark:bg-amber-950/40 border-b border-amber-200 dark:border-amber-800/60 text-amber-900 dark:text-amber-200 text-xs font-semibold flex items-center gap-2 shrink-0"
+                                                    className="px-4 py-2 bg-amber-50 dark:bg-amber-950/40 border-b border-amber-200 dark:border-amber-800/60 text-amber-900 dark:text-amber-200 text-xs font-semibold flex items-center justify-between gap-2 flex-wrap shrink-0"
                                                 >
-                                                    <span className="material-symbols-outlined text-sm shrink-0">history</span>
-                                                    <span>
-                                                        {isRTL
-                                                            ? `سجل أرشيفي من Inbox #1 (#${pendingDraftConversation.legacyConversationId}، للقراءة فقط). أرسل قالب ميتا معتمداً أدناه لبدء محادثة جديدة على Inbox #2 النشط.`
-                                                            : `Archived Inbox #1 history (#${pendingDraftConversation.legacyConversationId}, read-only). Send an approved Meta template below to start a new thread on active Inbox #2.`}
-                                                    </span>
+                                                    <div className="flex items-center gap-2 min-w-0">
+                                                        <span className="material-symbols-outlined text-sm shrink-0">history</span>
+                                                        <span>
+                                                            {isRTL
+                                                                ? `سجل أرشيفي من Inbox #1 (#${pendingDraftConversation.legacyConversationId}، للقراءة فقط).`
+                                                                : `Archived Inbox #1 history (#${pendingDraftConversation.legacyConversationId}, read-only).`}
+                                                        </span>
+                                                    </div>
+                                                    <button
+                                                        type="button"
+                                                        data-testid="switch-to-active-inbox-btn"
+                                                        onClick={() => setLegacyViewMode('active')}
+                                                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-primary text-white hover:bg-primary/90 text-[11px] font-bold transition-colors cursor-pointer shrink-0"
+                                                    >
+                                                        <span>{isRTL ? 'التبديل إلى صندوق الوارد النشط #2' : 'Switch to Active Inbox #2'}</span>
+                                                    </button>
                                                 </div>
                                                 <MessageThread
                                                     conversation={pendingDraftConversation.legacyConversation || {
@@ -436,40 +453,85 @@ export const NativeChatDrawer = ({
                                                 />
                                             </>
                                         ) : isLazyDraft ? (
-                                            <div
-                                                data-testid="lazy-empty-thread-state"
-                                                className="flex-1 flex flex-col items-center justify-center p-8 text-center text-slate-500 dark:text-slate-400"
-                                            >
-                                                <div className="w-14 h-14 rounded-2xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/60 flex items-center justify-center mb-3 text-amber-600 dark:text-amber-400">
-                                                    <span className="material-symbols-outlined text-2xl">add_comment</span>
+                                            <>
+                                                {hasLegacyInbox && (
+                                                    <div className="px-4 py-1.5 bg-slate-50 dark:bg-slate-800/60 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2 shrink-0">
+                                                        <span className="text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                                                            {isRTL ? 'بدء محادثة جديدة على Inbox #2' : 'New conversation on Active Inbox #2'}
+                                                        </span>
+                                                        <button
+                                                            type="button"
+                                                            data-testid="view-legacy-inbox-btn"
+                                                            onClick={() => setLegacyViewMode('legacy')}
+                                                            className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-200 hover:bg-amber-100 dark:hover:bg-amber-900/50 text-[11px] font-bold transition-colors cursor-pointer"
+                                                        >
+                                                            <span className="material-symbols-outlined text-xs">history</span>
+                                                            <span>
+                                                                {isRTL
+                                                                    ? `عرض أرشيف صندوق الوارد #1 (#${pendingDraftConversation.legacyConversationId})`
+                                                                    : `View Archived Inbox #1 (#${pendingDraftConversation.legacyConversationId})`}
+                                                            </span>
+                                                        </button>
+                                                    </div>
+                                                )}
+                                                <div
+                                                    data-testid="lazy-empty-thread-state"
+                                                    className="flex-1 flex flex-col items-center justify-center p-8 text-center text-slate-500 dark:text-slate-400"
+                                                >
+                                                    <div className="w-14 h-14 rounded-2xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/60 flex items-center justify-center mb-3 text-amber-600 dark:text-amber-400">
+                                                        <span className="material-symbols-outlined text-2xl">add_comment</span>
+                                                    </div>
+                                                    <h3 className="font-bold text-sm text-slate-900 dark:text-white">
+                                                        {isRTL
+                                                            ? `بدء محادثة جديدة مع ${pendingDraftConversation.partyRole === 'sender' ? 'المرسل' : 'المستلم'}`
+                                                            : `Start conversation with ${pendingDraftConversation.partyRole === 'sender' ? 'Shipper' : 'Receiver'}`}
+                                                    </h3>
+                                                    <p className="text-xs text-slate-500 dark:text-slate-400 max-w-sm mt-1">
+                                                        {isRTL
+                                                            ? 'لا توجد محادثة سابقة لهذا الطرف بعد. أرسل قالب ميتا معتمداً أو احفظ ملاحظة داخلية لإنشاء المحادثة.'
+                                                            : 'No Inbox thread exists yet for this party. Send an approved Meta template or save an internal note to create and link the thread.'}
+                                                    </p>
                                                 </div>
-                                                <h3 className="font-bold text-sm text-slate-900 dark:text-white">
-                                                    {isRTL
-                                                        ? `بدء محادثة جديدة مع ${pendingDraftConversation.partyRole === 'sender' ? 'المرسل' : 'المستلم'}`
-                                                        : `Start conversation with ${pendingDraftConversation.partyRole === 'sender' ? 'Shipper' : 'Receiver'}`}
-                                                </h3>
-                                                <p className="text-xs text-slate-500 dark:text-slate-400 max-w-sm mt-1">
-                                                    {isRTL
-                                                        ? 'لا توجد محادثة سابقة لهذا الطرف بعد. أرسل قالب ميتا معتمداً أو احفظ ملاحظة داخلية لإنشاء المحادثة.'
-                                                        : 'No Inbox thread exists yet for this party. Send an approved Meta template or save an internal note to create and link the thread.'}
-                                                </p>
-                                            </div>
+                                            </>
                                         ) : (
                                             <MessageThread conversation={composerConversation} />
                                         )}
                                     </div>
 
-                                    {/* Reply Composer */}
+                                    {/* Reply Composer or Disabled Legacy Footer */}
                                     <div
                                         data-testid="native-chat-drawer-composer"
                                         className="border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shrink-0"
                                     >
-                                        <ReplyComposer
-                                            conversation={composerConversation}
-                                            shipment={shipment || activeConversation?.activeShipment || { trackingNumber: effectiveTrackingNumber }}
-                                            draftText={draftText}
-                                            onDraftChange={setDraftText}
-                                        />
+                                        {showingLegacyHistory ? (
+                                            <div
+                                                data-testid="legacy-composer-disabled"
+                                                className="px-4 py-3 bg-slate-50 dark:bg-slate-800/60 flex items-center justify-between gap-3 flex-wrap"
+                                            >
+                                                <div className="flex items-center gap-2 text-xs font-semibold text-slate-600 dark:text-slate-300">
+                                                    <span className="material-symbols-outlined text-base text-amber-600 dark:text-amber-400">lock</span>
+                                                    <span>
+                                                        {isRTL
+                                                            ? 'المحادثة معطلة على أرشيف Inbox #1. انتقل إلى Inbox #2 النشط لإرسال قالب.'
+                                                            : 'Chat is disabled on archived Inbox #1. Switch to active Inbox #2 to send a template.'}
+                                                    </span>
+                                                </div>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => setLegacyViewMode('active')}
+                                                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-primary text-white hover:bg-primary/90 text-xs font-bold transition-colors cursor-pointer shrink-0"
+                                                >
+                                                    <span>{isRTL ? 'التبديل إلى صندوق الوارد النشط #2' : 'Switch to Active Inbox #2'}</span>
+                                                </button>
+                                            </div>
+                                        ) : (
+                                            <ReplyComposer
+                                                conversation={composerConversation}
+                                                shipment={shipment || activeConversation?.activeShipment || { trackingNumber: effectiveTrackingNumber }}
+                                                draftText={draftText}
+                                                onDraftChange={setDraftText}
+                                            />
+                                        )}
                                     </div>
                                 </div>
                             );

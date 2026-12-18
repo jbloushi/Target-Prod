@@ -421,10 +421,21 @@ describe('NativeChatDrawer Party Switcher, Lazy Empty State & Hardening', () => 
         expect(screen.getByTestId('legacy-inbox-banner')).toHaveTextContent('#651');
         expect(screen.getByTestId('party-tab-receiver')).toHaveTextContent('#651 (Inbox 1)');
         expect(screen.queryByTestId('lazy-empty-thread-state')).toBeNull();
+        expect(screen.getByTestId('legacy-composer-disabled')).toBeInTheDocument();
+        expect(screen.queryByTestId('reply-composer-pane')).toBeNull();
         expect(screen.getByTestId('native-chat-drawer-external-chatwoot-btn').getAttribute('href')).toContain('/accounts/42/conversations/651');
 
         await waitFor(() => {
             expect(screen.getByText('Archived message from Inbox 1')).toBeInTheDocument();
+        });
+
+        // Switch to Active Inbox #2 to enable ReplyComposer and start a new Inbox 2 thread
+        fireEvent.click(screen.getByTestId('switch-to-active-inbox-btn'));
+
+        await waitFor(() => {
+            expect(screen.getByTestId('lazy-empty-thread-state')).toBeInTheDocument();
+            expect(screen.getByTestId('view-legacy-inbox-btn')).toBeInTheDocument();
+            expect(screen.getByTestId('reply-composer-pane')).toBeInTheDocument();
         });
 
         expect(screen.getByTestId('composer-mode-free')).toBeDisabled();
@@ -443,6 +454,7 @@ describe('NativeChatDrawer Party Switcher, Lazy Empty State & Hardening', () => 
 
         await waitFor(() => {
             expect(screen.queryByTestId('legacy-inbox-banner')).toBeNull();
+            expect(screen.queryByTestId('lazy-empty-thread-state')).toBeNull();
             expect(screen.getByTestId('party-tab-receiver')).toHaveTextContent('#888');
         });
     });
