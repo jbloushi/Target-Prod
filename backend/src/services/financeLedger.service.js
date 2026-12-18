@@ -1163,6 +1163,22 @@ const getProfitabilityReport = async ({
             { trackingNumber: { contains: q } },
             { dhlTrackingNumber: { contains: q } },
             { carrierShipmentId: { contains: q } },
+            { phenixSourceKey: { contains: q } },
+            { documents: { path: '$.invoiceNumber', string_contains: q } },
+            { documents: { path: '$.phenixBillId', string_contains: q } },
+            { documents: { path: '$.phenixReceiptNo', string_contains: q } },
+            { documents: { path: '$.commercialInvoiceNumber', string_contains: q } },
+            { documents: { path: '$.customsInvoiceNumber', string_contains: q } },
+            { documents: { path: '$.customsInvoice.invoiceNumber', string_contains: q } },
+            { documents: { path: '$.customsInvoice.invoiceNum', string_contains: q } },
+            {
+                invoiceLines: {
+                    some: {
+                        isActive: true,
+                        invoice: { invoiceNumber: { contains: q } }
+                    }
+                }
+            },
             { organization: { name: { contains: q } } },
             { user: { name: { contains: q } } }
         ];
@@ -1190,6 +1206,18 @@ const getProfitabilityReport = async ({
                 markupAmount: true,
                 currency: true,
                 pricingSnapshot: true,
+                phenixSourceKey: true,
+                documents: true,
+                invoiceLines: {
+                    where: {
+                        isActive: true,
+                        invoice: { status: { not: 'void' } }
+                    },
+                    select: {
+                        invoice: { select: { invoiceNumber: true } }
+                    },
+                    take: 1
+                },
                 paid: true,
                 totalPaid: true,
                 remainingBalance: true,
@@ -1290,10 +1318,21 @@ const getProfitabilityReport = async ({
         const sellingPrice = toApiAmount(rev);
         const effectiveCost = effectiveCostDec != null ? toApiAmount(effectiveCostDec) : null;
         const grossMargin = grossMarginDec != null ? toApiAmount(grossMarginDec) : null;
+        const activeInvoiceNumber = s.invoiceLines?.[0]?.invoice?.invoiceNumber || null;
+        const docs = s.documents && typeof s.documents === 'object' ? s.documents : {};
+        const docInvoiceNumber = docs.invoiceNumber
+            || docs.phenixReceiptNo
+            || docs.phenixBillId
+            || docs.customsInvoice?.invoiceNumber
+            || docs.customsInvoice?.invoiceNum
+            || docs.commercialInvoiceNumber
+            || docs.customsInvoiceNumber
+            || null;
 
         return {
             id: s.id,
             trackingNumber: s.trackingNumber,
+            invoiceNumber: activeInvoiceNumber || docInvoiceNumber || null,
             carrierCode: s.carrierCode,
             serviceCode: s.serviceCode,
             status: s.status,
@@ -1850,6 +1889,123 @@ const settleMerchantCod = async ({
     return externalTx ? await execute(externalTx) : await prisma.$transaction(execute);
 };
 
+/**
+ * Lists OrganizationLedger entries with optional dateRange and server-side search
+ * across reference, description, organization name, linked Invoice.invoiceNumber, and Shipment invoice/Phenix fields.
+ */
+const getLedger = async ({ organizationId, dateRange, search, page = 1, limit = 20 } = {}) => {
+    const parsedLimit = Math.min(Math.max(parseInt(limit, 10) || 20, 1), 1000);
+    const parsedPage = Math.max(parseInt(page, 10) || 1, 1);
+    const skip = (parsedPage - 1) * parsedLimit;
+
+    const where = organizationId !== undefined ? { organizationId } : {};
+    if (dateRange) {
+        where.createdAt = dateRange;
+    }
+
+    const q = String(search || '').trim();
+    if (q) {
+        const orgScope = organizationId !== undefined ? { organizationId } : {};
+        const [matchedInvoices, matchedShipments] = await Promise.all([
+            prisma.invoice.findMany({
+                where: {
+                    ...orgScope,
+                    invoiceNumber: { contains: q }
+                },
+                select: {
+                    id: true,
+                    lines: {
+                        where: { isActive: true },
+                        select: { ledgerEntryId: true, shipmentId: true }
+                    }
+                },
+                take: 50
+            }),
+            prisma.shipment.findMany({
+                where: {
+                    ...orgScope,
+                    OR: [
+                        { trackingNumber: { contains: q } },
+                        { phenixSourceKey: { contains: q } },
+                        { documents: { path: '$.invoiceNumber', string_contains: q } },
+                        { documents: { path: '$.phenixBillId', string_contains: q } },
+                        { documents: { path: '$.phenixReceiptNo', string_contains: q } },
+                        { documents: { path: '$.commercialInvoiceNumber', string_contains: q } },
+                        { documents: { path: '$.customsInvoiceNumber', string_contains: q } },
+                        { documents: { path: '$.customsInvoice.invoiceNumber', string_contains: q } },
+                        { documents: { path: '$.customsInvoice.invoiceNum', string_contains: q } }
+                    ]
+                },
+                select: { id: true },
+                take: 50
+            })
+        ]);
+
+        const matchedLedgerIds = [];
+        const matchedSourceIds = [];
+        for (const inv of matchedInvoices || []) {
+            if (inv.id) matchedSourceIds.push(inv.id);
+            for (const line of inv.lines || []) {
+                if (line.ledgerEntryId) matchedLedgerIds.push(line.ledgerEntryId);
+                if (line.shipmentId) matchedSourceIds.push(line.shipmentId);
+            }
+        }
+        for (const shp of matchedShipments || []) {
+            if (shp.id) matchedSourceIds.push(shp.id);
+        }
+
+        const orClauses = [
+            { reference: { contains: q } },
+            { description: { contains: q } },
+            { category: { contains: q } },
+            { organization: { name: { contains: q } } },
+            { metadata: { path: '$.invoiceNumber', string_contains: q } }
+        ];
+        if (matchedLedgerIds.length > 0) {
+            orClauses.push({ id: { in: Array.from(new Set(matchedLedgerIds)) } });
+        }
+        if (matchedSourceIds.length > 0) {
+            orClauses.push({ sourceId: { in: Array.from(new Set(matchedSourceIds)) } });
+        }
+        where.OR = orClauses;
+    }
+
+    const organization = (organizationId && organizationId !== null)
+        ? await prisma.organization.findUnique({ where: { id: organizationId }, select: { currency: true } })
+        : null;
+    const fallbackCurrency = normalizeCurrencyCode(organization?.currency);
+
+    const [transactions, total] = await Promise.all([
+        prisma.organizationLedger.findMany({
+            where,
+            include: {
+                organization: {
+                    select: { id: true, name: true, currency: true }
+                }
+            },
+            orderBy: { createdAt: 'desc' },
+            skip,
+            take: parsedLimit
+        }),
+        prisma.organizationLedger.count({ where })
+    ]);
+
+    const data = transactions.map(entry => ({
+        ...entry,
+        currency: normalizeCurrencyCode(entry.currency || entry.metadata?.currency || fallbackCurrency)
+    }));
+
+    return {
+        data,
+        pagination: {
+            total,
+            page: parsedPage,
+            limit: parsedLimit,
+            pages: Math.ceil(total / parsedLimit)
+        }
+    };
+};
+
 module.exports = {
     normalizeAmount,
     normalizeCurrencyCode,
@@ -1858,6 +2014,7 @@ module.exports = {
     getOrganizationBalancesByCurrency,
     createLedgerEntry,
     recordCarrierPayable,
+    getLedger,
     getProfitabilityReport,
     getDriverCashClearing,
     remitDriverCodCash,

@@ -18,7 +18,19 @@ describe('finance controller', () => {
         allocatePayment: jest.fn(),
         settleMerchantCod: jest.fn(),
         requestDriverCodRemittance: jest.fn(),
-        confirmDriverCodRemittance: jest.fn()
+        confirmDriverCodRemittance: jest.fn(),
+        getLedger: jest.fn(),
+        getProfitabilityReport: jest.fn()
+    };
+    const financeInvoiceService = {
+        listInvoices: jest.fn()
+    };
+    const accountsPayableService = {
+        listBills: jest.fn()
+    };
+    const generalLedgerService = {
+        listJournalEntries: jest.fn(),
+        postPaymentReceiptEntry: jest.fn()
     };
 
     beforeEach(() => {
@@ -26,6 +38,9 @@ describe('finance controller', () => {
         jest.clearAllMocks();
         jest.doMock('../src/config/database', () => ({ prisma }));
         jest.doMock('../src/services/financeLedger.service', () => financeLedgerService);
+        jest.doMock('../src/services/financeInvoice.service', () => financeInvoiceService);
+        jest.doMock('../src/services/accountsPayable.service', () => accountsPayableService);
+        jest.doMock('../src/services/generalLedger.service', () => generalLedgerService);
         prisma.$transaction.mockImplementation(async (callback) => callback(tx));
     });
 
@@ -241,6 +256,122 @@ describe('finance controller', () => {
         it('exports initiateDriverCodHandover as alias of requestDriverCodRemittance', () => {
             const controller = require('../src/controllers/finance.controller');
             expect(controller.initiateDriverCodHandover).toBe(controller.requestDriverCodRemittance);
+        });
+    });
+
+    describe('server-side invoice & Phenix search forwarding', () => {
+        it('forwards search to financeInvoiceService.listInvoices', async () => {
+            const controller = require('../src/controllers/finance.controller');
+            const req = {
+                params: { orgId: 'all' },
+                query: { status: 'issued', search: 'INV-PH-9001', page: '2', limit: '10' },
+                user: { id: 'admin-1', role: 'admin' }
+            };
+            const res = createMockRes();
+            financeInvoiceService.listInvoices.mockResolvedValue({ data: [], pagination: { total: 0, page: 2, limit: 10, pages: 0 } });
+
+            await controller.listOrganizationInvoices(req, res);
+
+            expect(financeInvoiceService.listInvoices).toHaveBeenCalledWith({
+                organizationId: 'all',
+                status: 'issued',
+                search: 'INV-PH-9001',
+                page: '2',
+                limit: '10'
+            });
+            expect(res.status).toHaveBeenCalledWith(200);
+        });
+
+        it('forwards search to financeLedgerService.getLedger', async () => {
+            const controller = require('../src/controllers/finance.controller');
+            const req = {
+                query: { orgId: 'org-1', search: 'PHX-BILL-42', page: '1', limit: '50' },
+                user: { id: 'accounting-1', role: 'accounting' }
+            };
+            const res = createMockRes();
+            financeLedgerService.getLedger.mockResolvedValue({ data: [], pagination: { total: 0, page: 1, limit: 50, pages: 0 } });
+
+            await controller.getLedger(req, res);
+
+            expect(financeLedgerService.getLedger).toHaveBeenCalledWith(expect.objectContaining({
+                organizationId: 'org-1',
+                search: 'PHX-BILL-42',
+                page: '1',
+                limit: '50'
+            }));
+            expect(res.status).toHaveBeenCalledWith(200);
+        });
+
+        it('forwards search, period, and costStatus to financeLedgerService.getProfitabilityReport', async () => {
+            const controller = require('../src/controllers/finance.controller');
+            const req = {
+                query: {
+                    orgId: 'org-1',
+                    period: 'this_month',
+                    costStatus: 'RECONCILED',
+                    search: 'INV-PH-77',
+                    carrierCode: 'DHL',
+                    page: '1',
+                    limit: '25'
+                },
+                user: { id: 'accounting-1', role: 'accounting' }
+            };
+            const res = createMockRes();
+            financeLedgerService.getProfitabilityReport.mockResolvedValue({ items: [], summary: {} });
+
+            await controller.getProfitabilityReport(req, res);
+
+            expect(financeLedgerService.getProfitabilityReport).toHaveBeenCalledWith({
+                organizationId: 'org-1',
+                startDate: undefined,
+                endDate: undefined,
+                period: 'this_month',
+                search: 'INV-PH-77',
+                carrierCode: 'DHL',
+                costStatus: 'RECONCILED',
+                page: '1',
+                limit: '25'
+            });
+            expect(res.status).toHaveBeenCalledWith(200);
+        });
+
+        it('forwards search to accountsPayableService.listBills', async () => {
+            const controller = require('../src/controllers/finance.controller');
+            const req = {
+                query: { status: 'OPEN', search: 'BILL-2026-01', page: '1', limit: '20' },
+                user: { id: 'accounting-1', role: 'accounting' }
+            };
+            const res = createMockRes();
+            accountsPayableService.listBills.mockResolvedValue({ bills: [], pagination: { total: 0, page: 1, limit: 20, pages: 0 } });
+
+            await controller.listBills(req, res);
+
+            expect(accountsPayableService.listBills).toHaveBeenCalledWith(expect.objectContaining({
+                status: 'OPEN',
+                search: 'BILL-2026-01',
+                page: 1,
+                limit: 20
+            }));
+            expect(res.status).toHaveBeenCalledWith(200);
+        });
+
+        it('forwards search to generalLedgerService.listJournalEntries', async () => {
+            const controller = require('../src/controllers/finance.controller');
+            const req = {
+                query: { search: 'JE-2026-009', page: '1', limit: '50' },
+                user: { id: 'accounting-1', role: 'accounting' }
+            };
+            const res = createMockRes();
+            generalLedgerService.listJournalEntries.mockResolvedValue({ items: [], pagination: { total: 0, page: 1, limit: 50, pages: 0 } });
+
+            await controller.listJournalEntries(req, res);
+
+            expect(generalLedgerService.listJournalEntries).toHaveBeenCalledWith(expect.objectContaining({
+                search: 'JE-2026-009',
+                page: 1,
+                limit: 50
+            }));
+            expect(res.status).toHaveBeenCalledWith(200);
         });
     });
 });

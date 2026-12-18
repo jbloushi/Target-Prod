@@ -80,6 +80,7 @@ exports.listOrganizationInvoices = async (req, res) => {
         const result = await financeInvoiceService.listInvoices({
             organizationId,
             status: req.query.status,
+            search: req.query.search,
             page: req.query.page,
             limit: req.query.limit
         });
@@ -361,7 +362,7 @@ function resolveDateRange({ startDate, endDate, from, to, period, fromDate, toDa
 
 exports.getLedger = async (req, res) => {
     try {
-        const { page = 1, limit = 20, orgId, period, startDate, endDate, fromDate, toDate, from, to } = req.query;
+        const { page = 1, limit = 20, orgId, period, startDate, endDate, fromDate, toDate, from, to, search } = req.query;
         let organizationId = undefined;
 
         if (isOrgRole(req.user.role)) {
@@ -376,51 +377,18 @@ exports.getLedger = async (req, res) => {
             else organizationId = orgId;
         }
 
-        const parsedLimit = Math.min(Math.max(parseInt(limit) || 20, 1), 1000);
-        const parsedPage = Math.max(parseInt(page) || 1, 1);
-        const skip = (parsedPage - 1) * parsedLimit;
-
-        const where = organizationId !== undefined ? { organizationId } : {};
-
         const dateRange = resolveDateRange({ startDate, endDate, from, to, period, fromDate, toDate });
-        if (dateRange) {
-            where.createdAt = dateRange;
-        }
-
-        const organization = (organizationId && organizationId !== null)
-            ? await prisma.organization.findUnique({ where: { id: organizationId }, select: { currency: true } })
-            : null;
-        const fallbackCurrency = normalizeCurrencyCode(organization?.currency);
-
-        const [transactions, total] = await Promise.all([
-            prisma.organizationLedger.findMany({
-                where,
-                include: {
-                    organization: {
-                        select: { id: true, name: true, currency: true }
-                    }
-                },
-                orderBy: { createdAt: 'desc' },
-                skip,
-                take: parsedLimit
-            }),
-            prisma.organizationLedger.count({ where })
-        ]);
-
-        const data = transactions.map(entry => ({
-            ...entry,
-            currency: currencyFromLedgerEntry(entry, fallbackCurrency)
-        }));
+        const result = await financeLedgerService.getLedger({
+            organizationId,
+            dateRange,
+            search,
+            page,
+            limit
+        });
 
         res.status(200).json({
             success: true,
-            data,
-            pagination: {
-                total,
-                page: parsedPage,
-                limit: parsedLimit,
-                pages: Math.ceil(total / parsedLimit)
-            }
+            ...result
         });
     } catch (error) {
         logger.error('Error getting ledger:', error);
@@ -800,7 +768,7 @@ exports.reverseAllocation = async (req, res) => {
  */
 exports.getProfitabilityReport = async (req, res) => {
     try {
-        const { orgId, startDate, endDate, carrierCode, page, limit } = req.query;
+        const { orgId, startDate, endDate, period, search, carrierCode, costStatus, page, limit } = req.query;
         let organizationId = null;
 
         if (isOrgRole(req.user.role)) {
@@ -815,7 +783,10 @@ exports.getProfitabilityReport = async (req, res) => {
             organizationId,
             startDate,
             endDate,
+            period,
+            search,
             carrierCode,
+            costStatus,
             page,
             limit
         });
@@ -1905,14 +1876,15 @@ exports.createAccount = async (req, res) => {
 
 exports.listJournalEntries = async (req, res) => {
     try {
-        const { page = 1, limit = 20, sourceType, status, fromDate, toDate } = req.query;
+        const { page = 1, limit = 20, sourceType, status, fromDate, toDate, search } = req.query;
         const result = await generalLedgerService.listJournalEntries({
             page: Number(page),
             limit: Number(limit),
             sourceType,
             status,
             fromDate,
-            toDate
+            toDate,
+            search
         });
         res.status(200).json({ success: true, ...result });
     } catch (error) {
@@ -2060,12 +2032,13 @@ exports.createVendor = async (req, res) => {
 
 exports.listBills = async (req, res) => {
     try {
-        const { vendorId, status, fromDate, toDate, page = 1, limit = 20 } = req.query;
+        const { vendorId, status, fromDate, toDate, search, page = 1, limit = 20 } = req.query;
         const result = await accountsPayableService.listBills({
             vendorId,
             status,
             fromDate,
             toDate,
+            search,
             page: Number(page),
             limit: Number(limit)
         });

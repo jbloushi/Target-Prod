@@ -46,7 +46,7 @@ const createVendor = async (data) => {
 /**
  * Lists Accounts Payable bills with filters and pagination.
  */
-const listBills = async ({ vendorId, status, fromDate, toDate, page = 1, limit = 20 } = {}) => {
+const listBills = async ({ vendorId, status, fromDate, toDate, search, page = 1, limit = 20 } = {}) => {
   const where = {};
   if (vendorId) where.vendorId = vendorId;
   if (status) where.status = status;
@@ -54,6 +54,15 @@ const listBills = async ({ vendorId, status, fromDate, toDate, page = 1, limit =
     where.issueDate = {};
     if (fromDate) where.issueDate.gte = new Date(fromDate);
     if (toDate) where.issueDate.lte = new Date(toDate);
+  }
+  const q = String(search || '').trim();
+  if (q) {
+    where.OR = [
+      { billNumber: { contains: q } },
+      { notes: { contains: q } },
+      { vendor: { name: { contains: q } } },
+      { lines: { some: { trackingNumber: { contains: q } } } }
+    ];
   }
 
   const [items, total] = await Promise.all([
