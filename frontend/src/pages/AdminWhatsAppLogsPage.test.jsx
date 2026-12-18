@@ -437,4 +437,39 @@ describe('AdminWhatsAppLogsPage & V2 shared dashboard', () => {
             expect(mocks.sweepAlerts).toHaveBeenCalled();
         });
     });
+
+    it('renders resolved invoiceNumber badge under tracking # and searches by invoice # via updated placeholder', async () => {
+        mocks.getLogs.mockResolvedValueOnce({
+            success: true,
+            logs: [
+                {
+                    ...sampleLog,
+                    id: 'log-inv-1',
+                    trackingNumber: 'TRK-7701',
+                    invoiceNumber: 'INV-PH-47251'
+                }
+            ],
+            pagination: { page: 1, limit: 20, total: 1, pages: 1 }
+        });
+
+        render(
+            <MemoryRouter>
+                <AdminWhatsAppLogsV2Page />
+            </MemoryRouter>
+        );
+
+        await waitFor(() => {
+            expect(screen.getByTestId('log-invoice-log-inv-1')).toHaveTextContent('INV-PH-47251');
+        });
+        expect(screen.getByTestId('log-card-invoice-log-inv-1')).toHaveTextContent('INV-PH-47251');
+        expect(screen.getByTestId('log-phone-log-inv-1')).toHaveTextContent('****1234');
+
+        const searchInput = screen.getByPlaceholderText('Search tracking, invoice #, template, key...');
+        fireEvent.change(searchInput, { target: { value: 'INV-PH-47251' } });
+
+        await waitFor(() => {
+            expect(mocks.getLogs).toHaveBeenCalledWith(expect.objectContaining({ search: 'INV-PH-47251' }));
+            expect(mocks.getReportSummary).toHaveBeenCalledWith(expect.objectContaining({ search: 'INV-PH-47251' }));
+        });
+    });
 });

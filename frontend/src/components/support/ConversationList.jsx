@@ -39,11 +39,13 @@ export const ConversationList = ({ onSelectConversation, onRefresh }) => {
     };
 
     const handleLabelChange = (e) => {
-        setFilters(prev => ({ ...prev, label: e.target.value }));
+        const value = e.target.value;
+        setFilters(prev => ({ ...prev, label: value }));
     };
 
     const handleSearchChange = (e) => {
-        setFilters(prev => ({ ...prev, search: e.target.value }));
+        const value = e.target.value;
+        setFilters(prev => ({ ...prev, search: value }));
     };
 
     const handleUnreadToggle = () => {
@@ -148,7 +150,7 @@ export const ConversationList = ({ onSelectConversation, onRefresh }) => {
                         value={filters.search}
                         onChange={handleSearchChange}
                         aria-label={isRTL ? 'البحث في المحادثات' : 'Search conversations'}
-                        placeholder={isRTL ? 'بحث بالاسم، الهاتف، البوليصة...' : 'Search name, phone, AWB...'}
+                        placeholder={isRTL ? 'بحث بالاسم، الهاتف، البوليصة، الفاتورة...' : 'Search name, phone, AWB, invoice #...'}
                         className="w-full ps-8 pe-7 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/70 text-slate-900 dark:text-white placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-primary/30 focus:border-primary transition-colors"
                     />
                     {filters.search && (
@@ -333,11 +335,21 @@ export const ConversationList = ({ onSelectConversation, onRefresh }) => {
                                     </div>
 
                                     {/* Active Shipment Chip if present */}
-                                    {conv.activeShipment?.trackingNumber && (
+                                    {(conv.activeShipment?.trackingNumber || conv.activeShipment?.invoiceNumber) && (
                                         <div className="flex items-center gap-1 mt-1 flex-wrap">
-                                            <span className="inline-flex items-center px-1.5 py-0 rounded-full text-[11px] font-mono font-bold border border-primary/30 text-primary bg-primary/5">
-                                                {conv.activeShipment.trackingNumber}
-                                            </span>
+                                            {conv.activeShipment.trackingNumber && (
+                                                <span className="inline-flex items-center px-1.5 py-0 rounded-full text-[11px] font-mono font-bold border border-primary/30 text-primary bg-primary/5">
+                                                    {conv.activeShipment.trackingNumber}
+                                                </span>
+                                            )}
+                                            {conv.activeShipment.invoiceNumber && (
+                                                <span
+                                                    data-testid={`conversation-invoice-${conv.id}`}
+                                                    className="inline-flex items-center px-1.5 py-0 rounded-full text-[10px] font-mono font-semibold border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 bg-slate-100 dark:bg-slate-800"
+                                                >
+                                                    {conv.activeShipment.invoiceNumber}
+                                                </span>
+                                            )}
                                             {conv.activeShipment.status && (
                                                 <span className="inline-flex items-center px-1.5 py-0 rounded-full text-[10px] font-bold uppercase bg-sky-50 dark:bg-sky-950/50 text-sky-700 dark:text-sky-300 border border-sky-200 dark:border-sky-800/60">
                                                     {conv.activeShipment.status.replace(/_/g, ' ')}

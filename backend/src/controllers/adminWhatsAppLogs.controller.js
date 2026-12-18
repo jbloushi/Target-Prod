@@ -160,6 +160,7 @@ async function getNotificationLogs(req, res) {
                         select: {
                             id: true,
                             trackingNumber: true,
+                            phenixSourceKey: true,
                             carrierCode: true,
                             carrierShipmentId: true,
                             dhlTrackingNumber: true,
@@ -167,7 +168,19 @@ async function getNotificationLogs(req, res) {
                             origin: true,
                             destination: true,
                             documents: true,
-                            createdAt: true
+                            createdAt: true,
+                            invoiceLines: {
+                                where: { isActive: true },
+                                select: {
+                                    isActive: true,
+                                    invoice: {
+                                        select: {
+                                            invoiceNumber: true,
+                                            status: true
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 },
@@ -279,9 +292,23 @@ async function getNotificationLogById(req, res) {
                     select: {
                         id: true,
                         trackingNumber: true,
+                        phenixSourceKey: true,
                         carrierCode: true,
                         status: true,
-                        createdAt: true
+                        documents: true,
+                        createdAt: true,
+                        invoiceLines: {
+                            where: { isActive: true },
+                            select: {
+                                isActive: true,
+                                invoice: {
+                                    select: {
+                                        invoiceNumber: true,
+                                        status: true
+                                    }
+                                }
+                            }
+                        }
                     }
                 },
                 policyDecisions: { orderBy: { createdAt: 'desc' } },

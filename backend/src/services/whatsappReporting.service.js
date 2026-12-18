@@ -123,6 +123,256 @@ function getStatusFilterClause(status) {
     return { status: String(status).trim() };
 }
 
+function stripPhenixInvoicePrefix(raw) {
+    if (!raw) return '';
+    return String(raw)
+        .trim()
+        .replace(/^(?:INV-PH-|PH-|BILL\s*#?\s*|RECEIPT\s*#?\s*)/i, '')
+        .trim();
+}
+
+function isRedactedValue(val) {
+    if (val === null || val === undefined) return true;
+    const str = String(val).trim();
+    if (!str) return true;
+    return /^\[REDACTED(?:_OTP|_BUFFER)?\]$/i.test(str) || str.includes('[REDACTED');
+}
+
+function formatPhenixInvoiceToken(val) {
+    const clean = String(val || '').trim();
+    if (!clean) return null;
+    if (/^(?:INV-|Bill\s*#|Receipt\s*#)/i.test(clean)) return clean;
+    return `INV-PH-${clean}`;
+}
+
+/**
+ * Resolve canonical display invoice / Phenix invoice number from a Shipment record.
+ *
+ * @param {Object|null|undefined} shipment
+ * @returns {string|null}
+ */
+function resolveShipmentInvoiceNumber(shipment) {
+    if (!shipment || typeof shipment !== 'object') return null;
+
+    if (typeof shipment.invoiceNumber === 'string' && shipment.invoiceNumber.trim() && !isRedactedValue(shipment.invoiceNumber)) {
+        return shipment.invoiceNumber.trim();
+    }
+
+    if (Array.isArray(shipment.invoiceLines) && shipment.invoiceLines.length > 0) {
+        const activeNonVoid = shipment.invoiceLines.find(
+            (line) => line && line.isActive !== false && line.invoice?.status !== 'void' && line.invoice?.invoiceNumber
+        );
+        if (activeNonVoid?.invoice?.invoiceNumber) {
+            return String(activeNonVoid.invoice.invoiceNumber).trim();
+        }
+        const anyLine = shipment.invoiceLines.find((line) => line?.invoice?.invoiceNumber);
+        if (anyLine?.invoice?.invoiceNumber) {
+            return String(anyLine.invoice.invoiceNumber).trim();
+        }
+    }
+
+    const docs = shipment.documents && typeof shipment.documents === 'object' && !Array.isArray(shipment.documents)
+        ? shipment.documents
+        : null;
+
+    if (docs) {
+        const docCandidates = [
+            docs.invoiceNumber,
+            docs.commercialInvoiceNumber,
+            docs.customsInvoiceNumber,
+            docs.customsInvoice?.invoiceNumber,
+            docs.customsInvoice?.invoiceNum
+        ];
+        for (const cand of docCandidates) {
+            if (cand !== null && cand !== undefined && String(cand).trim() && !isRedactedValue(cand)) {
+                return String(cand).trim();
+            }
+        }
+
+        if (docs.phenixReceiptNo && String(docs.phenixReceiptNo).trim()) {
+            return formatPhenixInvoiceToken(docs.phenixReceiptNo);
+        }
+        if (docs.phenixBillId && String(docs.phenixBillId).trim()) {
+            return formatPhenixInvoiceToken(docs.phenixBillId);
+        }
+    }
+
+    if (shipment.phenixSourceKey && String(shipment.phenixSourceKey).trim()) {
+        return String(shipment.phenixSourceKey).trim();
+    }
+
+    return null;
+}
+
+const OTP_LOG_EVENT_TYPES = new Set([
+    'auth_otp',
+    'auth_otp_login',
+    'receiver_location_otp',
+    'login_otp'
+]);
+
+function redactLogPayloadWithContext(log, payload) {
+    if (payload === undefined || payload === null) return null;
+    if (!log || typeof log !== 'object') return redactOtpPayload(payload);
+    const wrapped = redactOtpPayload({
+        messageCategory: log.messageCategory || null,
+        eventType: log.eventType || null,
+        templateName: log.templateName || null,
+        __payload: payload
+    });
+    return wrapped ? wrapped.__payload : null;
+}
+
+/**
+ * Resolve canonical display invoice / Phenix invoice number for a ShipmentNotificationLog row.
+ * Runs payload extraction strictly over OTP/secret-redacted payload data.
+ *
+ * @param {Object|null|undefined} log
+ * @returns {string|null}
+ */
+function resolveLogInvoiceNumber(log) {
+    if (!log || typeof log !== 'object') return null;
+
+    const fromShipment = resolveShipmentInvoiceNumber(log.shipment);
+    if (fromShipment) return fromShipment;
+
+    if (typeof log.invoiceNumber === 'string' && log.invoiceNumber.trim() && !isRedactedValue(log.invoiceNumber)) {
+        return log.invoiceNumber.trim();
+    }
+
+    const categoryUpper = String(log.messageCategory || '').toUpperCase();
+    const eventLower = String(log.eventType || '').toLowerCase();
+    const templateLower = String(log.templateName || '').toLowerCase();
+    if (categoryUpper === 'AUTH_OTP' || OTP_LOG_EVENT_TYPES.has(eventLower) || templateLower === 'otptargetlogin') {
+        return null;
+    }
+
+    if (!log.payloadJson) return null;
+    const safePayload = redactLogPayloadWithContext(log, log.payloadJson);
+    if (!safePayload || typeof safePayload !== 'object' || Array.isArray(safePayload)) {
+        return null;
+    }
+
+    const directCandidates = [
+        safePayload.invoiceNumber,
+        safePayload.invoice_number,
+        safePayload.variables?.invoiceNumber
+    ];
+    for (const cand of directCandidates) {
+        if (cand !== null && cand !== undefined && String(cand).trim() && !isRedactedValue(cand)) {
+            return String(cand).trim();
+        }
+    }
+
+    const receiptCandidates = [
+        safePayload.phenixReceiptNo,
+        safePayload.receiptNo,
+        safePayload.variables?.receiptNo
+    ];
+    for (const cand of receiptCandidates) {
+        if (cand !== null && cand !== undefined && String(cand).trim() && !isRedactedValue(cand)) {
+            return formatPhenixInvoiceToken(cand);
+        }
+    }
+
+    const billCandidates = [
+        safePayload.phenixBillId,
+        safePayload.billId,
+        safePayload.variables?.billId,
+        Array.isArray(safePayload.rows) ? safePayload.rows[0]?.billId : null
+    ];
+    for (const cand of billCandidates) {
+        if (cand !== null && cand !== undefined) {
+            const clean = String(cand).trim();
+            if (clean && !isRedactedValue(clean) && clean !== log.trackingNumber && clean !== 'TRG-SHIPMENT') {
+                return formatPhenixInvoiceToken(clean);
+            }
+        }
+    }
+
+    const effectiveTemplate = templateLower || String(safePayload?.template_params?.name || '').toLowerCase();
+    if (['shipment_confirmation_2', 'shipment_tracking_quick', 'invoice_notification_v1', 'account_statement_v1'].includes(effectiveTemplate)) {
+        const paramZero = Array.isArray(safePayload.template_params?.parameters)
+            ? safePayload.template_params.parameters[0]
+            : safePayload.template_params?.processed_params?.body?.['1'];
+        if (paramZero !== null && paramZero !== undefined) {
+            const clean = String(paramZero).trim();
+            if (clean && !isRedactedValue(clean) && clean !== log.trackingNumber && clean !== 'TRG-SHIPMENT') {
+                return clean;
+            }
+        }
+    }
+
+    return null;
+}
+
+/**
+ * Build Prisma OR clauses matching invoice & Phenix identifiers across related Shipment and payloadJson.
+ *
+ * @param {string} rawQuery
+ * @returns {Array<Object>}
+ */
+function buildNotificationInvoiceOrClauses(rawQuery) {
+    const q = String(rawQuery || '').trim();
+    if (!q) return [];
+
+    const strippedPhenix = stripPhenixInvoicePrefix(q);
+    const hasStrippedPhenix = Boolean(strippedPhenix && strippedPhenix !== q);
+
+    const clauses = [
+        {
+            shipment: {
+                invoiceLines: {
+                    some: {
+                        isActive: true,
+                        invoice: {
+                            status: { not: 'void' },
+                            invoiceNumber: { contains: q }
+                        }
+                    }
+                }
+            }
+        },
+        { shipment: { phenixSourceKey: { contains: q } } },
+        { shipment: { documents: { path: '$.invoiceNumber', string_contains: q } } },
+        { shipment: { documents: { path: '$.commercialInvoiceNumber', string_contains: q } } },
+        { shipment: { documents: { path: '$.customsInvoiceNumber', string_contains: q } } },
+        { shipment: { documents: { path: '$.customsInvoice.invoiceNumber', string_contains: q } } },
+        { shipment: { documents: { path: '$.customsInvoice.invoiceNum', string_contains: q } } },
+        { shipment: { documents: { path: '$.phenixBillId', string_contains: q } } },
+        { shipment: { documents: { path: '$.phenixReceiptNo', string_contains: q } } },
+        { payloadJson: { path: '$.invoiceNumber', string_contains: q } },
+        { payloadJson: { path: '$.invoice_number', string_contains: q } },
+        { payloadJson: { path: '$.receiptNo', string_contains: q } },
+        { payloadJson: { path: '$.billId', string_contains: q } },
+        { payloadJson: { path: '$.phenixBillId', string_contains: q } },
+        { payloadJson: { path: '$.phenixReceiptNo', string_contains: q } },
+        { payloadJson: { path: '$.content', string_contains: q } },
+        { payloadJson: { path: '$.template_params.parameters[0]', string_contains: q } },
+        { payloadJson: { path: '$.variables.invoiceNumber', string_contains: q } },
+        { payloadJson: { path: '$.variables.receiptNo', string_contains: q } },
+        { payloadJson: { path: '$.variables.billId', string_contains: q } },
+        { payloadJson: { path: '$.rows[0].billId', string_contains: q } }
+    ];
+
+    if (hasStrippedPhenix) {
+        clauses.push(
+            { shipment: { phenixSourceKey: { contains: strippedPhenix } } },
+            { shipment: { documents: { path: '$.phenixBillId', string_contains: strippedPhenix } } },
+            { shipment: { documents: { path: '$.phenixReceiptNo', string_contains: strippedPhenix } } },
+            { payloadJson: { path: '$.phenixBillId', string_contains: strippedPhenix } },
+            { payloadJson: { path: '$.phenixReceiptNo', string_contains: strippedPhenix } },
+            { payloadJson: { path: '$.receiptNo', string_contains: strippedPhenix } },
+            { payloadJson: { path: '$.billId', string_contains: strippedPhenix } },
+            { payloadJson: { path: '$.content', string_contains: strippedPhenix } },
+            { payloadJson: { path: '$.template_params.parameters[0]', string_contains: strippedPhenix } },
+            { payloadJson: { path: '$.rows[0].billId', string_contains: strippedPhenix } }
+        );
+    }
+
+    return clauses;
+}
+
 /**
  * Build a unified Prisma `where` clause for WhatsApp notification logs, reports, and CSV exports.
  *
@@ -170,7 +420,8 @@ function buildNotificationSearchWhere(filters = {}) {
             OR: [
                 { trackingNumber: { contains: b } },
                 { notificationKey: { contains: b } },
-                { dedupeKey: { contains: b } }
+                { dedupeKey: { contains: b } },
+                ...buildNotificationInvoiceOrClauses(b)
             ]
         });
     }
@@ -285,7 +536,9 @@ function buildNotificationSearchWhere(filters = {}) {
                 { providerMessageId: { contains: q } },
                 { chatwootMessageId: { contains: q } },
                 { templateName: { contains: q } },
-                { notificationKey: { contains: q } }
+                { notificationKey: { contains: q } },
+                { dedupeKey: { contains: q } },
+                ...buildNotificationInvoiceOrClauses(q)
             ]
         });
     }
@@ -380,7 +633,7 @@ async function getReportSummary(filters = {}) {
 
 function extractRedactedPreview(log) {
     if (!log || !log.payloadJson) return null;
-    const redacted = redactOtpPayload(log.payloadJson);
+    const redacted = redactLogPayloadWithContext(log, log.payloadJson);
     if (typeof redacted === 'string') return redacted;
     if (typeof redacted !== 'object') return null;
 
@@ -408,11 +661,14 @@ function maskLogRecord(log) {
     if (!log) return null;
 
     const maskedPhone = maskPhone(log.recipientPhone);
+    const invoiceNumber = resolveLogInvoiceNumber(log);
+    const shipmentInvoiceNumber = log.shipment ? resolveShipmentInvoiceNumber(log.shipment) : null;
 
     return {
         id: log.id,
         shipmentId: log.shipmentId || null,
         trackingNumber: log.trackingNumber || null,
+        invoiceNumber,
         messageCategory: log.messageCategory || 'SHIPMENT_LIFECYCLE',
         eventType: log.eventType,
         recipientRole: log.recipientRole,
@@ -463,6 +719,7 @@ function maskLogRecord(log) {
             shipment: {
                 id: log.shipment.id,
                 trackingNumber: log.shipment.trackingNumber,
+                invoiceNumber: shipmentInvoiceNumber,
                 carrierCode: log.shipment.carrierCode || null,
                 status: log.shipment.status || null,
                 createdAt: log.shipment.createdAt || null
@@ -484,10 +741,10 @@ function formatLogDetail(log) {
     return {
         ...base,
         payloadJson: log.payloadJson !== undefined && log.payloadJson !== null
-            ? redactOtpPayload(log.payloadJson)
+            ? redactLogPayloadWithContext(log, log.payloadJson)
             : null,
         responseJson: log.responseJson !== undefined && log.responseJson !== null
-            ? redactOtpPayload(log.responseJson)
+            ? redactLogPayloadWithContext(log, log.responseJson)
             : null,
         ...(Array.isArray(log.dispatchAttempts) ? {
             dispatchAttempts: log.dispatchAttempts.map(a => ({
@@ -527,6 +784,7 @@ const CSV_COLUMNS = [
     'createdAt',
     'sentAt',
     'trackingNumber',
+    'invoiceNumber',
     'shipmentId',
     'messageCategory',
     'eventType',
@@ -567,6 +825,31 @@ async function exportMaskedCsv(filters = {}, auditContext = {}) {
 
     const logs = await prisma.shipmentNotificationLog.findMany({
         where,
+        include: {
+            shipment: {
+                select: {
+                    id: true,
+                    trackingNumber: true,
+                    phenixSourceKey: true,
+                    carrierCode: true,
+                    status: true,
+                    documents: true,
+                    createdAt: true,
+                    invoiceLines: {
+                        where: { isActive: true },
+                        select: {
+                            isActive: true,
+                            invoice: {
+                                select: {
+                                    invoiceNumber: true,
+                                    status: true
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
         orderBy: { createdAt: 'desc' },
         take: maxRows
     });
@@ -607,6 +890,8 @@ module.exports = {
     parseKuwaitDateBound,
     buildKuwaitDateRangeFilter,
     buildNotificationSearchWhere,
+    resolveShipmentInvoiceNumber,
+    resolveLogInvoiceNumber,
     getReportSummary,
     maskLogRecord,
     formatLogDetail,

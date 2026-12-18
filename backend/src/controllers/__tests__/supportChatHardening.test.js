@@ -591,4 +591,188 @@ describe('Support Chat & Canonical Party Conversation Hardening', () => {
             expect(res.body.data.conversationLinks[0].chatwootConversationId).toBe('210');
         });
     });
+
+    describe('4. Invoice & Phenix invoice search across getConversations, getLogisticsContext & findShipmentByTrackingOrAlias', () => {
+        it('findShipmentByTrackingOrAlias resolves exact AR invoice, Phenix bill/receipt/INV-PH-*, and customs invoice fallback', async () => {
+            const phenixShipment = {
+                ...sampleShipment,
+                id: 'shp-ph-47251',
+                trackingNumber: 'TRK-778899',
+                phenixSourceKey: 'PH-SRC-47251',
+                documents: {
+                    phenixBillId: '47251',
+                    phenixReceiptNo: '88112',
+                    customsInvoice: { invoiceNum: 'CST-9911' }
+                },
+                invoiceLines: [
+                    { isActive: true, invoice: { invoiceNumber: 'INV-PH-88112', status: 'paid' } }
+                ]
+            };
+
+            prisma.shipment.findUnique.mockResolvedValue(null);
+            prisma.shipment.findFirst.mockImplementation(async ({ where }) => {
+                const ors = where?.OR || [];
+                const matchesInvoice = ors.some((c) =>
+                    c.phenixSourceKey === 'PH-SRC-47251' ||
+                    c.documents?.equals === '47251' ||
+                    c.documents?.equals === 'CST-9911' ||
+                    c.invoiceLines?.some?.invoice?.invoiceNumber === 'INV-PH-88112' ||
+                    c.invoiceLines?.some?.invoice?.invoiceNumber === 'INV-PH-47251'
+                );
+                return matchesInvoice ? phenixShipment : null;
+            });
+
+            const byPhenixPrefixed = await supportChatController.findShipmentByTrackingOrAlias('INV-PH-47251');
+            expect(byPhenixPrefixed).not.toBeNull();
+            expect(byPhenixPrefixed.trackingNumber).toBe('TRK-778899');
+
+            const byArInvoice = await supportChatController.findShipmentByTrackingOrAlias('INV-PH-88112');
+            expect(byArInvoice?.id).toBe('shp-ph-47251');
+
+            const byCustoms = await supportChatController.findShipmentByTrackingOrAlias('CST-9911');
+            expect(byCustoms?.id).toBe('shp-ph-47251');
+        });
+
+        it('GET /api/support/conversations?search=... resolves ShipmentConversationLink, ShipmentNotificationLog & InvoiceDeliveryLog conv IDs and fetches missing off-page conversations bounded', async () => {
+            const matchedShipment = {
+                ...sampleShipment,
+                id: 'shp-inv-01',
+                trackingNumber: 'TRK-5501',
+                phenixSourceKey: 'PH-5501',
+                documents: { phenixBillId: '5501', phenixReceiptNo: '7701' },
+                invoiceLines: [
+                    { isActive: true, invoice: { invoiceNumber: 'INV-PH-7701', status: 'issued' } }
+                ]
+            };
+
+            jest.spyOn(prisma.shipment, 'findMany').mockResolvedValue([matchedShipment]);
+            jest.spyOn(prisma.invoice, 'findMany').mockResolvedValue([
+                {
+                    id: 'inv-01',
+                    invoiceNumber: 'INV-PH-7701',
+                    lines: [{ shipmentId: 'shp-inv-01', trackingNumber: 'TRK-5501' }]
+                }
+            ]);
+            jest.spyOn(prisma.shipmentConversationLink, 'findMany').mockResolvedValue([
+                { shipmentId: 'shp-inv-01', trackingNumber: 'TRK-5501', chatwootConversationId: '501' }
+            ]);
+            jest.spyOn(prisma.shipmentNotificationLog, 'findMany').mockResolvedValue([
+                { shipmentId: 'shp-inv-01', trackingNumber: 'TRK-5501', chatwootConversationId: '502', payloadJson: { invoiceNumber: 'INV-PH-7701' } }
+            ]);
+            // Return 12 delivery-log conversation IDs to verify bounded off-page fetch cap (MAX = 10)
+            const manyDeliveries = Array.from({ length: 12 }, (_, i) => ({
+                invoiceId: 'inv-01',
+                chatwootConversationId: String(600 + i),
+                invoice: {
+                    invoiceNumber: 'INV-PH-7701',
+                    lines: [{ shipmentId: 'shp-inv-01', trackingNumber: 'TRK-5501' }]
+                }
+            }));
+            jest.spyOn(prisma.invoiceDeliveryLog, 'findMany').mockResolvedValue(manyDeliveries);
+
+            let offPageFetchCount = 0;
+            jest.spyOn(chatwootService, 'request').mockImplementation(async (method, url) => {
+                if (url.includes('/inboxes')) {
+                    return { payload: [{ id: 2, name: 'Target OPS WhatsApp', channel_type: 'Channel::Whatsapp' }] };
+                }
+                if (url.includes('/conversations?')) {
+                    // Page 1 only has conversation 501 and an unrelated conversation 999
+                    return {
+                        data: {
+                            payload: [
+                                {
+                                    id: 501,
+                                    inbox_id: 2,
+                                    status: 'open',
+                                    unread_count: 1,
+                                    labels: [],
+                                    custom_attributes: { shipment_tracking_number: 'TRK-5501' },
+                                    meta: { sender: { id: 11, name: 'Merchant One', phone_number: '+96550001111' } }
+                                },
+                                {
+                                    id: 999,
+                                    inbox_id: 2,
+                                    status: 'open',
+                                    unread_count: 0,
+                                    labels: [],
+                                    custom_attributes: { shipment_tracking_number: 'TRK-OTHER' },
+                                    meta: { sender: { id: 12, name: 'Unrelated Person', phone_number: '+96560009999' } }
+                                }
+                            ]
+                        }
+                    };
+                }
+                const singleMatch = url.match(/\/conversations\/(\d+)$/);
+                if (singleMatch) {
+                    offPageFetchCount += 1;
+                    const cid = Number(singleMatch[1]);
+                    return {
+                        id: cid,
+                        inbox_id: 2,
+                        status: 'open',
+                        unread_count: 0,
+                        labels: [],
+                        custom_attributes: {},
+                        meta: { sender: { id: 50 + cid, name: `OffPage Contact ${cid}`, phone_number: '+96551112222' } }
+                    };
+                }
+                return {};
+            });
+
+            const res = await request(app)
+                .get('/api/support/conversations?search=INV-PH-7701')
+                .set('Authorization', `Bearer ${staffToken}`);
+
+            expect(res.status).toBe(200);
+            expect(res.body.success).toBe(true);
+            // Off-page fetches must be bounded to 10 (conv 502 + convs 600..608)
+            expect(offPageFetchCount).toBe(10);
+            // Unrelated conv 999 excluded; conv 501 + 10 off-page convs included = 11
+            expect(res.body.conversations).toHaveLength(11);
+            expect(res.body.conversations.some((c) => c.id === 999)).toBe(false);
+            const conv501 = res.body.conversations.find((c) => c.id === 501);
+            const conv502 = res.body.conversations.find((c) => c.id === 502);
+            expect(conv501.activeShipment.invoiceNumber).toBe('INV-PH-7701');
+            expect(conv502.activeShipment.invoiceNumber).toBe('INV-PH-7701');
+            expect(conv502.activeShipment.trackingNumber).toBe('TRK-5501');
+        });
+
+        it('GET /api/support/context includes resolved invoiceNumber on active & past shipment cards and supports lookup by invoice #', async () => {
+            const invoicedActiveShipment = {
+                ...sampleShipment,
+                id: 'shp-ctx-active',
+                trackingNumber: 'TRK-8100',
+                status: 'in_transit',
+                documents: { phenixBillId: '47251', phenixReceiptNo: '81009' },
+                invoiceLines: [
+                    { isActive: true, invoice: { invoiceNumber: 'INV-PH-81009', status: 'paid' } }
+                ]
+            };
+            const invoicedPastShipment = {
+                ...sampleShipment,
+                id: 'shp-ctx-past',
+                trackingNumber: 'TRK-8099',
+                status: 'delivered',
+                documents: { invoiceNumber: 'COM-INV-2026-09' },
+                invoiceLines: []
+            };
+
+            prisma.shipment.findUnique.mockResolvedValue(null);
+            prisma.shipment.findFirst.mockResolvedValue(invoicedActiveShipment);
+            jest.spyOn(prisma.shipment, 'findMany').mockResolvedValue([invoicedActiveShipment, invoicedPastShipment]);
+
+            const res = await request(app)
+                .get('/api/support/context?trackingNumber=INV-PH-81009&phone=%2B96599112233')
+                .set('Authorization', `Bearer ${staffToken}`);
+
+            expect(res.status).toBe(200);
+            expect(res.body.success).toBe(true);
+            expect(res.body.activeShipments).toHaveLength(1);
+            expect(res.body.activeShipments[0].trackingNumber).toBe('TRK-8100');
+            expect(res.body.activeShipments[0].invoiceNumber).toBe('INV-PH-81009');
+            expect(res.body.pastShipments).toHaveLength(1);
+            expect(res.body.pastShipments[0].trackingNumber).toBe('TRK-8099');
+            expect(res.body.pastShipments[0].invoiceNumber).toBe('COM-INV-2026-09');
+        });
+    });
 });

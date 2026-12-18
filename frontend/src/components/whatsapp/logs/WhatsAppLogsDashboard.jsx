@@ -447,7 +447,7 @@ export const WhatsAppLogsDashboard = ({ variant = 'v1' }) => {
                                 type="text"
                                 value={filters.search}
                                 onChange={(e) => handleFilterChange('search', e.target.value)}
-                                placeholder={isAr ? 'بحث عام (تتبع، اسم، قالب...)' : 'Search tracking, template, key...'}
+                                placeholder={isAr ? 'بحث عام (تتبع، رقم الفاتورة، اسم، قالب...)' : 'Search tracking, invoice #, template, key...'}
                                 className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-xs text-slate-900 dark:text-slate-100"
                             />
 

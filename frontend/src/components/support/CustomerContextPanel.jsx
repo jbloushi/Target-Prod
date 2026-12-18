@@ -66,6 +66,7 @@ export const CustomerContextPanel = ({
     // Active shipments prioritize active, then past
     const activeShipments = logisticsContext?.activeShipments || (conversation?.activeShipment?.trackingNumber ? [{
         trackingNumber: conversation.activeShipment.trackingNumber,
+        invoiceNumber: conversation.activeShipment.invoiceNumber || null,
         status: conversation.activeShipment.status || 'in_transit',
         carrierCode: conversation.activeShipment.carrierCode || 'TARGET',
         carrierName: conversation.activeShipment.carrierCode === 'DGR' ? 'DHL Express' : 'Target Logistics',
@@ -381,6 +382,21 @@ export const CustomerContextPanel = ({
                                     </span>
                                 </div>
 
+                                {shp.invoiceNumber && (
+                                    <div className="mb-2 flex items-center gap-1.5">
+                                        <span className="text-[10px] font-semibold text-slate-500 dark:text-slate-400">
+                                            {isRTL ? 'الفاتورة:' : 'Invoice:'}
+                                        </span>
+                                        <span
+                                            data-testid={`context-shipment-invoice-${shp.trackingNumber}`}
+                                            dir="ltr"
+                                            className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-mono font-bold bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700"
+                                        >
+                                            {shp.invoiceNumber}
+                                        </span>
+                                    </div>
+                                )}
+
                                 {/* Carrier & Route Info */}
                                 <div className="text-[11px] text-slate-600 dark:text-slate-300 mb-2 flex items-center justify-between gap-2">
                                     <span className="font-bold truncate">{shp.carrierName || shp.carrierCode || 'Target Logistics'}</span>
@@ -585,8 +601,17 @@ export const CustomerContextPanel = ({
                                     >
                                         {shp.trackingNumber}
                                     </a>
-                                    <div className="text-[10px] text-slate-500 dark:text-slate-400 truncate">
-                                        {shp.carrierName || shp.carrierCode || 'Carrier'}
+                                    <div className="text-[10px] text-slate-500 dark:text-slate-400 truncate flex items-center gap-1.5">
+                                        <span>{shp.carrierName || shp.carrierCode || 'Carrier'}</span>
+                                        {shp.invoiceNumber && (
+                                            <span
+                                                data-testid={`context-past-shipment-invoice-${shp.trackingNumber}`}
+                                                dir="ltr"
+                                                className="font-mono font-semibold text-slate-600 dark:text-slate-300"
+                                            >
+                                                • {shp.invoiceNumber}
+                                            </span>
+                                        )}
                                     </div>
                                 </div>
                                 <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold uppercase border shrink-0 ${STATUS_BADGE_CLASSES[shp.status] || STATUS_BADGE_CLASSES.cancelled}`}>
