@@ -24,13 +24,6 @@ import ErrorBannerV2 from './components/ErrorBannerV2';
 import ShipmentTimelineTabsV2 from './shipment-details/ShipmentTimelineTabsV2';
 import ShipmentSidebarV2 from './shipment-details/ShipmentSidebarV2';
 
-const formatWhatsAppDigits = (rawPhone) => {
-    const digits = String(rawPhone || '').replace(/\D/g, '').replace(/^00/, '');
-    if (!digits) return '';
-    if (digits.length === 8) return `965${digits}`;
-    return digits;
-};
-
 export const ShipmentDetailsV2Page = () => {
     const { trackingNumber } = useParams();
     const [searchParams] = useSearchParams();
@@ -696,7 +689,27 @@ export const ShipmentDetailsV2Page = () => {
     const visualStep = normStatus === 'delivered' ? 4 : normStatus === 'out_for_delivery' ? 3 : stepIdx >= 2 ? 2 : stepIdx >= 1 ? 1 : 0;
     const isTriageException = normStatus === 'exception' || isNegativeOrExceptionPhrase(shipment?.status);
     const customsObj = shipment?.customsInvoice || shipment?.customs || {};
-    const receiverWaDigits = formatWhatsAppDigits(receiver.phone);
+
+    const openPartyChatwoot = (partyRole) => {
+        const isSender = partyRole === 'sender';
+        const roleAliases = isSender ? ['sender', 'shipper', 'merchant'] : ['receiver', 'consignee', 'customer'];
+        const roleLogs = (shipment?.notificationLogs || []).filter((l) =>
+            roleAliases.includes((l.recipientRole || '').toLowerCase())
+        );
+        const roleConvLog = roleLogs.find((l) => l.chatwootConversationId) || roleLogs[0] || null;
+        setChatwootDrawerTarget({
+            party: partyRole,
+            phone: isSender
+                ? (sender?.phone || roleConvLog?.recipientPhone || '')
+                : (receiver?.phone || roleConvLog?.recipientPhone || ''),
+            recipientName: isSender
+                ? (sender?.company || sender?.contactPerson || sender?.name || (isRTL ? 'الراسل' : 'Shipper'))
+                : (receiver?.company || receiver?.contactPerson || receiver?.name || (isRTL ? 'المستلم' : 'Consignee')),
+            conversationId: roleConvLog?.chatwootConversationId || null,
+            accountId: roleConvLog?.chatwootAccountId || shipment?.chatwootAccountId || '1'
+        });
+        setChatwootDrawerOpen(true);
+    };
 
     return (
         <div
@@ -973,11 +986,25 @@ export const ShipmentDetailsV2Page = () => {
                                                 <span className="material-symbols-outlined text-base" aria-hidden="true">flight_takeoff</span>
                                                 <span>{isRTL ? 'بيانات الراسل (المنشأ)' : 'Shipper (Origin)'}</span>
                                             </h2>
-                                            {canEdit && (
-                                                <button type="button" onClick={handleOpenEdit} className="text-xs font-bold text-primary dark:text-sky-400 hover:underline cursor-pointer">
-                                                    {isRTL ? 'تعديل' : 'Edit'}
-                                                </button>
-                                            )}
+                                            <div className="flex items-center gap-2">
+                                                {isPlatformOps && (
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => openPartyChatwoot('sender')}
+                                                        data-testid="shipper-chatwoot-btn"
+                                                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg border border-primary/30 text-primary dark:text-sky-400 hover:bg-primary/10 text-[11px] font-bold cursor-pointer"
+                                                        title={isRTL ? 'محادثة الراسل' : 'Chat with Shipper'}
+                                                    >
+                                                        <span className="material-symbols-outlined text-[13px]" aria-hidden="true">support_agent</span>
+                                                        <span>{isRTL ? 'صندوق الوارد' : 'Inbox'}</span>
+                                                    </button>
+                                                )}
+                                                {canEdit && (
+                                                    <button type="button" onClick={handleOpenEdit} className="text-xs font-bold text-primary dark:text-sky-400 hover:underline cursor-pointer">
+                                                        {isRTL ? 'تعديل' : 'Edit'}
+                                                    </button>
+                                                )}
+                                            </div>
                                         </div>
                                         <div className="text-xs space-y-1">
                                             <div className="font-extrabold text-sm text-slate-900 dark:text-white">{sender.company || sender.contactPerson || sender.name || '—'}</div>
@@ -1003,11 +1030,25 @@ export const ShipmentDetailsV2Page = () => {
                                                 <span className="material-symbols-outlined text-base" aria-hidden="true">flight_land</span>
                                                 <span>{isRTL ? 'بيانات المستلم (الوجهة)' : 'Consignee (Destination)'}</span>
                                             </h2>
-                                            {canEdit && (
-                                                <button type="button" onClick={handleOpenEdit} className="text-xs font-bold text-primary dark:text-sky-400 hover:underline cursor-pointer">
-                                                    {isRTL ? 'تعديل' : 'Edit'}
-                                                </button>
-                                            )}
+                                            <div className="flex items-center gap-2">
+                                                {isPlatformOps && (
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => openPartyChatwoot('receiver')}
+                                                        data-testid="consignee-chatwoot-btn"
+                                                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg border border-primary/30 text-primary dark:text-sky-400 hover:bg-primary/10 text-[11px] font-bold cursor-pointer"
+                                                        title={isRTL ? 'محادثة المستلم' : 'Chat with Consignee'}
+                                                    >
+                                                        <span className="material-symbols-outlined text-[13px]" aria-hidden="true">support_agent</span>
+                                                        <span>{isRTL ? 'صندوق الوارد' : 'Inbox'}</span>
+                                                    </button>
+                                                )}
+                                                {canEdit && (
+                                                    <button type="button" onClick={handleOpenEdit} className="text-xs font-bold text-primary dark:text-sky-400 hover:underline cursor-pointer">
+                                                        {isRTL ? 'تعديل' : 'Edit'}
+                                                    </button>
+                                                )}
+                                            </div>
                                         </div>
                                         <div className="text-xs space-y-1">
                                             <div className="font-extrabold text-sm text-slate-900 dark:text-white">{receiver.company || receiver.contactPerson || receiver.name || '—'}</div>
@@ -1024,16 +1065,6 @@ export const ShipmentDetailsV2Page = () => {
                                                         >
                                                             {startingEngagement ? '...' : (isRTL ? 'واتساب قالب' : 'Template')}
                                                         </button>
-                                                        {receiverWaDigits && (
-                                                            <a
-                                                                href={`https://wa.me/${receiverWaDigits}?text=${encodeURIComponent(`Hello regarding Target Logistics Shipment ${shipment.trackingNumber}`)}`}
-                                                                target="_blank"
-                                                                rel="noopener noreferrer"
-                                                                className="px-2 py-1 rounded-lg bg-emerald-600 text-white text-[11px] font-bold"
-                                                            >
-                                                                Web
-                                                            </a>
-                                                        )}
                                                     </div>
                                                 )}
                                             </div>
@@ -1541,10 +1572,27 @@ export const ShipmentDetailsV2Page = () => {
             <NativeChatDrawer
                 isOpen={chatwootDrawerOpen}
                 onClose={() => { setChatwootDrawerOpen(false); setChatwootDrawerTarget(null); }}
-                accountId={chatwootDrawerTarget?.accountId || shipment?.chatwootAccountId || '1'}
-                chatwootConversationId={chatwootDrawerTarget?.conversationId || shipment?.chatwootConversationId || null}
-                phone={chatwootDrawerTarget?.phone || sender?.phone || receiver?.phone || ''}
-                recipientName={chatwootDrawerTarget?.recipientName || sender?.name || receiver?.name || 'Customer'}
+                initialParty={chatwootDrawerTarget?.party ?? null}
+                accountId={
+                    chatwootDrawerTarget
+                        ? (chatwootDrawerTarget.accountId || shipment?.chatwootAccountId || '1')
+                        : (shipment?.chatwootAccountId || shipment?.notificationLogs?.find(l => l.chatwootAccountId)?.chatwootAccountId || '1')
+                }
+                chatwootConversationId={
+                    chatwootDrawerTarget
+                        ? (chatwootDrawerTarget.conversationId || null)
+                        : (shipment?.chatwootConversationId || null)
+                }
+                phone={
+                    chatwootDrawerTarget
+                        ? (chatwootDrawerTarget.phone || '')
+                        : (sender?.phone || receiver?.phone || '')
+                }
+                recipientName={
+                    chatwootDrawerTarget
+                        ? (chatwootDrawerTarget.recipientName || '')
+                        : (sender?.name || sender?.contactPerson || receiver?.name || receiver?.contactPerson || '')
+                }
                 trackingNumber={shipment?.trackingNumber}
                 shipment={shipment}
             />

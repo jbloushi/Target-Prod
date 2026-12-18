@@ -787,6 +787,21 @@ exports.getShipmentByTrackingNumber = async (req, res) => {
                         createdAt: true,
                         updatedAt: true
                     }
+                },
+                conversationLinks: {
+                    orderBy: { updatedAt: 'desc' },
+                    select: {
+                        id: true,
+                        partyRole: true,
+                        chatwootAccountId: true,
+                        chatwootInboxId: true,
+                        chatwootContactId: true,
+                        chatwootConversationId: true,
+                        recipientPhoneMasked: true,
+                        recipientName: true,
+                        lastMessageAt: true,
+                        updatedAt: true
+                    }
                 }
             }
         });

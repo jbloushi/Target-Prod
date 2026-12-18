@@ -682,6 +682,17 @@ export const WhatsAppLogsDashboard = ({ variant = 'v1' }) => {
                     isOpen={Boolean(chatwootDrawerLog)}
                     onClose={() => setChatwootDrawerLog(null)}
                     conversationId={chatwootDrawerLog.chatwootConversationId}
+                    chatwootConversationId={chatwootDrawerLog.chatwootConversationId}
+                    accountId={chatwootDrawerLog.chatwootAccountId || '1'}
+                    phone={chatwootDrawerLog.recipientPhone || chatwootDrawerLog.phone || ''}
+                    recipientName={chatwootDrawerLog.recipientName || ''}
+                    initialParty={
+                        ['sender', 'shipper', 'merchant'].includes((chatwootDrawerLog.recipientRole || '').toLowerCase())
+                            ? 'sender'
+                            : ['receiver', 'consignee', 'customer'].includes((chatwootDrawerLog.recipientRole || '').toLowerCase())
+                                ? 'receiver'
+                                : null
+                    }
                     trackingNumber={chatwootDrawerLog.trackingNumber}
                 />
             )}

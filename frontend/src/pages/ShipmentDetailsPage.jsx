@@ -756,12 +756,13 @@ const ShipmentDetailsPage = () => {
         });
     };
 
-    // Share Location Pin with Carrier / Courier Driver
+    // Share Location Pin with Carrier / Courier Driver (copy link without raw wa.me)
     const handleShareLocationWithCarrier = () => {
         if (!shipment?.trackingNumber) return;
         const url = `${window.location.origin}/track/${shipment.trackingNumber}/location`;
-        const text = encodeURIComponent(`Target Logistics - Pinned GPS Location for Consignment #${shipment.trackingNumber}: ${url}`);
-        window.open(`https://wa.me/?text=${text}`, '_blank');
+        const text = `Target Logistics - Pinned GPS Location for Consignment #${shipment.trackingNumber}: ${url}`;
+        navigator.clipboard?.writeText(text);
+        enqueueSnackbar(isRTL ? 'تم نسخ رابط مشاركة الموقع للسائق' : 'Driver GPS location share text copied!', { variant: 'success' });
     };
 
     const handleCopyLocationLink = () => {
@@ -786,12 +787,13 @@ const ShipmentDetailsPage = () => {
         }
     };
 
-    // Share Returns & Paperwork with Carrier / Shipper
+    // Share Returns & Paperwork with Carrier / Shipper (copy link without raw wa.me)
     const handleShareReturnWithCarrier = () => {
         if (!shipment?.trackingNumber) return;
         const url = `${window.location.origin}/returns/${shipment.trackingNumber}`;
-        const text = encodeURIComponent(`Target Logistics - Reverse Return & Paperwork Portal for Consignment #${shipment.trackingNumber}: ${url}`);
-        window.open(`https://wa.me/?text=${text}`, '_blank');
+        const text = `Target Logistics - Reverse Return & Paperwork Portal for Consignment #${shipment.trackingNumber}: ${url}`;
+        navigator.clipboard?.writeText(text);
+        enqueueSnackbar(isRTL ? 'تم نسخ رابط مشاركة المرتجع للناقل' : 'Carrier return portal share text copied!', { variant: 'success' });
     };
 
     const handleCopyReturnLink = () => {
@@ -2287,16 +2289,6 @@ const ShipmentDetailsPage = () => {
                                                 </span>
                                                 {startingEngagement ? '...' : (isRTL ? 'بدء محادثة (قالب)' : 'WhatsApp (Template)')}
                                             </button>
-                                            <a
-                                                href={`https://wa.me/${receiver.phone.replace(/\D/g, '')}?text=Hello%20${receiver.contactPerson || receiver.name},%20regarding%20Target%20Logistics%20Shipment%20${shipment.trackingNumber}`}
-                                                target="_blank"
-                                                rel="noreferrer"
-                                                className="btn btn-ghost btn-xs font-bold text-success gap-0.5 border border-success/30 rounded-lg hover:bg-success/10"
-                                                title={isRTL ? 'فتح واتساب ويب المباشر' : 'Open WhatsApp Web Direct Chat'}
-                                            >
-                                                <span className="material-symbols-outlined text-xs">open_in_new</span>
-                                                Web
-                                            </a>
                                         </div>
                                     )}
                                 </div>
@@ -3312,55 +3304,61 @@ const ShipmentDetailsPage = () => {
                                         roleAliases.includes((l.recipientRole || '').toLowerCase())
                                     );
                                     const latestLog = roleLogs[0] || null;
+                                    const roleConvLog = roleLogs.find(l => l.chatwootConversationId) || latestLog;
                                     const logStatus = (latestLog?.status || '').toUpperCase();
                                     const isSent = ['SENT', 'DELIVERED', 'READ', 'SUBMITTED'].includes(logStatus);
                                     const isFailed = logStatus === 'FAILED';
                                     const phone = latestLog?.recipientPhone || (isSenderRole ? sender.phone : receiver.phone) || '';
+                                    const roleRecipientName = isSenderRole
+                                        ? (sender.company || sender.contactPerson || sender.name || (isRTL ? 'الراسل' : 'Shipper'))
+                                        : (receiver.company || receiver.contactPerson || receiver.name || (isRTL ? 'المستلم' : 'Consignee'));
                                     const sentDate = latestLog?.sentAt ? new Date(latestLog.sentAt).toLocaleDateString() : '';
 
                                     return (
                                         <div key={role.key} className="p-2.5 bg-base-200/40 border border-base-200 rounded-xl space-y-1.5 text-xs">
-                                            {/* Line 1: Role Title & optional Send button when not sent */}
+                                            {/* Line 1: Role Title & always-visible Inbox + Send/Logs */}
                                             <div className="flex justify-between items-center gap-2">
                                                 <span className="font-extrabold text-xs text-base-content">{role.label}</span>
-                                                {!isSent ? (
+                                                <div className="flex items-center gap-1">
                                                     <button
                                                         type="button"
-                                                        onClick={() => handleSendWhatsAppRole(role.key, 'shipment_created', isFailed)}
-                                                        disabled={sendingWhatsAppRole === role.key}
-                                                        className={`btn btn-xs h-6 min-h-6 text-[10.5px] px-2 rounded-lg font-bold gap-1 ${
-                                                            isFailed 
-                                                                ? 'btn-outline btn-error' 
-                                                                : 'btn-outline btn-success'
-                                                        }`}
+                                                        onClick={() => openChatwootDrawer({
+                                                            party: role.key,
+                                                            phone,
+                                                            recipientName: roleRecipientName,
+                                                            conversationId: roleConvLog?.chatwootConversationId || null,
+                                                            accountId: roleConvLog?.chatwootAccountId || shipment?.chatwootAccountId || '1'
+                                                        })}
+                                                        data-testid={`tracker-inbox-${role.key}-btn`}
+                                                        className="btn btn-ghost btn-xs h-6 min-h-6 text-[10.5px] px-2 rounded-lg font-bold gap-1 text-primary hover:bg-primary/10 border border-primary/20"
+                                                        title={isRTL ? 'فتح محادثة صندوق الوارد' : 'Inbox'}
                                                     >
-                                                        <span className="material-symbols-outlined text-[11px]">
-                                                            {isFailed ? 'replay' : 'send'}
-                                                        </span>
-                                                        <span>
-                                                            {sendingWhatsAppRole === role.key 
-                                                                ? (isRTL ? 'إرسال...' : 'Sending...') 
-                                                                : isFailed 
-                                                                    ? (isRTL ? 'إعادة' : 'Retry') 
-                                                                    : (isRTL ? 'إرسال' : 'Send')}
-                                                        </span>
+                                                        <span className="material-symbols-outlined text-[11px]">support_agent</span>
+                                                        <span>{isRTL ? 'صندوق الوارد' : 'Inbox'}</span>
                                                     </button>
-                                                ) : (
-                                                    <div className="flex items-center gap-1">
+                                                    {!isSent ? (
                                                         <button
                                                             type="button"
-                                                            onClick={() => openChatwootDrawer({
-                                                                phone,
-                                                                recipientName: isSenderRole ? sender.name : receiver.name,
-                                                                conversationId: latestLog?.chatwootConversationId,
-                                                                accountId: latestLog?.chatwootAccountId
-                                                            })}
-                                                            className="btn btn-ghost btn-xs h-6 min-h-6 text-[10.5px] px-2 rounded-lg font-bold gap-1 text-primary hover:bg-primary/10 border border-primary/20"
-                                                            title={isRTL ? 'فتح محادثة صندوق الوارد' : 'Inbox'}
+                                                            onClick={() => handleSendWhatsAppRole(role.key, 'shipment_created', isFailed)}
+                                                            disabled={sendingWhatsAppRole === role.key}
+                                                            className={`btn btn-xs h-6 min-h-6 text-[10.5px] px-2 rounded-lg font-bold gap-1 ${
+                                                                isFailed 
+                                                                    ? 'btn-outline btn-error' 
+                                                                    : 'btn-outline btn-success'
+                                                            }`}
                                                         >
-                                                            <span className="material-symbols-outlined text-[11px]">support_agent</span>
-                                                            <span>{isRTL ? 'صندوق الوارد' : 'Inbox'}</span>
+                                                            <span className="material-symbols-outlined text-[11px]">
+                                                                {isFailed ? 'replay' : 'send'}
+                                                            </span>
+                                                            <span>
+                                                                {sendingWhatsAppRole === role.key 
+                                                                    ? (isRTL ? 'إرسال...' : 'Sending...') 
+                                                                    : isFailed 
+                                                                        ? (isRTL ? 'إعادة' : 'Retry') 
+                                                                        : (isRTL ? 'إرسال' : 'Send')}
+                                                            </span>
                                                         </button>
+                                                    ) : (
                                                         <Link
                                                             to={`/admin/whatsapp-logs?search=${shipment.trackingNumber}`}
                                                             className="btn btn-ghost btn-xs h-6 min-h-6 text-[10.5px] px-2 rounded-lg font-bold gap-1 text-primary hover:bg-primary/10 border border-primary/20"
@@ -3369,8 +3367,8 @@ const ShipmentDetailsPage = () => {
                                                             <span className="material-symbols-outlined text-[11px]">history</span>
                                                             <span>{isRTL ? 'السجلات' : 'Logs'}</span>
                                                         </Link>
-                                                    </div>
-                                                )}
+                                                    )}
+                                                </div>
                                             </div>
 
                                             {/* Line 2: Status Badge (Larger to fit font, high contrast) */}
@@ -3666,39 +3664,26 @@ const ShipmentDetailsPage = () => {
                     setChatwootDrawerOpen(false);
                     setChatwootDrawerTarget(null);
                 }}
+                initialParty={chatwootDrawerTarget?.party ?? null}
                 accountId={
-                    chatwootDrawerTarget?.accountId ||
-                    shipment?.chatwootAccountId ||
-                    shipment?.notificationLogs?.find(l => l.chatwootAccountId)?.chatwootAccountId ||
-                    '1'
+                    chatwootDrawerTarget
+                        ? (chatwootDrawerTarget.accountId || shipment?.chatwootAccountId || '1')
+                        : (shipment?.chatwootAccountId || shipment?.notificationLogs?.find(l => l.chatwootAccountId)?.chatwootAccountId || '1')
                 }
                 chatwootConversationId={
-                    chatwootDrawerTarget?.conversationId ||
-                    shipment?.chatwootConversationId ||
-                    shipment?.notificationLogs?.find(l => l.chatwootConversationId)?.chatwootConversationId ||
-                    null
+                    chatwootDrawerTarget
+                        ? (chatwootDrawerTarget.conversationId || null)
+                        : (shipment?.chatwootConversationId || null)
                 }
                 phone={
-                    chatwootDrawerTarget?.phone ||
-                    sender?.phone ||
-                    shipment?.origin?.phone ||
-                    receiver?.phone ||
-                    shipment?.destination?.phone ||
-                    shipment?.customerPhone ||
-                    ''
+                    chatwootDrawerTarget
+                        ? (chatwootDrawerTarget.phone || '')
+                        : (sender?.phone || receiver?.phone || shipment?.customerPhone || '')
                 }
                 recipientName={
-                    chatwootDrawerTarget?.recipientName ||
-                    sender?.name ||
-                    sender?.contactPerson ||
-                    shipment?.origin?.contactPerson ||
-                    shipment?.origin?.name ||
-                    receiver?.name ||
-                    receiver?.contactPerson ||
-                    shipment?.destination?.contactPerson ||
-                    shipment?.destination?.name ||
-                    shipment?.customerName ||
-                    'Customer'
+                    chatwootDrawerTarget
+                        ? (chatwootDrawerTarget.recipientName || '')
+                        : (sender?.name || sender?.contactPerson || receiver?.name || receiver?.contactPerson || shipment?.customerName || '')
                 }
                 trackingNumber={shipment?.trackingNumber}
                 shipment={shipment}

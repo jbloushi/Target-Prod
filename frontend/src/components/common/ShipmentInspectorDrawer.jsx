@@ -49,11 +49,11 @@ export const ShipmentInspectorDrawer = ({
 
     useEffect(() => {
         const handleKeyDown = (e) => {
-            if (e.key === 'Escape') onClose();
+            if (e.key === 'Escape' && !isChatwootOpen) onClose();
         };
         window.addEventListener('keydown', handleKeyDown);
         return () => window.removeEventListener('keydown', handleKeyDown);
-    }, [onClose]);
+    }, [onClose, isChatwootOpen]);
 
     if (!shipment) return null;
 
@@ -80,7 +80,7 @@ export const ShipmentInspectorDrawer = ({
     const originCityLabel = origin?.city || origin?.formattedAddress || (isRTL ? 'مركز الانطلاق' : 'Origin Hub');
     const destCityLabel = destination?.city || destination?.formattedAddress || (isRTL ? 'وجهة التسليم' : 'Destination Hub');
     const consigneeName = shipment.receiver?.contactPerson || shipment.receiver?.name || (typeof shipment.destination === 'object' ? (shipment.destination?.contactPerson || shipment.destination?.name) : null) || (typeof shipment.customer === 'object' ? (shipment.customer?.name || shipment.customer?.contactPerson) : (typeof shipment.customer === 'string' ? shipment.customer : null)) || (isRTL ? 'المستلم' : 'Consignee');
-    const consigneePhone = shipment.receiver?.phone || (typeof shipment.destination === 'object' ? shipment.destination?.phone : null) || (typeof shipment.customer === 'object' ? shipment.customer?.phone : (typeof shipment.phone === 'string' ? shipment.phone : null)) || '+965 9988 7766';
+    const consigneePhone = shipment.receiver?.phone || (typeof shipment.destination === 'object' ? shipment.destination?.phone : null) || (typeof shipment.customer === 'object' ? shipment.customer?.phone : (typeof shipment.phone === 'string' ? shipment.phone : null)) || '';
     const orgName = shipment.organization?.name || shipment.org || 'Target Logistics';
     const serviceType = sanitizeCarrierTextForRole(shipment.serviceType || shipment.service || 'Express Air Cargo', user?.role);
     const weight = shipment.weight || shipment.package?.weight || (Array.isArray(shipment.parcels) && shipment.parcels.length > 0 ? shipment.parcels.reduce((s, p) => s + (Number(p.weight) || 0), 0) : 1);
@@ -136,13 +136,6 @@ export const ShipmentInspectorDrawer = ({
         setTimeout(() => setCopied(false), 2000);
     };
 
-    const cleanPhone = consigneePhone.replace(/\D/g, '') || '96597691271';
-    const waText = encodeURIComponent(
-        isRTL
-            ? `مرحباً ${consigneeName}، بخصوص شحنتك رقم ${trackingNumber}. يمكنك متابعة مسار الشحنة مباشرة عبر الرابط:\nhttps://target-kw.com/track/${trackingNumber}`
-            : `Hello ${consigneeName}, regarding your shipment #${trackingNumber}. You can track its live status here:\nhttps://target-kw.com/track/${trackingNumber}`
-    );
-
     const carrierMeta = carrierCode ? CARRIER_INFO_MAP[carrierCode.toUpperCase()] : null;
 
     return (
@@ -155,6 +148,8 @@ export const ShipmentInspectorDrawer = ({
 
             {/* Slide-over Panel */}
             <aside
+                role="dialog"
+                aria-modal="true"
                 aria-label={isRTL ? 'تفاصيل الشحنة' : 'Shipment Inspector'}
                 className="relative w-full max-w-md bg-white dark:bg-slate-900 h-full shadow-2xl z-10 flex flex-col border-s border-slate-200 dark:border-slate-800"
             >
@@ -417,15 +412,6 @@ export const ShipmentInspectorDrawer = ({
 
                 {/* Sticky Footer Actions */}
                 <div className="px-4 sm:px-5 py-3.5 border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 flex flex-wrap items-center gap-2 shrink-0">
-                    <a
-                        href={`https://wa.me/${cleanPhone}?text=${waText}`}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="flex-1 min-w-[120px] inline-flex items-center justify-center gap-1.5 min-h-9 py-1.5 px-3 rounded-xl border border-emerald-500/40 bg-emerald-500/5 hover:bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 text-xs font-semibold leading-tight text-center transition-colors"
-                    >
-                        <span className="material-symbols-outlined text-base shrink-0" aria-hidden="true">chat</span>
-                        <span>{isRTL ? 'واتساب المستلم' : 'WhatsApp Client'}</span>
-                    </a>
                     <button
                         type="button"
                         onClick={() => setIsChatwootOpen(true)}
@@ -453,17 +439,14 @@ export const ShipmentInspectorDrawer = ({
             <NativeChatDrawer
                 isOpen={isChatwootOpen}
                 onClose={() => setIsChatwootOpen(false)}
+                initialParty={null}
                 accountId={
                     shipment.chatwootAccountId ||
                     shipment.notificationLogs?.find(l => l.chatwootAccountId)?.chatwootAccountId ||
                     '1'
                 }
-                chatwootConversationId={
-                    shipment.chatwootConversationId ||
-                    shipment.notificationLogs?.find(l => l.chatwootConversationId)?.chatwootConversationId ||
-                    null
-                }
-                phone={consigneePhone}
+                chatwootConversationId={shipment.chatwootConversationId || null}
+                phone={consigneePhone || shipment.sender?.phone || ''}
                 recipientName={consigneeName}
                 trackingNumber={trackingNumber}
                 shipment={shipment}

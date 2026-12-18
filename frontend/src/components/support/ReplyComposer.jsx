@@ -122,6 +122,15 @@ const FALLBACK_APPROVED_TEMPLATES = [
     }
 ];
 
+function formatDestination(dest) {
+    if (!dest) return '';
+    if (typeof dest === 'string') return dest;
+    if (typeof dest === 'object') {
+        return [dest.area, dest.city, dest.country].filter(Boolean).join(', ') || dest.address || '';
+    }
+    return String(dest);
+}
+
 function inferFieldHint(field, fallbackIndex) {
     if (field?.hint) return field.hint;
     const probe = `${field?.key || ''} ${field?.label || ''} ${field?.url || ''}`.toLowerCase();
@@ -211,6 +220,8 @@ export const ReplyComposer = ({
     const { user } = auth;
     const {
         windowStatus = { inside24hWindow: true },
+        pendingDraftConversation,
+        activePartyRole,
         sendMessage,
         sendingMessage = false,
         templates: contextTemplates,
@@ -250,7 +261,22 @@ export const ReplyComposer = ({
     const trackingNumber = activeShipment?.trackingNumber || '';
     const customerName = logisticsContext?.customer?.name || activeConv?.contact?.name || 'Customer';
     const customerPhone = logisticsContext?.customer?.phone || activeConv?.contact?.phone || '';
+    const isDraftConversation = Boolean(activeConv?.isDraft || (!activeConv?.id && pendingDraftConversation));
+    const composerResetKey = `${activeConv?.id ?? 'draft'}:${activeConv?.partyRole || activePartyRole || ''}`;
+    const prevResetKeyRef = React.useRef(composerResetKey);
 
+    // Channel capabilities (default to WhatsApp capabilities when omitted by legacy callers/tests)
+    const capabilities = activeConv?.channelCapabilities || {
+        has24hWindow: true,
+        supportsMetaTemplates: true,
+        isReadOnly: Boolean(activeConv?.isReadOnly)
+    };
+    const isReadOnlyChannel = Boolean(activeConv?.isReadOnly || capabilities.isReadOnly);
+    const has24hWindow = capabilities.has24hWindow !== false;
+    const supportsMetaTemplates = capabilities.supportsMetaTemplates !== false && !isReadOnlyChannel;
+    const canSendFreeText = !isDraftConversation && !isReadOnlyChannel && (!has24hWindow || windowStatus.inside24hWindow);
+
+    // The API exposes configuration state, never the personal token itself.
     const hasChatwootToken = user?.hasChatwootToken === true;
     const canBypassQuietHours = useMemo(() => canUserBypassQuietHours(auth, 'SUPPORT'), [auth]);
     const isQuietHoursNow = useMemo(() => isKuwaitQuietHoursNow(), []);
@@ -274,21 +300,40 @@ export const ReplyComposer = ({
         }
     }, [availableTemplates, selectedTemplateName]);
 
-    // Public replies require templates after expiry; private notes remain available.
+    // Reset composer state when switching conversations or party role
     useEffect(() => {
-        if (!windowStatus.inside24hWindow && !isPrivate) {
-            setComposerMode('template');
+        if (prevResetKeyRef.current !== composerResetKey) {
+            prevResetKeyRef.current = composerResetKey;
+            setFreeText(draftText || '');
+            setTemplateValues({});
         }
-    }, [windowStatus.inside24hWindow, isPrivate]);
-
-    // Reset transient quiet-hours / error state when conversation changes
-    useEffect(() => {
         setSendError(null);
         setSendNotice(null);
         setQuietHoursRequiredByServer(false);
         setQuietHoursBypass(false);
         setOperatorReason('');
-    }, [activeConv?.id]);
+        setIsTemplateDrawerOpen(false);
+        if (isReadOnlyChannel) {
+            setIsPrivate(true);
+            setComposerMode('free');
+        } else if (isDraftConversation) {
+            setComposerMode(supportsMetaTemplates ? 'template' : 'free');
+        } else if (!supportsMetaTemplates) {
+            setComposerMode('free');
+        }
+    }, [composerResetKey, draftText, isDraftConversation, isReadOnlyChannel, supportsMetaTemplates]);
+
+    // Public replies require templates after expiry or on lazy draft threads; private notes remain available.
+    useEffect(() => {
+        if (isReadOnlyChannel) {
+            setIsPrivate(true);
+            setComposerMode('free');
+            return;
+        }
+        if ((isDraftConversation || (has24hWindow && !windowStatus.inside24hWindow)) && !isPrivate) {
+            setComposerMode(supportsMetaTemplates ? 'template' : 'free');
+        }
+    }, [has24hWindow, supportsMetaTemplates, isReadOnlyChannel, isDraftConversation, windowStatus.inside24hWindow, isPrivate]);
 
     const currentTemplate = useMemo(
         () => availableTemplates.find((t) => t.name === selectedTemplateName) || availableTemplates[0] || normalizeTemplate(FALLBACK_APPROVED_TEMPLATES[0], isRTL),
@@ -299,7 +344,7 @@ export const ReplyComposer = ({
         const hint = field.hint;
         if (hint === 'contact') return customerName;
         if (hint === 'tracking') return trackingNumber;
-        if (hint === 'destination') return activeShipment?.destination || '';
+        if (hint === 'destination') return formatDestination(activeShipment?.destination);
         if (hint === 'date') return formatKuwaitDate();
         if (hint === 'amount') {
             const rawAmount = activeShipment?.codAmount ?? activeShipment?.remainingBalance;
@@ -415,7 +460,7 @@ export const ReplyComposer = ({
             return;
         }
 
-        const isTemplateMode = !isPrivate && (composerMode === 'template' || !windowStatus.inside24hWindow);
+        const isTemplateMode = !isPrivate && supportsMetaTemplates && (composerMode === 'template' || isDraftConversation || (has24hWindow && !windowStatus.inside24hWindow));
         if (isTemplateMode && missingQuietHoursReason) {
             setSendError(isRTL
                 ? 'يرجى إدخال سبب الاستثناء لإرسال القالب خلال ساعات الهدوء.'
@@ -501,7 +546,6 @@ export const ReplyComposer = ({
             handleSend();
         }
     };
-
     return (
         <div
             data-testid="reply-composer-pane"

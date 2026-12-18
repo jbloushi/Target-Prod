@@ -12,6 +12,7 @@ export const MessageThread = ({ conversation, onToggleContext }) => {
         messages,
         windowStatus,
         loadingMessages,
+        messagesError,
         toggleConversationStatus
     } = useSupportChat();
 
@@ -205,6 +206,15 @@ export const MessageThread = ({ conversation, onToggleContext }) => {
                 }}
                 className="flex-1 overflow-y-auto p-4 space-y-4 bg-slate-50 dark:bg-slate-950/60"
             >
+                {messagesError && (
+                    <div
+                        data-testid="messages-error-banner"
+                        className="p-2.5 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800/60 text-rose-700 dark:text-rose-300 text-xs font-semibold flex items-center gap-2"
+                    >
+                        <span className="material-symbols-outlined text-sm shrink-0">error</span>
+                        <span>{messagesError}</span>
+                    </div>
+                )}
                 {loadingMessages && messages.length === 0 ? (
                     <div className="p-8 text-center space-y-2">
                         <span className="inline-block w-5 h-5 border-2 border-primary border-t-transparent rounded-full animate-spin" />

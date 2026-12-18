@@ -272,36 +272,58 @@ export const ShipmentSidebarV2 = ({
                                 roleAliases.includes((l.recipientRole || '').toLowerCase())
                             );
                             const latestLog = roleLogs[0] || null;
+                            const roleConvLog = roleLogs.find((l) => l.chatwootConversationId) || latestLog;
                             const logStatus = (latestLog?.status || '').toUpperCase();
                             const isSent = ['SENT', 'DELIVERED', 'READ', 'SUBMITTED'].includes(logStatus);
                             const isFailed = logStatus === 'FAILED';
                             const phone = latestLog?.recipientPhone || (isSenderRole ? sender?.phone : receiver?.phone) || '';
+                            const roleRecipientName = isSenderRole
+                                ? (sender?.company || sender?.contactPerson || sender?.name || (isRTL ? 'الراسل' : 'Shipper'))
+                                : (receiver?.company || receiver?.contactPerson || receiver?.name || (isRTL ? 'المستلم' : 'Consignee'));
 
                             return (
                                 <div key={role.key} className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-800 space-y-1.5 text-xs">
                                     <div className="flex items-center justify-between gap-2">
                                         <span className="font-bold text-slate-900 dark:text-white">{role.label}</span>
-                                        {!isSent ? (
+                                        <div className="flex items-center gap-1.5 shrink-0">
                                             <button
                                                 type="button"
-                                                onClick={() => onSendWhatsAppRole(role.key, isFailed)}
-                                                disabled={sendingWhatsAppRole === role.key}
-                                                className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border cursor-pointer disabled:opacity-50 ${
-                                                    isFailed
-                                                        ? 'border-rose-300 text-rose-700 dark:text-rose-300'
-                                                        : 'border-emerald-300 text-emerald-700 dark:text-emerald-300'
-                                                }`}
+                                                onClick={() => onOpenChatwoot({
+                                                    party: role.key,
+                                                    phone,
+                                                    recipientName: roleRecipientName,
+                                                    conversationId: roleConvLog?.chatwootConversationId || null,
+                                                    accountId: roleConvLog?.chatwootAccountId || shipment?.chatwootAccountId || '1'
+                                                })}
+                                                data-testid={`sidebar-inbox-${role.key}-btn`}
+                                                className="px-2 py-1 rounded-lg text-[11px] font-bold border border-primary/30 text-primary dark:text-sky-400 hover:bg-primary/10 cursor-pointer inline-flex items-center gap-1"
+                                                title={isRTL ? 'فتح محادثة صندوق الوارد' : 'Open Inbox'}
                                             >
-                                                {sendingWhatsAppRole === role.key ? '...' : isFailed ? (isRTL ? 'إعادة' : 'Retry') : (isRTL ? 'إرسال' : 'Send')}
+                                                <span className="material-symbols-outlined text-[12px]" aria-hidden="true">support_agent</span>
+                                                <span>{isRTL ? 'صندوق الوارد' : 'Inbox'}</span>
                                             </button>
-                                        ) : (
-                                            <Link
-                                                to={`/admin/whatsapp-logs-v2?search=${shipment.trackingNumber}`}
-                                                className="text-[11px] font-bold text-primary dark:text-sky-400 hover:underline"
-                                            >
-                                                {isRTL ? 'السجلات' : 'Logs'}
-                                            </Link>
-                                        )}
+                                            {!isSent ? (
+                                                <button
+                                                    type="button"
+                                                    onClick={() => onSendWhatsAppRole(role.key, isFailed)}
+                                                    disabled={sendingWhatsAppRole === role.key}
+                                                    className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border cursor-pointer disabled:opacity-50 ${
+                                                        isFailed
+                                                            ? 'border-rose-300 text-rose-700 dark:text-rose-300'
+                                                            : 'border-emerald-300 text-emerald-700 dark:text-emerald-300'
+                                                    }`}
+                                                >
+                                                    {sendingWhatsAppRole === role.key ? '...' : isFailed ? (isRTL ? 'إعادة' : 'Retry') : (isRTL ? 'إرسال' : 'Send')}
+                                                </button>
+                                            ) : (
+                                                <Link
+                                                    to={`/admin/whatsapp-logs-v2?search=${shipment.trackingNumber}`}
+                                                    className="text-[11px] font-bold text-primary dark:text-sky-400 hover:underline"
+                                                >
+                                                    {isRTL ? 'السجلات' : 'Logs'}
+                                                </Link>
+                                            )}
+                                        </div>
                                     </div>
                                     <div className="flex items-center justify-between gap-2">
                                         <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
