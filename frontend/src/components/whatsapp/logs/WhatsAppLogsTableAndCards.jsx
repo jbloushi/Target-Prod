@@ -85,6 +85,7 @@ export const WhatsAppLogsTableAndCards = ({
                                 const sentAt = resolveWhatsAppSentAt(log);
                                 const maskedPhone = revealedMap[log.id]?.recipientPhone || log.recipientPhoneMasked || log.recipientPhone || '****';
                                 const senderDisplay = log.confirmedSenderId || log.intendedSenderId || log.confirmedInboxId || log.chatwootInboxId || '—';
+                                const resolvedInvoiceNumber = log.invoiceNumber || log.shipment?.invoiceNumber || null;
 
                                 return (
                                     <React.Fragment key={log.id}>
@@ -102,6 +103,16 @@ export const WhatsAppLogsTableAndCards = ({
                                                         <span>{log.shipmentId || '—'}</span>
                                                     )}
                                                 </div>
+                                                {resolvedInvoiceNumber && (
+                                                    <div className="mt-0.5">
+                                                        <span
+                                                            data-testid={`log-invoice-${log.id}`}
+                                                            className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-mono font-semibold bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700"
+                                                        >
+                                                            {resolvedInvoiceNumber}
+                                                        </span>
+                                                    </div>
+                                                )}
                                                 <div className="text-[11px] text-slate-500 dark:text-slate-400">
                                                     {log.messageCategory || 'SHIPMENT_LIFECYCLE'}
                                                 </div>
@@ -234,6 +245,7 @@ export const WhatsAppLogsTableAndCards = ({
                     const previewMeta = getWhatsAppPreviewMetadata(log, lang);
                     const sentAt = resolveWhatsAppSentAt(log);
                     const maskedPhone = revealedMap[log.id]?.recipientPhone || log.recipientPhoneMasked || log.recipientPhone || '****';
+                    const resolvedInvoiceNumber = log.invoiceNumber || log.shipment?.invoiceNumber || null;
 
                     return (
                         <div
@@ -246,6 +258,16 @@ export const WhatsAppLogsTableAndCards = ({
                                     <div className="font-semibold text-sm text-slate-900 dark:text-white truncate">
                                         {log.trackingNumber || log.shipmentId || '—'}
                                     </div>
+                                    {resolvedInvoiceNumber && (
+                                        <div className="mt-0.5">
+                                            <span
+                                                data-testid={`log-card-invoice-${log.id}`}
+                                                className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-mono font-semibold bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700"
+                                            >
+                                                {resolvedInvoiceNumber}
+                                            </span>
+                                        </div>
+                                    )}
                                     <div className="text-xs text-slate-500 dark:text-slate-400">
                                         {log.eventType} • {log.recipientRole}
                                     </div>

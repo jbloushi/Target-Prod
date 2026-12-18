@@ -16,6 +16,11 @@ const chatwootNotificationService = require('../services/chatwootNotificationSer
 const WebhookDispatcher = require('../services/WebhookDispatcher');
 const { isTrackingSyncDue, markTrackingSynced, triggerBackgroundTrackingSync } = require('../services/queue/trackingCache');
 const diagnosticAttemptLog = require('../services/diagnosticAttemptLog.service');
+const {
+    buildShipmentInvoiceSearchConditions,
+    buildExactShipmentInvoiceConditions,
+    extractShipmentInvoiceNumber
+} = require('../utils/invoiceSearch.util');
 
 /**
  * Resolve date range filter from query params
@@ -750,6 +755,62 @@ exports.getShipmentByTrackingNumber = async (req, res) => {
         }
 
         const cleanNumeric = String(trackingNumber || '').replace(/^TRK-/i, '').replace(/^ARM-/i, '').trim();
+        const userSuppressRates = isUserRateSuppressed(req.user);
+
+        const shipmentInclude = {
+            user: {
+                select: { id: true, name: true, email: true, role: true }
+            },
+            organization: {
+                select: { id: true, name: true }
+            },
+            notificationLogs: {
+                orderBy: { createdAt: 'desc' },
+                take: 20,
+                select: {
+                    id: true,
+                    eventType: true,
+                    recipientRole: true,
+                    recipientName: true,
+                    recipientPhone: true,
+                    provider: true,
+                    chatwootContactId: true,
+                    chatwootConversationId: true,
+                    templateName: true,
+                    status: true,
+                    errorMessage: true,
+                    sentAt: true,
+                    createdAt: true,
+                    updatedAt: true
+                }
+            },
+            conversationLinks: {
+                orderBy: { updatedAt: 'desc' },
+                select: {
+                    id: true,
+                    partyRole: true,
+                    chatwootAccountId: true,
+                    chatwootInboxId: true,
+                    chatwootContactId: true,
+                    chatwootConversationId: true,
+                    recipientPhoneMasked: true,
+                    recipientName: true,
+                    lastMessageAt: true,
+                    updatedAt: true
+                }
+            }
+        };
+
+        if (!userSuppressRates) {
+            shipmentInclude.invoiceLines = {
+                select: {
+                    invoice: {
+                        select: { invoiceNumber: true }
+                    }
+                },
+                take: 1
+            };
+        }
 
         const shipment = await prisma.shipment.findFirst({
             where: {
@@ -758,52 +819,11 @@ exports.getShipmentByTrackingNumber = async (req, res) => {
                     { trackingNumber: `TRK-${cleanNumeric}` },
                     { trackingNumber: cleanNumeric },
                     { dhlTrackingNumber: cleanNumeric },
-                    { carrierShipmentId: cleanNumeric }
+                    { carrierShipmentId: cleanNumeric },
+                    ...buildExactShipmentInvoiceConditions(trackingNumber, { includeArInvoice: !userSuppressRates })
                 ]
             },
-            include: {
-                user: {
-                    select: { id: true, name: true, email: true, role: true }
-                },
-                organization: {
-                    select: { id: true, name: true }
-                },
-                notificationLogs: {
-                    orderBy: { createdAt: 'desc' },
-                    take: 20,
-                    select: {
-                        id: true,
-                        eventType: true,
-                        recipientRole: true,
-                        recipientName: true,
-                        recipientPhone: true,
-                        provider: true,
-                        chatwootContactId: true,
-                        chatwootConversationId: true,
-                        templateName: true,
-                        status: true,
-                        errorMessage: true,
-                        sentAt: true,
-                        createdAt: true,
-                        updatedAt: true
-                    }
-                },
-                conversationLinks: {
-                    orderBy: { updatedAt: 'desc' },
-                    select: {
-                        id: true,
-                        partyRole: true,
-                        chatwootAccountId: true,
-                        chatwootInboxId: true,
-                        chatwootContactId: true,
-                        chatwootConversationId: true,
-                        recipientPhoneMasked: true,
-                        recipientName: true,
-                        lastMessageAt: true,
-                        updatedAt: true
-                    }
-                }
-            }
+            include: shipmentInclude
         });
 
         if (!shipment) {
@@ -859,6 +879,8 @@ exports.getShipmentByTrackingNumber = async (req, res) => {
             shipment.awbUrl = null; 
             shipment.documents = [];
         }
+        const invoiceNumber = extractShipmentInvoiceNumber(shipment, { includeArInvoice: !suppressRates });
+        delete shipment.invoiceLines;
 
         // Sync tracking from carrier synchronously when: explicitly requested, has only baseline, or TTL has expired
         // Always synchronous on detail view so the response contains the latest tracking data
@@ -941,7 +963,7 @@ exports.getShipmentByTrackingNumber = async (req, res) => {
         const dangerousGoods = shipment.dangerousGoods || shipment.origin?.dangerousGoods || (shipment.serviceCode === 'Y' ? { contains: true, code: '1266', unCode: '1266', properShippingName: 'PERFUMERY PRODUCTS', hazardClass: '3', packingGroup: 'II' } : { contains: false });
         const isTest = shipment.pricingSnapshot?.isTest === true || shipment.pricingSnapshot?.environment === 'test' || shipment.isTest === true;
         const environment = isTest ? 'test' : (shipment.pricingSnapshot?.environment || 'production');
-        res.status(200).json({ success: true, data: { ...shipment, isTest, environment, dangerousGoods, rawHistory, displayHistory, history: displayHistory } });
+        res.status(200).json({ success: true, data: { ...shipment, invoiceNumber, isTest, environment, dangerousGoods, rawHistory, displayHistory, history: displayHistory } });
     } catch (error) {
         logger.error('Error fetching shipment:', error);
         res.status(500).json({ success: false, error: 'Failed to fetch shipment' });
@@ -1069,7 +1091,8 @@ exports.getAllShipments = async (req, res) => {
                 { origin: { path: '$.addressLine1', string_contains: queryStr } },
                 { origin: { path: '$.postalCode', string_contains: queryStr } },
                 { user: { phone: { contains: queryStr } } },
-                { user: { name: { contains: queryStr } } }
+                { user: { name: { contains: queryStr } } },
+                ...buildShipmentInvoiceSearchConditions(queryStr, { includeArInvoice: !suppressRates })
             ];
 
             if (cleanDigits.length >= 4 && cleanDigits !== queryStr) {
@@ -1140,11 +1163,23 @@ exports.getAllShipments = async (req, res) => {
                 user: { select: { id: true, name: true, email: true, role: true } },
                 organization: { select: { id: true, name: true } }
             };
+            if (!suppressRates) {
+                shipmentListQuery.select.invoiceLines = {
+                    select: { invoice: { select: { invoiceNumber: true } } },
+                    take: 1
+                };
+            }
         } else {
             shipmentListQuery.include = {
                 user: { select: { id: true, name: true, email: true, role: true } },
                 organization: { select: { id: true, name: true } }
             };
+            if (!suppressRates) {
+                shipmentListQuery.include.invoiceLines = {
+                    select: { invoice: { select: { invoiceNumber: true } } },
+                    take: 1
+                };
+            }
         }
 
         const [shipments, totalCount] = await Promise.all([
@@ -1165,6 +1200,8 @@ exports.getAllShipments = async (req, res) => {
                 delete s.awbUrl;
                 s.documents = [];
             }
+            s.invoiceNumber = extractShipmentInvoiceNumber(s, { includeArInvoice: !suppressRates });
+            delete s.invoiceLines;
             s.isTest = s.pricingSnapshot?.isTest === true || s.pricingSnapshot?.environment === 'test' || s.isTest === true;
             s.environment = s.isTest ? 'test' : (s.pricingSnapshot?.environment || 'production');
             s.dangerousGoods = s.dangerousGoods || s.origin?.dangerousGoods || { contains: false };

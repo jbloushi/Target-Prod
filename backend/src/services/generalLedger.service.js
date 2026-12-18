@@ -648,7 +648,7 @@ const getAccountLedger = async ({ accountCode, fromDate, toDate, page = 1, limit
 /**
  * Lists Journal Entries with pagination & filter.
  */
-const listJournalEntries = async ({ page = 1, limit = 20, sourceType, status, fromDate, toDate }) => {
+const listJournalEntries = async ({ page = 1, limit = 20, sourceType, status, fromDate, toDate, search }) => {
   const where = {};
   if (sourceType) where.sourceType = sourceType;
   if (status) where.status = status;
@@ -656,6 +656,14 @@ const listJournalEntries = async ({ page = 1, limit = 20, sourceType, status, fr
     where.date = {};
     if (fromDate) where.date.gte = new Date(fromDate);
     if (toDate) where.date.lte = new Date(toDate);
+  }
+  const q = String(search || '').trim();
+  if (q) {
+    where.OR = [
+      { entryNumber: { contains: q } },
+      { reference: { contains: q } },
+      { notes: { contains: q } }
+    ];
   }
 
   const [items, total] = await Promise.all([

@@ -145,6 +145,38 @@ async function captureExchangeRateSnapshot(invoiceCurrency) {
     }
 }
 
+function buildShipmentInvoiceSearchOR(query) {
+    const q = String(query || '').trim();
+    if (!q) return [];
+    return [
+        { trackingNumber: { contains: q } },
+        { dhlTrackingNumber: { contains: q } },
+        { carrierShipmentId: { contains: q } },
+        { phenixSourceKey: { contains: q } },
+        { documents: { path: '$.invoiceNumber', string_contains: q } },
+        { documents: { path: '$.phenixBillId', string_contains: q } },
+        { documents: { path: '$.phenixReceiptNo', string_contains: q } },
+        { documents: { path: '$.commercialInvoiceNumber', string_contains: q } },
+        { documents: { path: '$.customsInvoiceNumber', string_contains: q } },
+        { documents: { path: '$.customsInvoice.invoiceNumber', string_contains: q } },
+        { documents: { path: '$.customsInvoice.invoiceNum', string_contains: q } }
+    ];
+}
+
+function resolveShipmentDocInvoiceNumber(shipment) {
+    const docs = shipment?.documents && typeof shipment.documents === 'object' ? shipment.documents : {};
+    return (
+        docs.invoiceNumber
+        || docs.phenixReceiptNo
+        || docs.phenixBillId
+        || docs.customsInvoice?.invoiceNumber
+        || docs.customsInvoice?.invoiceNum
+        || docs.commercialInvoiceNumber
+        || docs.customsInvoiceNumber
+        || null
+    );
+}
+
 /**
  * Lists un-invoiced shipments (no active InvoiceLine on a non-void invoice)
  * with Gross Total, Already Paid (totalPaid), and Net Balance Due (remainingBalance),
@@ -166,7 +198,7 @@ async function listBillableShipments({ organizationId, search, limit = 100 } = {
         where.organizationId = organizationId === 'none' ? null : organizationId;
     }
     if (search && String(search).trim()) {
-        where.trackingNumber = { contains: String(search).trim() };
+        where.OR = buildShipmentInvoiceSearchOR(search);
     }
 
     const shipments = await prisma.shipment.findMany({
@@ -182,6 +214,8 @@ async function listBillableShipments({ organizationId, search, limit = 100 } = {
             totalPaid: true,
             remainingBalance: true,
             pricingSnapshot: true,
+            phenixSourceKey: true,
+            documents: true,
             createdAt: true
         },
         orderBy: { createdAt: 'desc' },
@@ -198,6 +232,8 @@ async function listBillableShipments({ organizationId, search, limit = 100 } = {
         return {
             id: s.id,
             trackingNumber: s.trackingNumber,
+            invoiceNumber: resolveShipmentDocInvoiceNumber(s),
+            phenixSourceKey: s.phenixSourceKey || null,
             organizationId: s.organizationId,
             status: s.status,
             currency: cur,
@@ -819,7 +855,7 @@ async function voidInvoice({ invoiceId, reason, voidedBy }) {
     });
 }
 
-async function listInvoices({ organizationId, status, page = 1, limit = 20 }) {
+async function listInvoices({ organizationId, status, search, page = 1, limit = 20 }) {
     const parsedLimit = Math.min(Math.max(parseInt(limit) || 20, 1), 1000);
     const parsedPage = Math.max(parseInt(page) || 1, 1);
     const where = {};
@@ -827,6 +863,26 @@ async function listInvoices({ organizationId, status, page = 1, limit = 20 }) {
         where.organizationId = organizationId === 'none' ? null : organizationId;
     }
     if (status) where.status = status;
+
+    const q = String(search || '').trim();
+    if (q) {
+        where.OR = [
+            { invoiceNumber: { contains: q } },
+            { notes: { contains: q } },
+            { organization: { name: { contains: q } } },
+            {
+                lines: {
+                    some: {
+                        isActive: true,
+                        OR: [
+                            { trackingNumber: { contains: q } },
+                            { shipment: { OR: buildShipmentInvoiceSearchOR(q) } }
+                        ]
+                    }
+                }
+            }
+        ];
+    }
 
     let data;
     let total;

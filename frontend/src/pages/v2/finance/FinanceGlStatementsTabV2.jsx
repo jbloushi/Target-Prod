@@ -7,9 +7,18 @@ import { EmptyStateV2 } from '../components/EmptyStateV2';
 export const FinanceGlStatementsTabV2 = ({
     isRTL = false,
     canManagePayments = false,
-    formatKWD
+    formatKWD,
+    searchQuery = ''
 }) => {
     const { enqueueSnackbar } = useSnackbar();
+    const [debouncedSearch, setDebouncedSearch] = useState('');
+
+    useEffect(() => {
+        const timer = setTimeout(() => {
+            setDebouncedSearch(searchQuery.trim());
+        }, 300);
+        return () => clearTimeout(timer);
+    }, [searchQuery]);
     const [subTab, setSubTab] = useState('statements'); // 'statements' | 'journal' | 'coa' | 'periods'
     const [statementType, setStatementType] = useState('trial-balance'); // 'trial-balance' | 'income-statement' | 'balance-sheet'
     const [asOfDate, setAsOfDate] = useState(new Date().toISOString().split('T')[0]);
@@ -60,7 +69,7 @@ export const FinanceGlStatementsTabV2 = ({
         try {
             const [accRes, jeRes, perRes] = await Promise.all([
                 financeService.listAccounts().catch(() => ({ data: [] })),
-                financeService.listJournalEntries({ limit: 50 }).catch(() => ({ data: [] })),
+                financeService.listJournalEntries({ limit: 50, search: debouncedSearch || undefined }).catch(() => ({ data: [] })),
                 financeService.listAccountingPeriods().catch(() => ({ data: [] }))
             ]);
             setAccounts(Array.isArray(accRes?.data) ? accRes.data : Array.isArray(accRes?.accounts) ? accRes.accounts : []);
@@ -69,7 +78,7 @@ export const FinanceGlStatementsTabV2 = ({
         } finally {
             setLoading(false);
         }
-    }, []);
+    }, [debouncedSearch]);
 
     useEffect(() => {
         if (subTab === 'statements') {
@@ -134,6 +143,18 @@ export const FinanceGlStatementsTabV2 = ({
             enqueueSnackbar(err?.response?.data?.error || err.message, { variant: 'error' });
         }
     };
+
+    const filteredJournalEntries = journalEntries.filter((je) => {
+        const q = searchQuery.trim().toLowerCase();
+        if (!q) return true;
+        if (debouncedSearch.toLowerCase() === q) return true;
+        return (
+            String(je.entryNumber || '').toLowerCase().includes(q) ||
+            String(je.reference || '').toLowerCase().includes(q) ||
+            String(je.notes || '').toLowerCase().includes(q) ||
+            String(je.sourceType || '').toLowerCase().includes(q)
+        );
+    });
 
     const statementRows = Array.isArray(statementData?.accounts)
         ? statementData.accounts
@@ -316,7 +337,7 @@ export const FinanceGlStatementsTabV2 = ({
                 <div>
                     <div className="px-4 py-3 flex items-center justify-between border-b border-slate-100 dark:border-slate-800 text-xs">
                         <span className="font-bold text-slate-600 dark:text-slate-300">
-                            {journalEntries.length} {isRTL ? 'قيد يومية' : 'journal entries'}
+                            {filteredJournalEntries.length} {isRTL ? 'قيد يومية' : 'journal entries'}
                         </span>
                         {canManagePayments && (
                             <button
@@ -328,7 +349,7 @@ export const FinanceGlStatementsTabV2 = ({
                             </button>
                         )}
                     </div>
-                    {journalEntries.length === 0 ? (
+                    {filteredJournalEntries.length === 0 ? (
                         <EmptyStateV2 icon="menu_book" title={isRTL ? 'لا توجد قيود' : 'No journal entries'} description="" />
                     ) : (
                         <div className="overflow-x-auto">
@@ -343,7 +364,7 @@ export const FinanceGlStatementsTabV2 = ({
                                     </tr>
                                 </thead>
                                 <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80">
-                                    {journalEntries.map((je) => (
+                                    {filteredJournalEntries.map((je) => (
                                         <tr key={je.id} className="hover:bg-slate-50/80 dark:hover:bg-slate-800/50">
                                             <td className="py-2.5 px-3 font-mono font-bold text-primary dark:text-sky-400">
                                                 {je.entryNumber || je.id}

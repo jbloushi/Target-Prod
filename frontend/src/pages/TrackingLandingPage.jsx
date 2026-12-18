@@ -72,7 +72,7 @@ export const TrackingLandingPage = () => {
               Direct Consignment Lookup
             </h2>
             <p className="text-xs text-base-content/60 mt-1">
-              Enter internal waybill, carrier master tracking number, or customer order reference.
+              Enter internal waybill, carrier master tracking number, invoice #, or customer order reference.
             </p>
           </div>
 
@@ -88,7 +88,7 @@ export const TrackingLandingPage = () => {
                   setTrackingNumber(e.target.value);
                   if (error) setError('');
                 }}
-                placeholder="e.g. TRK-KW-TRANSIT-005, DGR-KW-DEMO-001..."
+                placeholder="e.g. TRK-KW-TRANSIT-005, INV-PH-1234, DGR-KW-DEMO-001..."
                 className={`input input-bordered w-full pl-11 pr-4 font-mono font-medium text-sm focus:input-primary ${
                   error ? 'input-error' : ''
                 }`}

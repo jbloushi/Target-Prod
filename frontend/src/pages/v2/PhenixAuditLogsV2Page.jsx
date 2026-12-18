@@ -85,8 +85,15 @@ export const PhenixAuditLogsV2Page = () => {
                 if (missingFieldFilter === 'COUNTRY' && !missing.includes('Destination Country')) return false;
             }
             if (!q) return true;
+            const bill = String(item.billId || '').toLowerCase();
+            const receipt = String(item.receiptNo || '').toLowerCase();
+            const invPhBill = bill ? `inv-ph-${bill}` : '';
+            const invPhReceipt = receipt ? `inv-ph-${receipt}` : '';
             return (
-                String(item.billId || '').toLowerCase().includes(q) ||
+                bill.includes(q) ||
+                receipt.includes(q) ||
+                invPhBill.includes(q) ||
+                invPhReceipt.includes(q) ||
                 String(item.carrierTracking || '').toLowerCase().includes(q) ||
                 String(item.receiverName || '').toLowerCase().includes(q) ||
                 String(item.receiverPhone || '').toLowerCase().includes(q) ||
@@ -238,7 +245,7 @@ export const PhenixAuditLogsV2Page = () => {
                                 type="text"
                                 value={search}
                                 onChange={(e) => setSearch(e.target.value)}
-                                placeholder={lang === 'ar' ? 'بحث برقم الفاتورة، البوليصة، المستلم، أو الهاتف...' : 'Search by Bill ID, AWB, Receiver, or Phone...'}
+                                placeholder={lang === 'ar' ? 'بحث برقم الفاتورة، الإيصال (INV-PH)، البوليصة، المستلم، أو الهاتف...' : 'Search by Bill ID, Receipt / INV-PH #, AWB, Receiver, or Phone...'}
                                 className="w-full ps-9 pe-4 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/70 text-xs text-slate-900 dark:text-slate-100 placeholder:text-slate-400"
                             />
                         </div>

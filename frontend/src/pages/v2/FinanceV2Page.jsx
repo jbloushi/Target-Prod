@@ -746,6 +746,14 @@ export const FinanceV2Page = () => {
         isClientRole ? 'invoices' : 'invoices'
     ); // 'invoices' | 'ledger' | 'cod' | 'cogs'
     const [searchQuery, setSearchQuery] = useState('');
+    const [debouncedSearch, setDebouncedSearch] = useState('');
+
+    useEffect(() => {
+        const timer = setTimeout(() => {
+            setDebouncedSearch(searchQuery.trim());
+        }, 300);
+        return () => clearTimeout(timer);
+    }, [searchQuery]);
 
     // Data State
     const [organizations, setOrganizations] = useState([]);
@@ -797,6 +805,14 @@ export const FinanceV2Page = () => {
     const [loadingBillable, setLoadingBillable] = useState(false);
     const [selectedShipmentIds, setSelectedShipmentIds] = useState([]);
     const [billableSearch, setBillableSearch] = useState('');
+    const [debouncedBillableSearch, setDebouncedBillableSearch] = useState('');
+
+    useEffect(() => {
+        const timer = setTimeout(() => {
+            setDebouncedBillableSearch(billableSearch.trim());
+        }, 250);
+        return () => clearTimeout(timer);
+    }, [billableSearch]);
 
     // Pay / Allocate Invoice Drawer State
     const [payInvoiceTarget, setPayInvoiceTarget] = useState(null);
@@ -867,7 +883,8 @@ export const FinanceV2Page = () => {
                     ),
                     track(
                         financeService.listInvoices(orgParam, {
-                            period: periodParam
+                            period: periodParam,
+                            search: debouncedSearch || undefined
                         }),
                         { data: [] }
                     ),
@@ -875,7 +892,8 @@ export const FinanceV2Page = () => {
                         financeService.getLedger({
                             orgId: orgParam,
                             limit: 50,
-                            period: periodParam
+                            period: periodParam,
+                            search: debouncedSearch || undefined
                         }),
                         { data: [] }
                     ),
@@ -897,7 +915,7 @@ export const FinanceV2Page = () => {
                             financeService.getProfitabilityReport({
                                 orgId: orgParam !== 'all' ? orgParam : undefined,
                                 period: periodParam,
-                                search: searchQuery.trim() || undefined
+                                search: debouncedSearch || undefined
                             }),
                             { data: null }
                         ),
@@ -952,7 +970,8 @@ export const FinanceV2Page = () => {
                     clientOrgId
                         ? track(
                               financeService.listInvoices(clientOrgId, {
-                                  period: periodParam
+                                  period: periodParam,
+                                  search: debouncedSearch || undefined
                               }),
                               { data: [] }
                           )
@@ -1004,6 +1023,7 @@ export const FinanceV2Page = () => {
         canViewCostData,
         selectedOrgId,
         selectedPeriod,
+        debouncedSearch,
         user
     ]);
 
@@ -1270,6 +1290,7 @@ export const FinanceV2Page = () => {
                       category: entry.category || 'FREIGHT_CHARGE',
                       reference: entry.referenceId || entry.reference || '—',
                       description: entry.description || 'Ledger entry',
+                      invoiceNumber: entry.metadata?.invoiceNumber || null,
                       amount: Number(entry.amount || 0),
                       currency: entry.currency || 'KWD'
                   }))
@@ -1293,14 +1314,18 @@ export const FinanceV2Page = () => {
                   }));
 
         if (!q) return baseRows;
+        if (ledger.length > 0 && debouncedSearch.toLowerCase() === q) {
+            return baseRows;
+        }
         return baseRows.filter(
             (r) =>
                 String(r.reference).toLowerCase().includes(q) ||
                 String(r.description).toLowerCase().includes(q) ||
                 String(r.orgName).toLowerCase().includes(q) ||
-                String(r.category).toLowerCase().includes(q)
+                String(r.category).toLowerCase().includes(q) ||
+                String(r.invoiceNumber || '').toLowerCase().includes(q)
         );
-    }, [ledger, shipments, currentScopeName, searchQuery]);
+    }, [ledger, shipments, currentScopeName, searchQuery, debouncedSearch]);
 
     // Synthesize Invoice / Billing Statement rows so both Org & Solo accounts have actionable billing records
     const displayInvoiceRows = useMemo(() => {
@@ -1330,6 +1355,9 @@ export const FinanceV2Page = () => {
                   }));
 
         if (!q) return baseInvoices;
+        if (invoices.length > 0 && debouncedSearch.toLowerCase() === q) {
+            return baseInvoices;
+        }
         return baseInvoices.filter(
             (inv) =>
                 String(inv.invoiceNumber || '')
@@ -1340,9 +1368,17 @@ export const FinanceV2Page = () => {
                     .includes(q) ||
                 String(inv.status || '')
                     .toLowerCase()
-                    .includes(q)
+                    .includes(q) ||
+                String(inv.notes || '')
+                    .toLowerCase()
+                    .includes(q) ||
+                (inv.lines || []).some((l) =>
+                    String(l.trackingNumber || l.description || '')
+                        .toLowerCase()
+                        .includes(q)
+                )
         );
-    }, [invoices, shipments, currentScopeName, searchQuery]);
+    }, [invoices, shipments, currentScopeName, searchQuery, debouncedSearch]);
 
     const handlePostQuickPayment = async (e) => {
         e.preventDefault();
@@ -1457,15 +1493,23 @@ export const FinanceV2Page = () => {
         if (!isInvoiceModalOpen || invoiceMode !== 'shipments' || !effectiveInvoiceOrgId) {
             return;
         }
+        setSelectedShipmentIds([]);
+    }, [isInvoiceModalOpen, invoiceMode, effectiveInvoiceOrgId]);
+
+    useEffect(() => {
+        if (!isInvoiceModalOpen || invoiceMode !== 'shipments' || !effectiveInvoiceOrgId) {
+            return;
+        }
         let cancelled = false;
         const fetchBillable = async () => {
             try {
                 setLoadingBillable(true);
-                const res = await financeService.getBillableShipments(effectiveInvoiceOrgId);
+                const res = await financeService.getBillableShipments(effectiveInvoiceOrgId, {
+                    search: debouncedBillableSearch || undefined
+                });
                 if (!cancelled) {
                     const list = Array.isArray(res?.data) ? res.data : [];
                     setBillableShipments(list);
-                    setSelectedShipmentIds([]);
                 }
             } catch {
                 if (!cancelled) {
@@ -1479,7 +1523,7 @@ export const FinanceV2Page = () => {
         return () => {
             cancelled = true;
         };
-    }, [isInvoiceModalOpen, invoiceMode, effectiveInvoiceOrgId]);
+    }, [isInvoiceModalOpen, invoiceMode, effectiveInvoiceOrgId, debouncedBillableSearch]);
 
     const handleCreateInvoice = async (e) => {
         e.preventDefault();
@@ -2574,8 +2618,8 @@ export const FinanceV2Page = () => {
                                     onChange={(e) => setSearchQuery(e.target.value)}
                                     placeholder={
                                         isRTL
-                                            ? 'بحث برقم الفاتورة أو الشحنة...'
-                                            : 'Search invoice, AWB, org...'
+                                            ? 'بحث برقم الفاتورة أو الشحنة أو فينكس...'
+                                            : 'Search invoice, Phenix #, AWB, org...'
                                     }
                                     aria-label={
                                         isRTL
@@ -3116,6 +3160,7 @@ export const FinanceV2Page = () => {
                                         isRTL={isRTL}
                                         canManagePayments={canManagePayments}
                                         formatKWD={formatKWD}
+                                        searchQuery={searchQuery}
                                     />
                                 </div>
                             )}
@@ -3376,15 +3421,19 @@ export const FinanceV2Page = () => {
                                             type="search"
                                             value={billableSearch}
                                             onChange={(e) => setBillableSearch(e.target.value)}
-                                            placeholder={isRTL ? 'بحث برقم التتبع (AWB)...' : 'Search billable shipments by AWB...'}
+                                            placeholder={isRTL ? 'بحث برقم التتبع أو الفاتورة / فينكس...' : 'Search by AWB, Invoice #, or Phenix #...'}
                                             className="flex-1 min-w-[180px] px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800"
                                         />
                                         <button
                                             type="button"
                                             onClick={() => {
+                                                const bq = billableSearch.trim().toLowerCase();
                                                 const filtered = billableShipments.filter((s) =>
-                                                    !billableSearch.trim() ||
-                                                    String(s.trackingNumber || '').toLowerCase().includes(billableSearch.trim().toLowerCase())
+                                                    !bq
+                                                    || (debouncedBillableSearch.toLowerCase() === bq)
+                                                    || String(s.trackingNumber || '').toLowerCase().includes(bq)
+                                                    || String(s.invoiceNumber || '').toLowerCase().includes(bq)
+                                                    || String(s.phenixSourceKey || '').toLowerCase().includes(bq)
                                                 );
                                                 if (selectedShipmentIds.length === filtered.length && filtered.length > 0) {
                                                     setSelectedShipmentIds([]);
@@ -3417,10 +3466,14 @@ export const FinanceV2Page = () => {
                                                 </thead>
                                                 <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                                                     {billableShipments
-                                                        .filter((s) =>
-                                                            !billableSearch.trim() ||
-                                                            String(s.trackingNumber || '').toLowerCase().includes(billableSearch.trim().toLowerCase())
-                                                        )
+                                                        .filter((s) => {
+                                                            const bq = billableSearch.trim().toLowerCase();
+                                                            return !bq
+                                                                || (debouncedBillableSearch.toLowerCase() === bq)
+                                                                || String(s.trackingNumber || '').toLowerCase().includes(bq)
+                                                                || String(s.invoiceNumber || '').toLowerCase().includes(bq)
+                                                                || String(s.phenixSourceKey || '').toLowerCase().includes(bq);
+                                                        })
                                                         .map((s) => {
                                                             const gross = Number(s.grossAmount ?? s.totalCharge ?? s.price ?? 0);
                                                             const priorPaid = Number(s.totalPaid ?? s.amountPaid ?? 0);

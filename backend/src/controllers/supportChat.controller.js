@@ -78,6 +78,495 @@ function normalizePartyRoleParam(rawRole) {
     return { provided: true, role: null };
 }
 
+const SHIPMENT_CONTEXT_INCLUDE = {
+    organization: true,
+    user: true,
+    invoiceLines: {
+        where: { isActive: true },
+        include: {
+            invoice: {
+                select: { id: true, invoiceNumber: true, status: true }
+            }
+        }
+    }
+};
+
+const MAX_OFF_PAGE_CONVERSATION_FETCHES = 10;
+
+function stripPhenixInvoicePrefix(raw) {
+    if (!raw) return '';
+    return String(raw)
+        .trim()
+        .replace(/^(?:INV-PH-|PH-|BILL\s*#?\s*|RECEIPT\s*#?\s*)/i, '')
+        .trim();
+}
+
+function formatPhenixInvoiceToken(val) {
+    const clean = String(val || '').trim();
+    if (!clean) return null;
+    if (/^(?:INV-|Bill\s*#|Receipt\s*#)/i.test(clean)) return clean;
+    return `INV-PH-${clean}`;
+}
+
+function resolveShipmentInvoiceNumber(shipment) {
+    if (!shipment || typeof shipment !== 'object') return null;
+
+    if (typeof shipment.invoiceNumber === 'string' && shipment.invoiceNumber.trim()) {
+        return shipment.invoiceNumber.trim();
+    }
+
+    if (Array.isArray(shipment.invoiceLines) && shipment.invoiceLines.length > 0) {
+        const activeNonVoid = shipment.invoiceLines.find(
+            (line) => line && line.isActive !== false && line.invoice?.status !== 'void' && line.invoice?.invoiceNumber
+        );
+        if (activeNonVoid?.invoice?.invoiceNumber) {
+            return String(activeNonVoid.invoice.invoiceNumber).trim();
+        }
+        const anyLine = shipment.invoiceLines.find((line) => line?.invoice?.invoiceNumber);
+        if (anyLine?.invoice?.invoiceNumber) {
+            return String(anyLine.invoice.invoiceNumber).trim();
+        }
+    }
+
+    const docs = shipment.documents && typeof shipment.documents === 'object' && !Array.isArray(shipment.documents)
+        ? shipment.documents
+        : null;
+
+    if (docs) {
+        const docCandidates = [
+            docs.invoiceNumber,
+            docs.commercialInvoiceNumber,
+            docs.customsInvoiceNumber,
+            docs.customsInvoice?.invoiceNumber,
+            docs.customsInvoice?.invoiceNum
+        ];
+        for (const cand of docCandidates) {
+            if (cand !== null && cand !== undefined && String(cand).trim()) {
+                return String(cand).trim();
+            }
+        }
+
+        if (docs.phenixReceiptNo && String(docs.phenixReceiptNo).trim()) {
+            return formatPhenixInvoiceToken(docs.phenixReceiptNo);
+        }
+        if (docs.phenixBillId && String(docs.phenixBillId).trim()) {
+            return formatPhenixInvoiceToken(docs.phenixBillId);
+        }
+    }
+
+    if (shipment.phenixSourceKey && String(shipment.phenixSourceKey).trim()) {
+        return String(shipment.phenixSourceKey).trim();
+    }
+
+    return null;
+}
+
+function buildExactShipmentInvoiceConditions(rawQuery) {
+    const q = String(rawQuery || '').trim();
+    if (!q) return [];
+
+    const strippedPhenix = stripPhenixInvoicePrefix(q);
+    const hasStrippedPhenix = Boolean(strippedPhenix && strippedPhenix !== q);
+
+    const conditions = [
+        {
+            invoiceLines: {
+                some: {
+                    isActive: true,
+                    invoice: {
+                        status: { not: 'void' },
+                        invoiceNumber: q
+                    }
+                }
+            }
+        },
+        { phenixSourceKey: q },
+        { documents: { path: '$.invoiceNumber', equals: q } },
+        { documents: { path: '$.commercialInvoiceNumber', equals: q } },
+        { documents: { path: '$.customsInvoiceNumber', equals: q } },
+        { documents: { path: '$.customsInvoice.invoiceNumber', equals: q } },
+        { documents: { path: '$.customsInvoice.invoiceNum', equals: q } },
+        { documents: { path: '$.phenixBillId', equals: q } },
+        { documents: { path: '$.phenixReceiptNo', equals: q } }
+    ];
+
+    if (!/^INV-PH-/i.test(q)) {
+        conditions.push({
+            invoiceLines: {
+                some: {
+                    isActive: true,
+                    invoice: {
+                        status: { not: 'void' },
+                        invoiceNumber: `INV-PH-${q}`
+                    }
+                }
+            }
+        });
+    }
+
+    if (hasStrippedPhenix) {
+        conditions.push(
+            { phenixSourceKey: strippedPhenix },
+            { documents: { path: '$.phenixBillId', equals: strippedPhenix } },
+            { documents: { path: '$.phenixReceiptNo', equals: strippedPhenix } },
+            {
+                invoiceLines: {
+                    some: {
+                        isActive: true,
+                        invoice: {
+                            status: { not: 'void' },
+                            invoiceNumber: `INV-PH-${strippedPhenix}`
+                        }
+                    }
+                }
+            }
+        );
+    }
+
+    return conditions;
+}
+
+function buildContainsShipmentSearchConditions(rawQuery) {
+    const q = String(rawQuery || '').trim();
+    if (!q) return [];
+
+    const strippedPhenix = stripPhenixInvoicePrefix(q);
+    const hasStrippedPhenix = Boolean(strippedPhenix && strippedPhenix !== q);
+
+    const conditions = [
+        { trackingNumber: { contains: q } },
+        { dhlTrackingNumber: { contains: q } },
+        { carrierShipmentId: { contains: q } },
+        {
+            invoiceLines: {
+                some: {
+                    isActive: true,
+                    invoice: {
+                        status: { not: 'void' },
+                        invoiceNumber: { contains: q }
+                    }
+                }
+            }
+        },
+        { phenixSourceKey: { contains: q } },
+        { documents: { path: '$.invoiceNumber', string_contains: q } },
+        { documents: { path: '$.commercialInvoiceNumber', string_contains: q } },
+        { documents: { path: '$.customsInvoiceNumber', string_contains: q } },
+        { documents: { path: '$.customsInvoice.invoiceNumber', string_contains: q } },
+        { documents: { path: '$.customsInvoice.invoiceNum', string_contains: q } },
+        { documents: { path: '$.phenixBillId', string_contains: q } },
+        { documents: { path: '$.phenixReceiptNo', string_contains: q } }
+    ];
+
+    if (hasStrippedPhenix) {
+        conditions.push(
+            { phenixSourceKey: { contains: strippedPhenix } },
+            { documents: { path: '$.phenixBillId', string_contains: strippedPhenix } },
+            { documents: { path: '$.phenixReceiptNo', string_contains: strippedPhenix } }
+        );
+    }
+
+    return conditions;
+}
+
+function buildPayloadInvoiceContainsConditions(rawQuery) {
+    const q = String(rawQuery || '').trim();
+    if (!q) return [];
+
+    const strippedPhenix = stripPhenixInvoicePrefix(q);
+    const hasStrippedPhenix = Boolean(strippedPhenix && strippedPhenix !== q);
+
+    const clauses = [
+        { payloadJson: { path: '$.invoiceNumber', string_contains: q } },
+        { payloadJson: { path: '$.invoice_number', string_contains: q } },
+        { payloadJson: { path: '$.receiptNo', string_contains: q } },
+        { payloadJson: { path: '$.billId', string_contains: q } },
+        { payloadJson: { path: '$.phenixBillId', string_contains: q } },
+        { payloadJson: { path: '$.phenixReceiptNo', string_contains: q } },
+        { payloadJson: { path: '$.content', string_contains: q } },
+        { payloadJson: { path: '$.template_params.parameters[0]', string_contains: q } },
+        { payloadJson: { path: '$.variables.invoiceNumber', string_contains: q } },
+        { payloadJson: { path: '$.variables.receiptNo', string_contains: q } },
+        { payloadJson: { path: '$.variables.billId', string_contains: q } },
+        { payloadJson: { path: '$.rows[0].billId', string_contains: q } }
+    ];
+
+    if (hasStrippedPhenix) {
+        clauses.push(
+            { payloadJson: { path: '$.phenixBillId', string_contains: strippedPhenix } },
+            { payloadJson: { path: '$.phenixReceiptNo', string_contains: strippedPhenix } },
+            { payloadJson: { path: '$.receiptNo', string_contains: strippedPhenix } },
+            { payloadJson: { path: '$.billId', string_contains: strippedPhenix } },
+            { payloadJson: { path: '$.content', string_contains: strippedPhenix } },
+            { payloadJson: { path: '$.template_params.parameters[0]', string_contains: strippedPhenix } },
+            { payloadJson: { path: '$.rows[0].billId', string_contains: strippedPhenix } }
+        );
+    }
+
+    return clauses;
+}
+
+async function resolveSearchMatchedConversations(req, searchRaw) {
+    const empty = {
+        matchedConvIds: [],
+        matchedConvIdSet: new Set(),
+        matchedTrackingLowerSet: new Set(),
+        convMetaById: new Map(),
+        metaByTrackingLower: new Map()
+    };
+
+    const q = String(searchRaw || '').trim();
+    if (!q) return empty;
+
+    try {
+        const strippedPhenix = stripPhenixInvoicePrefix(q);
+        const hasStrippedPhenix = Boolean(strippedPhenix && strippedPhenix !== q);
+
+        const [matchedShipmentsRaw, matchedInvoicesRaw] = await Promise.all([
+            typeof prisma.shipment?.findMany === 'function'
+                ? prisma.shipment.findMany({
+                    where: { OR: buildContainsShipmentSearchConditions(q) },
+                    select: {
+                        id: true,
+                        trackingNumber: true,
+                        phenixSourceKey: true,
+                        status: true,
+                        carrierCode: true,
+                        codAmount: true,
+                        documents: true,
+                        organizationId: true,
+                        userId: true,
+                        assignedDriverId: true,
+                        createdOnBehalfOfUserId: true,
+                        invoiceLines: {
+                            where: { isActive: true },
+                            select: {
+                                isActive: true,
+                                invoice: { select: { invoiceNumber: true, status: true } }
+                            }
+                        }
+                    },
+                    orderBy: { createdAt: 'desc' },
+                    take: 50
+                }).catch(() => [])
+                : Promise.resolve([]),
+            typeof prisma.invoice?.findMany === 'function'
+                ? prisma.invoice.findMany({
+                    where: {
+                        status: { not: 'void' },
+                        OR: [
+                            { invoiceNumber: { contains: q } },
+                            ...(hasStrippedPhenix ? [{ invoiceNumber: { contains: strippedPhenix } }] : [])
+                        ]
+                    },
+                    select: {
+                        id: true,
+                        invoiceNumber: true,
+                        lines: {
+                            where: { isActive: true },
+                            select: { shipmentId: true, trackingNumber: true }
+                        }
+                    },
+                    orderBy: { createdAt: 'desc' },
+                    take: 50
+                }).catch(() => [])
+                : Promise.resolve([])
+        ]);
+
+        const matchedShipments = (matchedShipmentsRaw || []).filter(
+            (s) => s && (!req?.user || canAccessShipment(req, s))
+        );
+        const matchedInvoices = Array.isArray(matchedInvoicesRaw) ? matchedInvoicesRaw : [];
+
+        const shipmentIdSet = new Set();
+        const trackingNumberSet = new Set();
+        const invoiceIdSet = new Set();
+        const metaByShipmentId = new Map();
+        const metaByTrackingLower = new Map();
+
+        const registerShipmentMeta = (meta) => {
+            if (!meta) return;
+            if (meta.shipmentId) {
+                shipmentIdSet.add(meta.shipmentId);
+                const prev = metaByShipmentId.get(meta.shipmentId) || {};
+                metaByShipmentId.set(meta.shipmentId, {
+                    shipmentId: meta.shipmentId,
+                    trackingNumber: prev.trackingNumber || meta.trackingNumber || null,
+                    invoiceNumber: prev.invoiceNumber || meta.invoiceNumber || null,
+                    status: prev.status || meta.status || null,
+                    carrierCode: prev.carrierCode || meta.carrierCode || null,
+                    codAmount: prev.codAmount ?? meta.codAmount ?? null
+                });
+            }
+            if (meta.trackingNumber) {
+                const trk = String(meta.trackingNumber).trim();
+                if (trk) {
+                    trackingNumberSet.add(trk);
+                    const trkLower = trk.toLowerCase();
+                    empty.matchedTrackingLowerSet.add(trkLower);
+                    const prev = metaByTrackingLower.get(trkLower) || {};
+                    metaByTrackingLower.set(trkLower, {
+                        shipmentId: prev.shipmentId || meta.shipmentId || null,
+                        trackingNumber: prev.trackingNumber || trk,
+                        invoiceNumber: prev.invoiceNumber || meta.invoiceNumber || null,
+                        status: prev.status || meta.status || null,
+                        carrierCode: prev.carrierCode || meta.carrierCode || null,
+                        codAmount: prev.codAmount ?? meta.codAmount ?? null
+                    });
+                }
+            }
+        };
+
+        for (const shp of matchedShipments) {
+            registerShipmentMeta({
+                shipmentId: shp.id,
+                trackingNumber: shp.trackingNumber,
+                invoiceNumber: resolveShipmentInvoiceNumber(shp),
+                status: shp.status || null,
+                carrierCode: shp.carrierCode || null,
+                codAmount: shp.codAmount !== null && shp.codAmount !== undefined ? Number(shp.codAmount) : null
+            });
+        }
+
+        for (const inv of matchedInvoices) {
+            if (inv?.id) invoiceIdSet.add(inv.id);
+            const invNum = inv?.invoiceNumber ? String(inv.invoiceNumber).trim() : null;
+            for (const line of inv?.lines || []) {
+                registerShipmentMeta({
+                    shipmentId: line.shipmentId || null,
+                    trackingNumber: line.trackingNumber || null,
+                    invoiceNumber: invNum
+                });
+            }
+        }
+
+        const shipmentIds = [...shipmentIdSet];
+        const trackingNumbers = [...trackingNumberSet];
+        const invoiceIds = [...invoiceIdSet];
+
+        const convLinkOr = [
+            ...(shipmentIds.length > 0 ? [{ shipmentId: { in: shipmentIds } }] : []),
+            ...(trackingNumbers.length > 0 ? [{ trackingNumber: { in: trackingNumbers } }] : [])
+        ];
+
+        const notifLogOr = [
+            ...(shipmentIds.length > 0 ? [{ shipmentId: { in: shipmentIds } }] : []),
+            ...(trackingNumbers.length > 0 ? [{ trackingNumber: { in: trackingNumbers } }] : []),
+            ...buildPayloadInvoiceContainsConditions(q)
+        ];
+
+        const invoiceDeliveryOr = [
+            ...(invoiceIds.length > 0 ? [{ invoiceId: { in: invoiceIds } }] : []),
+            { invoice: { invoiceNumber: { contains: q } } },
+            ...(hasStrippedPhenix ? [{ invoice: { invoiceNumber: { contains: strippedPhenix } } }] : [])
+        ];
+
+        const [convLinks, notifLogs, invoiceDeliveries] = await Promise.all([
+            convLinkOr.length > 0 && typeof prisma.shipmentConversationLink?.findMany === 'function'
+                ? prisma.shipmentConversationLink.findMany({
+                    where: { OR: convLinkOr },
+                    orderBy: { updatedAt: 'desc' },
+                    take: 100
+                }).catch(() => [])
+                : Promise.resolve([]),
+            notifLogOr.length > 0 && typeof prisma.shipmentNotificationLog?.findMany === 'function'
+                ? prisma.shipmentNotificationLog.findMany({
+                    where: {
+                        chatwootConversationId: { not: null },
+                        OR: notifLogOr
+                    },
+                    select: {
+                        shipmentId: true,
+                        trackingNumber: true,
+                        chatwootConversationId: true,
+                        payloadJson: true
+                    },
+                    orderBy: { createdAt: 'desc' },
+                    take: 100
+                }).catch(() => [])
+                : Promise.resolve([]),
+            typeof prisma.invoiceDeliveryLog?.findMany === 'function'
+                ? prisma.invoiceDeliveryLog.findMany({
+                    where: {
+                        chatwootConversationId: { not: null },
+                        OR: invoiceDeliveryOr
+                    },
+                    select: {
+                        invoiceId: true,
+                        chatwootConversationId: true,
+                        invoice: {
+                            select: {
+                                invoiceNumber: true,
+                                lines: {
+                                    where: { isActive: true },
+                                    select: { shipmentId: true, trackingNumber: true },
+                                    take: 5
+                                }
+                            }
+                        }
+                    },
+                    orderBy: { createdAt: 'desc' },
+                    take: 100
+                }).catch(() => [])
+                : Promise.resolve([])
+        ]);
+
+        const recordConvMatch = (rawConvId, meta = {}) => {
+            const cid = String(rawConvId || '').trim();
+            if (!cid) return;
+            if (!empty.matchedConvIdSet.has(cid)) {
+                empty.matchedConvIdSet.add(cid);
+                empty.matchedConvIds.push(cid);
+            }
+            const existingMeta = empty.convMetaById.get(cid) || {};
+            const byShp = meta.shipmentId ? metaByShipmentId.get(meta.shipmentId) : null;
+            const byTrk = meta.trackingNumber ? metaByTrackingLower.get(String(meta.trackingNumber).toLowerCase()) : null;
+            empty.convMetaById.set(cid, {
+                trackingNumber: existingMeta.trackingNumber || meta.trackingNumber || byShp?.trackingNumber || byTrk?.trackingNumber || null,
+                invoiceNumber: existingMeta.invoiceNumber || meta.invoiceNumber || byShp?.invoiceNumber || byTrk?.invoiceNumber || null,
+                status: existingMeta.status || byShp?.status || byTrk?.status || null,
+                carrierCode: existingMeta.carrierCode || byShp?.carrierCode || byTrk?.carrierCode || null,
+                codAmount: existingMeta.codAmount ?? byShp?.codAmount ?? byTrk?.codAmount ?? null
+            });
+        };
+
+        for (const link of convLinks || []) {
+            recordConvMatch(link?.chatwootConversationId, {
+                shipmentId: link?.shipmentId || null,
+                trackingNumber: link?.trackingNumber || null
+            });
+        }
+
+        for (const nlog of notifLogs || []) {
+            const payloadInv = nlog?.payloadJson?.invoiceNumber
+                || nlog?.payloadJson?.invoice_number
+                || (nlog?.payloadJson?.phenixReceiptNo ? formatPhenixInvoiceToken(nlog.payloadJson.phenixReceiptNo) : null)
+                || (nlog?.payloadJson?.receiptNo ? formatPhenixInvoiceToken(nlog.payloadJson.receiptNo) : null)
+                || null;
+            recordConvMatch(nlog?.chatwootConversationId, {
+                shipmentId: nlog?.shipmentId || null,
+                trackingNumber: nlog?.trackingNumber || null,
+                invoiceNumber: payloadInv ? String(payloadInv).trim() : null
+            });
+        }
+
+        for (const deliv of invoiceDeliveries || []) {
+            const firstLine = deliv?.invoice?.lines?.[0] || null;
+            recordConvMatch(deliv?.chatwootConversationId, {
+                shipmentId: firstLine?.shipmentId || null,
+                trackingNumber: firstLine?.trackingNumber || null,
+                invoiceNumber: deliv?.invoice?.invoiceNumber || null
+            });
+        }
+
+        empty.metaByTrackingLower = metaByTrackingLower;
+        return empty;
+    } catch (err) {
+        logger.warn(`[supportChat] resolveSearchMatchedConversations fallback: ${err.message}`);
+        return empty;
+    }
+}
+
 async function findShipmentByTrackingOrAlias(trackingNumber, include = { organization: true, user: true }) {
     const rawTracking = String(trackingNumber || '').trim();
     if (!rawTracking) return null;
@@ -93,7 +582,7 @@ async function findShipmentByTrackingOrAlias(trackingNumber, include = { organiz
     if (typeof prisma.shipment?.findFirst === 'function') {
         const cleanNumeric = rawTracking.replace(/^TRK-/i, '').replace(/^ARM-/i, '').trim();
         if (cleanNumeric) {
-            return prisma.shipment.findFirst({
+            const byAlias = await prisma.shipment.findFirst({
                 where: {
                     OR: [
                         { trackingNumber: rawTracking },
@@ -105,6 +594,17 @@ async function findShipmentByTrackingOrAlias(trackingNumber, include = { organiz
                 },
                 include
             });
+            if (byAlias) return byAlias;
+        }
+
+        const exactInvoiceOr = buildExactShipmentInvoiceConditions(rawTracking);
+        if (exactInvoiceOr.length > 0) {
+            const byInvoice = await prisma.shipment.findFirst({
+                where: { OR: exactInvoiceOr },
+                orderBy: { createdAt: 'desc' },
+                include
+            });
+            if (byInvoice) return byInvoice;
         }
     }
 
@@ -357,6 +857,7 @@ function normalizeConversationItem(conv, inboxMap = null, activeInboxId = null) 
         },
         activeShipment: {
             trackingNumber: customAttrs.shipment_tracking_number || null,
+            invoiceNumber: customAttrs.invoice_number || customAttrs.shipment_invoice_number || null,
             status: customAttrs.active_status || null,
             carrierCode: customAttrs.carrier_code || null,
             codAmount: customAttrs.cod_amount ? Number(customAttrs.cod_amount) : null
@@ -409,7 +910,8 @@ exports.getConversations = async (req, res) => {
         const label = req.query.label || null;
         const inboxId = req.query.inboxId && req.query.inboxId !== 'all' ? String(req.query.inboxId).trim() : null;
         const unreadOnly = req.query.unread === 'true' || req.query.unread === true;
-        const search = (req.query.search || req.query.q || '').trim().toLowerCase();
+        const searchRaw = String(req.query.search || req.query.q || '').trim();
+        const search = searchRaw.toLowerCase();
         const page = parseInt(req.query.page, 10) || 1;
         const headers = resolveRequestHeaders(req);
 
@@ -421,13 +923,63 @@ exports.getConversations = async (req, res) => {
             queryPath += `&inbox_id=${encodeURIComponent(inboxId)}`;
         }
 
-        const [rawResponse, inboxMap] = await Promise.all([
+        const [rawResponse, inboxMap, dbSearchMatches] = await Promise.all([
             chatwootService.request('get', queryPath, undefined, undefined, headers),
-            fetchInboxesMapSafe(accountId, headers, cw.inboxId)
+            fetchInboxesMapSafe(accountId, headers, cw.inboxId),
+            searchRaw ? resolveSearchMatchedConversations(req, searchRaw) : Promise.resolve(null)
         ]);
         const rawPayloads = rawResponse?.data?.payload || rawResponse?.data?.payloads || rawResponse?.payload || rawResponse?.payloads || (Array.isArray(rawResponse) ? rawResponse : []);
 
         let conversations = rawPayloads.map((c) => normalizeConversationItem(c, inboxMap, cw.inboxId)).filter(Boolean);
+
+        // Fetch bounded missing off-page conversations resolved via Shipment/Invoice DB links
+        if (searchRaw && dbSearchMatches && page === 1 && dbSearchMatches.matchedConvIds.length > 0) {
+            const presentIds = new Set(conversations.map((c) => String(c.id)));
+            const missingConvIds = dbSearchMatches.matchedConvIds
+                .filter((cid) => !cid.startsWith('local:') && !presentIds.has(cid))
+                .slice(0, MAX_OFF_PAGE_CONVERSATION_FETCHES);
+
+            if (missingConvIds.length > 0) {
+                const offPageResults = await Promise.all(
+                    missingConvIds.map((cid) =>
+                        chatwootService
+                            .request('get', `/api/v1/accounts/${accountId}/conversations/${encodeURIComponent(cid)}`, undefined, undefined, headers)
+                            .catch(() => null)
+                    )
+                );
+                for (const resp of offPageResults) {
+                    const rawConv = resp?.data || resp?.payload || resp;
+                    if (!rawConv || rawConv.id === undefined || rawConv.id === null) continue;
+                    const normalized = normalizeConversationItem(rawConv, inboxMap, cw.inboxId);
+                    if (normalized && !presentIds.has(String(normalized.id))) {
+                        presentIds.add(String(normalized.id));
+                        conversations.push(normalized);
+                    }
+                }
+            }
+        }
+
+        if (searchRaw && dbSearchMatches) {
+            conversations = conversations.map((c) => {
+                const cid = String(c.id);
+                const convMeta = dbSearchMatches.convMetaById.get(cid);
+                const trkLower = (c.activeShipment?.trackingNumber || '').toLowerCase();
+                const trkMeta = trkLower ? dbSearchMatches.metaByTrackingLower.get(trkLower) : null;
+                const meta = convMeta || trkMeta;
+                if (!meta) return c;
+                return {
+                    ...c,
+                    activeShipment: {
+                        ...c.activeShipment,
+                        trackingNumber: c.activeShipment?.trackingNumber || meta.trackingNumber || null,
+                        invoiceNumber: c.activeShipment?.invoiceNumber || meta.invoiceNumber || null,
+                        status: c.activeShipment?.status || meta.status || null,
+                        carrierCode: c.activeShipment?.carrierCode || meta.carrierCode || null,
+                        codAmount: c.activeShipment?.codAmount ?? meta.codAmount ?? null
+                    }
+                };
+            });
+        }
 
         // Apply filters
         if (status && status !== 'all') {
@@ -448,10 +1000,14 @@ exports.getConversations = async (req, res) => {
 
         if (search) {
             conversations = conversations.filter(c => {
+                const cid = String(c.id);
+                if (dbSearchMatches?.matchedConvIdSet?.has(cid)) return true;
+                const tracking = (c.activeShipment?.trackingNumber || '').toLowerCase();
+                if (tracking && dbSearchMatches?.matchedTrackingLowerSet?.has(tracking)) return true;
                 const name = (c.contact?.name || '').toLowerCase();
                 const phone = (c.contact?.phone || '').toLowerCase();
-                const tracking = (c.activeShipment?.trackingNumber || '').toLowerCase();
-                return name.includes(search) || phone.includes(search) || tracking.includes(search);
+                const invoiceNum = (c.activeShipment?.invoiceNumber || '').toLowerCase();
+                return name.includes(search) || phone.includes(search) || tracking.includes(search) || invoiceNum.includes(search);
             });
         }
 
@@ -921,7 +1477,7 @@ exports.sendMessage = async (req, res) => {
 exports.getLogisticsContext = async (req, res) => {
     try {
         const conversationId = req.params.id;
-        let trackingNumber = req.query.trackingNumber || null;
+        let trackingNumber = req.query.trackingNumber || req.query.invoiceNumber || null;
         let phone = req.query.phone || null;
         let customerName = null;
         let organizationName = null;
@@ -944,11 +1500,56 @@ exports.getLogisticsContext = async (req, res) => {
             }
         }
 
-        // 2. Query shipments matching tracking number or phone
+        // 2. Query shipments matching tracking/invoice number, conversation links, or phone
         let shipments = [];
         if (trackingNumber) {
-            const shp = await findShipmentByTrackingOrAlias(trackingNumber, { organization: true, user: true });
+            const shp = await findShipmentByTrackingOrAlias(trackingNumber, SHIPMENT_CONTEXT_INCLUDE);
             if (shp) shipments.push(shp);
+        }
+
+        if (conversationId) {
+            const [convLinks, invoiceDeliveries] = await Promise.all([
+                typeof prisma.shipmentConversationLink?.findMany === 'function'
+                    ? prisma.shipmentConversationLink.findMany({
+                        where: { chatwootConversationId: String(conversationId) },
+                        include: { shipment: { include: SHIPMENT_CONTEXT_INCLUDE } },
+                        orderBy: { updatedAt: 'desc' },
+                        take: 10
+                    }).catch(() => [])
+                    : Promise.resolve([]),
+                typeof prisma.invoiceDeliveryLog?.findMany === 'function'
+                    ? prisma.invoiceDeliveryLog.findMany({
+                        where: { chatwootConversationId: String(conversationId) },
+                        include: {
+                            invoice: {
+                                include: {
+                                    lines: {
+                                        where: { isActive: true },
+                                        include: { shipment: { include: SHIPMENT_CONTEXT_INCLUDE } },
+                                        take: 10
+                                    }
+                                }
+                            }
+                        },
+                        orderBy: { createdAt: 'desc' },
+                        take: 10
+                    }).catch(() => [])
+                    : Promise.resolve([])
+            ]);
+
+            for (const link of convLinks || []) {
+                if (link?.shipment && !shipments.some((s) => s.id === link.shipment.id)) {
+                    shipments.push(link.shipment);
+                }
+            }
+
+            for (const deliv of invoiceDeliveries || []) {
+                for (const line of deliv?.invoice?.lines || []) {
+                    if (line?.shipment && !shipments.some((s) => s.id === line.shipment.id)) {
+                        shipments.push(line.shipment);
+                    }
+                }
+            }
         }
 
         if (phone) {
@@ -957,7 +1558,7 @@ exports.getLogisticsContext = async (req, res) => {
                 const candidates = await prisma.shipment.findMany({
                     take: 50,
                     orderBy: { createdAt: 'desc' },
-                    include: { organization: true, user: true }
+                    include: SHIPMENT_CONTEXT_INCLUDE
                 });
 
                 for (const cand of candidates) {
@@ -987,6 +1588,7 @@ exports.getLogisticsContext = async (req, res) => {
         const formatShipmentItem = (s) => ({
             id: s.id,
             trackingNumber: s.trackingNumber,
+            invoiceNumber: resolveShipmentInvoiceNumber(s),
             carrierCode: s.carrierCode,
             carrierName: s.carrierCode === 'DGR' ? 'DHL Express' : s.carrierCode,
             status: s.status,
@@ -1043,6 +1645,7 @@ function serializeShipmentSummary(shipment) {
     return {
         id: shipment.id,
         trackingNumber: shipment.trackingNumber,
+        invoiceNumber: resolveShipmentInvoiceNumber(shipment),
         status: shipment.status,
         carrierCode: shipment.carrierCode,
         destination: shipment.destination,
@@ -1677,3 +2280,6 @@ exports.resetSseClients = () => {
     }
     sseClients.clear();
 };
+
+exports.findShipmentByTrackingOrAlias = findShipmentByTrackingOrAlias;
+exports.resolveShipmentInvoiceNumber = resolveShipmentInvoiceNumber;

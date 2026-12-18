@@ -120,8 +120,22 @@ jest.mock('../src/config/database', () => ({
     }
 }));
 
+function resolveJsonPath(obj, jsonPath) {
+    if (!obj || typeof obj !== 'object' || typeof jsonPath !== 'string') return undefined;
+    const cleanPath = jsonPath.replace(/^\$\.?/, '');
+    if (!cleanPath) return obj;
+    const tokens = cleanPath.match(/[^.[\]]+/g) || [];
+    let cur = obj;
+    for (const tk of tokens) {
+        if (cur === null || cur === undefined) return undefined;
+        cur = cur[tk];
+    }
+    return cur;
+}
+
 function mockMatchesCondition(row, where) {
     if (!where || Object.keys(where).length === 0) return true;
+    if (row === null || row === undefined || typeof row !== 'object') return false;
     if (Array.isArray(where.AND)) {
         if (!where.AND.every(clause => mockMatchesCondition(row, clause))) return false;
     }
@@ -136,11 +150,40 @@ function mockMatchesCondition(row, where) {
             continue;
         }
         if (typeof val === 'object' && !Array.isArray(val) && !(val instanceof Date)) {
+            if (typeof val.path === 'string') {
+                const extracted = resolveJsonPath(rowVal, val.path);
+                if (val.string_contains !== undefined) {
+                    if (extracted === null || extracted === undefined) return false;
+                    if (!String(extracted).includes(String(val.string_contains))) return false;
+                }
+                if (val.equals !== undefined) {
+                    if (extracted !== val.equals) return false;
+                }
+                continue;
+            }
+            if (val.some !== undefined) {
+                if (!Array.isArray(rowVal) || !rowVal.some((item) => mockMatchesCondition(item, val.some))) {
+                    return false;
+                }
+                continue;
+            }
+            const operatorKeys = ['in', 'contains', 'gte', 'lte', 'not', 'endsWith', 'startsWith'];
+            const hasOperator = operatorKeys.some((op) => val[op] !== undefined);
+            if (!hasOperator) {
+                if (!mockMatchesCondition(rowVal, val)) return false;
+                continue;
+            }
             if (Array.isArray(val.in)) {
                 if (!val.in.includes(rowVal)) return false;
             }
             if (val.contains !== undefined) {
                 if (!String(rowVal || '').includes(String(val.contains))) return false;
+            }
+            if (val.endsWith !== undefined) {
+                if (!String(rowVal || '').endsWith(String(val.endsWith))) return false;
+            }
+            if (val.startsWith !== undefined) {
+                if (!String(rowVal || '').startsWith(String(val.startsWith))) return false;
             }
             if (val.gte !== undefined) {
                 if (!rowVal || new Date(rowVal).getTime() < new Date(val.gte).getTime()) return false;
@@ -520,6 +563,188 @@ describe('WhatsApp Logs, Reporting, Exports, Fallback Approvals & Alerts API', (
                 .send({ resolutionNote: 'Drained successfully' });
             expect(resolveRes.status).toBe(200);
             expect(resolveRes.body.alert.status).toBe('RESOLVED');
+        });
+    });
+
+    describe('6. Invoice & Phenix invoice search, display resolution, masking & CSV formula escaping', () => {
+        test('matches AR Invoice, Phenix bill/receipt/sourceKey (incl. INV-PH-*), customs/commercial invoice, and payloadJson across search & bill params', async () => {
+            mockDb.logs.push(
+                {
+                    id: 'log-ar-inv',
+                    shipmentId: 'shp-ar',
+                    trackingNumber: 'TRK-5001',
+                    eventType: 'shipment_created',
+                    recipientRole: 'sender',
+                    recipientPhone: '+96599001122',
+                    provider: 'CHATWOOT',
+                    status: 'DELIVERED',
+                    receiptState: 'DELIVERED',
+                    shipment: {
+                        id: 'shp-ar',
+                        trackingNumber: 'TRK-5001',
+                        invoiceLines: [
+                            { isActive: true, invoice: { invoiceNumber: 'INV-20261218-AR01', status: 'issued' } }
+                        ],
+                        documents: {}
+                    },
+                    createdAt: new Date('2026-12-18T08:00:00Z')
+                },
+                {
+                    id: 'log-phenix',
+                    shipmentId: 'shp-ph',
+                    trackingNumber: 'TRK-5002',
+                    eventType: 'shipment_created',
+                    recipientRole: 'sender',
+                    recipientPhone: '+96599002233',
+                    provider: 'CHATWOOT',
+                    status: 'DELIVERED',
+                    receiptState: 'DELIVERED',
+                    shipment: {
+                        id: 'shp-ph',
+                        trackingNumber: 'TRK-5002',
+                        phenixSourceKey: 'PH-KEY-7788',
+                        invoiceLines: [],
+                        documents: {
+                            phenixBillId: '47251',
+                            phenixReceiptNo: '98765'
+                        }
+                    },
+                    createdAt: new Date('2026-12-18T08:05:00Z')
+                },
+                {
+                    id: 'log-customs',
+                    shipmentId: 'shp-cst',
+                    trackingNumber: 'TRK-5003',
+                    eventType: 'out_for_delivery',
+                    recipientRole: 'receiver',
+                    recipientPhone: '+96599003344',
+                    provider: 'CHATWOOT',
+                    status: 'SUBMITTED',
+                    receiptState: 'ACCEPTED',
+                    shipment: {
+                        id: 'shp-cst',
+                        trackingNumber: 'TRK-5003',
+                        invoiceLines: [],
+                        documents: {
+                            customsInvoice: { invoiceNum: 'CST-INV-3344' }
+                        }
+                    },
+                    createdAt: new Date('2026-12-18T08:10:00Z')
+                },
+                {
+                    id: 'log-payload-inv',
+                    shipmentId: null,
+                    trackingNumber: 'TRK-5004',
+                    templateName: 'invoice_notification_v1',
+                    messageCategory: 'BILLING',
+                    eventType: 'invoice_sent',
+                    recipientRole: 'billing_contact',
+                    recipientPhone: '+96599004455',
+                    provider: 'CHATWOOT',
+                    status: 'DELIVERED',
+                    receiptState: 'DELIVERED',
+                    payloadJson: {
+                        invoiceNumber: 'INV-BILLING-9090',
+                        content: 'Your invoice INV-BILLING-9090 is ready'
+                    },
+                    createdAt: new Date('2026-12-18T08:15:00Z')
+                },
+                {
+                    id: 'log-otp-no-inv',
+                    messageCategory: 'AUTH_OTP',
+                    eventType: 'auth_otp',
+                    templateName: 'otptargetlogin',
+                    recipientRole: 'receiver',
+                    recipientPhone: '+96599005566',
+                    provider: 'CHATWOOT',
+                    status: 'DELIVERED',
+                    receiptState: 'DELIVERED',
+                    payloadJson: {
+                        otp: '482910',
+                        template_params: { parameters: ['482910'] }
+                    },
+                    createdAt: new Date('2026-12-18T08:20:00Z')
+                }
+            );
+
+            // 1. Search by AR Invoice.invoiceNumber
+            const arRes = await request(app).get('/api/admin/whatsapp/logs?search=INV-20261218-AR01');
+            expect(arRes.status).toBe(200);
+            expect(arRes.body.logs).toHaveLength(1);
+            expect(arRes.body.logs[0].id).toBe('log-ar-inv');
+            expect(arRes.body.logs[0].invoiceNumber).toBe('INV-20261218-AR01');
+            expect(arRes.body.logs[0].recipientPhone).toBe('****1122');
+
+            // 2. Search Phenix bill via INV-PH-47251 (prefix-stripped match on phenixBillId) & bill param on phenixReceiptNo
+            const phSearchRes = await request(app).get('/api/admin/whatsapp/logs?search=INV-PH-47251');
+            expect(phSearchRes.status).toBe(200);
+            expect(phSearchRes.body.logs).toHaveLength(1);
+            expect(phSearchRes.body.logs[0].id).toBe('log-phenix');
+            expect(phSearchRes.body.logs[0].invoiceNumber).toBe('INV-PH-98765');
+
+            const phBillRes = await request(app).get('/api/admin/whatsapp/logs?bill=98765');
+            expect(phBillRes.status).toBe(200);
+            expect(phBillRes.body.logs).toHaveLength(1);
+            expect(phBillRes.body.logs[0].id).toBe('log-phenix');
+
+            const phKeyRes = await request(app).get('/api/admin/whatsapp/logs?search=PH-KEY-7788');
+            expect(phKeyRes.status).toBe(200);
+            expect(phKeyRes.body.logs).toHaveLength(1);
+            expect(phKeyRes.body.logs[0].id).toBe('log-phenix');
+
+            // 3. Search customs invoice nested field
+            const cstRes = await request(app).get('/api/admin/whatsapp/logs?search=CST-INV-3344');
+            expect(cstRes.status).toBe(200);
+            expect(cstRes.body.logs).toHaveLength(1);
+            expect(cstRes.body.logs[0].id).toBe('log-customs');
+            expect(cstRes.body.logs[0].invoiceNumber).toBe('CST-INV-3344');
+
+            // 4. Search payloadJson.invoiceNumber via bill param
+            const payloadRes = await request(app).get('/api/admin/whatsapp/logs?bill=INV-BILLING-9090');
+            expect(payloadRes.status).toBe(200);
+            expect(payloadRes.body.logs).toHaveLength(1);
+            expect(payloadRes.body.logs[0].id).toBe('log-payload-inv');
+            expect(payloadRes.body.logs[0].invoiceNumber).toBe('INV-BILLING-9090');
+
+            // 5. Detail endpoint includes resolved invoiceNumber and OTP logs never expose OTP as invoiceNumber
+            const detailRes = await request(app).get('/api/admin/whatsapp/logs/log-phenix');
+            expect(detailRes.status).toBe(200);
+            expect(detailRes.body.log.invoiceNumber).toBe('INV-PH-98765');
+
+            const otpDetailRes = await request(app).get('/api/admin/whatsapp/logs/log-otp-no-inv');
+            expect(otpDetailRes.status).toBe(200);
+            expect(otpDetailRes.body.log.invoiceNumber).toBeNull();
+            expect(JSON.stringify(otpDetailRes.body)).not.toContain('482910');
+        });
+
+        test('exports formula-escaped invoiceNumber column in CSV export', async () => {
+            mockDb.logs.push({
+                id: 'log-csv-inv',
+                shipmentId: 'shp-formula',
+                trackingNumber: 'TRK-6001',
+                eventType: 'shipment_created',
+                recipientRole: 'sender',
+                recipientPhone: '+96599118899',
+                provider: 'CHATWOOT',
+                status: 'DELIVERED',
+                receiptState: 'DELIVERED',
+                shipment: {
+                    id: 'shp-formula',
+                    trackingNumber: 'TRK-6001',
+                    documents: {
+                        invoiceNumber: '=HYPERLINK("http://evil.test","INV-6001")'
+                    }
+                },
+                createdAt: new Date('2026-12-18T09:00:00Z')
+            });
+
+            const res = await request(app).get('/api/admin/whatsapp/logs/export?reason=Invoice+CSV+audit');
+            expect(res.status).toBe(200);
+            const lines = res.text.split('\n');
+            expect(lines[0]).toContain('trackingNumber,invoiceNumber,shipmentId');
+            expect(res.text).toContain('"\'=HYPERLINK(""http://evil.test"",""INV-6001"")"');
+            expect(res.text).not.toContain('99118899');
+            expect(res.text).toContain('****8899');
         });
     });
 });

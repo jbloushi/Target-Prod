@@ -193,14 +193,34 @@ export const WarehouseScanV2Page = () => {
             list = list.filter((s) => s.status === custodyFilter);
         }
         if (!inboundSearch.trim()) return list;
-        const q = inboundSearch.toLowerCase();
-        return list.filter((s) =>
-            (s.trackingNumber && s.trackingNumber.toLowerCase().includes(q)) ||
-            (s.senderAddress?.contactPerson && s.senderAddress.contactPerson.toLowerCase().includes(q)) ||
-            (s.receiverAddress?.contactPerson && s.receiverAddress.contactPerson.toLowerCase().includes(q)) ||
-            (s.originCity && s.originCity.toLowerCase().includes(q)) ||
-            (s.destCity && s.destCity.toLowerCase().includes(q))
-        );
+        const q = inboundSearch.trim().toLowerCase();
+        return list.filter((s) => {
+            const docs = s.documents && typeof s.documents === 'object' && !Array.isArray(s.documents) ? s.documents : {};
+            const candidates = [
+                s.trackingNumber,
+                s.invoiceNumber,
+                s.phenixSourceKey,
+                docs.phenixReceiptNo,
+                docs.phenixBillId,
+                docs.invoiceNumber,
+                docs.commercialInvoiceNumber,
+                docs.customsInvoiceNumber,
+                docs.customsInvoice?.invoiceNumber,
+                docs.customsInvoice?.invoiceNum,
+                s.origin?.contactPerson,
+                s.origin?.name,
+                s.origin?.city,
+                s.destination?.contactPerson,
+                s.destination?.name,
+                s.destination?.city,
+                s.customer?.name,
+                s.senderAddress?.contactPerson,
+                s.receiverAddress?.contactPerson,
+                s.originCity,
+                s.destCity
+            ];
+            return candidates.some((val) => val && String(val).toLowerCase().includes(q));
+        });
     }, [incomingShipments, custodyFilter, inboundSearch]);
 
     return (
@@ -384,7 +404,7 @@ export const WarehouseScanV2Page = () => {
                                     type="text"
                                     value={manualInput}
                                     onChange={(e) => setManualInput(e.target.value)}
-                                    placeholder={isRTL ? 'أدخل رقم البوليصة يدوياً واضغط Enter...' : 'Enter or scan tracking number manually...'}
+                                    placeholder={isRTL ? 'أدخل رقم البوليصة أو الفاتورة / فينيكس يدوياً واضغط Enter...' : 'Enter or scan tracking # or invoice / Phenix # manually...'}
                                     className="flex-1 min-h-[44px] px-3.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 font-mono text-xs sm:text-sm"
                                 />
                                 <button
@@ -487,7 +507,7 @@ export const WarehouseScanV2Page = () => {
                                     type="text"
                                     value={inboundSearch}
                                     onChange={(e) => setInboundSearch(e.target.value)}
-                                    placeholder={isRTL ? 'بحث برقم الشحنة أو العميل...' : 'Filter waybill or customer...'}
+                                    placeholder={isRTL ? 'بحث برقم الشحنة، الفاتورة، أو العميل...' : 'Filter waybill, invoice #, or customer...'}
                                     className="w-full min-h-[42px] ps-9 pe-8 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs"
                                 />
                                 {inboundSearch && (

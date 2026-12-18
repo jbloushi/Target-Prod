@@ -17,6 +17,14 @@ export const FinanceApTabV2 = ({
     const [bankAccounts, setBankAccounts] = useState([]);
     const [statusFilter, setStatusFilter] = useState('ALL');
     const [loading, setLoading] = useState(true);
+    const [debouncedSearch, setDebouncedSearch] = useState('');
+
+    useEffect(() => {
+        const timer = setTimeout(() => {
+            setDebouncedSearch(searchQuery.trim());
+        }, 300);
+        return () => clearTimeout(timer);
+    }, [searchQuery]);
 
     // Create Bill Modal
     const [billModalOpen, setBillModalOpen] = useState(false);
@@ -56,7 +64,8 @@ export const FinanceApTabV2 = ({
         try {
             const [billsRes, vendorsRes, banksRes] = await Promise.all([
                 financeService.listBills({
-                    status: statusFilter !== 'ALL' ? statusFilter : undefined
+                    status: statusFilter !== 'ALL' ? statusFilter : undefined,
+                    search: debouncedSearch || undefined
                 }).catch(() => ({ data: [] })),
                 financeService.listVendors().catch(() => ({ data: [] })),
                 financeService.listBankAccounts().catch(() => ({ data: [] }))
@@ -69,7 +78,7 @@ export const FinanceApTabV2 = ({
         } finally {
             setLoading(false);
         }
-    }, [statusFilter, enqueueSnackbar]);
+    }, [statusFilter, debouncedSearch, enqueueSnackbar]);
 
     useEffect(() => {
         loadApData();
@@ -78,10 +87,13 @@ export const FinanceApTabV2 = ({
     const filteredBills = bills.filter((b) => {
         const q = searchQuery.trim().toLowerCase();
         if (!q) return true;
+        if (debouncedSearch.toLowerCase() === q) return true;
         return (
             String(b.billNumber || '').toLowerCase().includes(q) ||
             String(b.vendor?.name || '').toLowerCase().includes(q) ||
-            String(b.status || '').toLowerCase().includes(q)
+            String(b.notes || '').toLowerCase().includes(q) ||
+            String(b.status || '').toLowerCase().includes(q) ||
+            (b.lines || []).some((l) => String(l.trackingNumber || '').toLowerCase().includes(q))
         );
     });
 

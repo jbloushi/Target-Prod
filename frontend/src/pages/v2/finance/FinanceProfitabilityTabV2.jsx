@@ -47,6 +47,7 @@ export const FinanceProfitabilityTabV2 = ({
             if (!q) return true;
             return (
                 String(item.trackingNumber || '').toLowerCase().includes(q) ||
+                String(item.invoiceNumber || '').toLowerCase().includes(q) ||
                 String(item.carrierCode || '').toLowerCase().includes(q) ||
                 String(item.customerName || '').toLowerCase().includes(q) ||
                 String(item.markupBasis || item.pricingMode || '').toLowerCase().includes(q)
@@ -221,6 +222,11 @@ export const FinanceProfitabilityTabV2 = ({
                                                 <div className="font-mono text-xs font-extrabold text-primary dark:text-sky-400 whitespace-nowrap">
                                                     {item.trackingNumber}
                                                 </div>
+                                                {item.invoiceNumber && (
+                                                    <div className="font-mono text-[10.5px] font-bold text-slate-600 dark:text-slate-300 whitespace-nowrap">
+                                                        {item.invoiceNumber}
+                                                    </div>
+                                                )}
                                                 <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate max-w-[180px]">
                                                     {getCarrierDisplayName(item.carrierCode, isRTL)} • {item.customerName || '—'}
                                                 </div>

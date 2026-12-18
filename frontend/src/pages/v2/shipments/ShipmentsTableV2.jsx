@@ -203,6 +203,21 @@ export const ShipmentsTableV2 = ({
                                         {s.service} • {s.weight} kg
                                     </div>
 
+                                    {s.invoiceNumber && (
+                                        <div className="mt-1">
+                                            <span
+                                                dir="ltr"
+                                                title={isRTL ? `رقم الفاتورة: ${s.invoiceNumber}` : `Invoice #: ${s.invoiceNumber}`}
+                                                className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10px] font-mono font-bold bg-indigo-50 dark:bg-indigo-950/50 text-indigo-700 dark:text-indigo-300 border border-indigo-200/80 dark:border-indigo-800/70 whitespace-nowrap"
+                                            >
+                                                <span className="material-symbols-outlined text-[11px] leading-none" aria-hidden="true">
+                                                    receipt_long
+                                                </span>
+                                                <span>{s.invoiceNumber}</span>
+                                            </span>
+                                        </div>
+                                    )}
+
                                     {/* Mobile Compact Summary (< 640px) */}
                                     <div className="sm:hidden mt-1 space-y-0.5 min-w-0">
                                         <div className="flex items-center justify-between gap-2 text-[11px] font-semibold text-slate-700 dark:text-slate-200">

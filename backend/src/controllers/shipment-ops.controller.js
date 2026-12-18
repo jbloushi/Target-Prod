@@ -11,7 +11,8 @@ const fs = require('fs');
 const { SHIPMENT_STATUSES, MANUAL_SHIPMENT_STATUSES } = require('../constants/statusConstants');
 const { canUpdateShipmentStatus, isInternalShipment, compactHistory } = require('./shipment.helpers');
 const { canAccessShipment } = require('../middleware/authorize.middleware');
-const { hasCapability } = require('../middleware/rbac.policy');
+const { hasCapability, isUserRateSuppressed } = require('../middleware/rbac.policy');
+const { buildExactShipmentInvoiceConditions } = require('../utils/invoiceSearch.util');
 const chatwootNotificationService = require('../services/chatwootNotificationService');
 const ShipmentLifecycleService = require('../services/ShipmentLifecycleService');
 const WebhookDispatcher = require('../services/WebhookDispatcher');
@@ -310,6 +311,16 @@ const processSinglePickupScan = async ({
         }
     }
 
+    // Fallback: exact invoice / Phenix # lookup
+    if (!shipment) {
+        const invoiceConditions = buildExactShipmentInvoiceConditions(trimmedTracking, {
+            includeArInvoice: !isUserRateSuppressed(user)
+        });
+        if (invoiceConditions.length > 0) {
+            shipment = await prisma.shipment.findFirst({ where: { OR: invoiceConditions } });
+        }
+    }
+
     if (!shipment) {
         return { ok: false, statusCode: 404, trackingNumber: trimmedTracking, error: 'Shipment not found' };
     }
@@ -560,8 +571,17 @@ exports.processWarehouseScan = async (req, res) => {
         const { trackingNumber } = req.params;
         const { user } = req;
         const { weight, dimensions } = req.body;
+        const trimmedRef = String(trackingNumber || '').trim();
 
-        const shipment = await prisma.shipment.findUnique({ where: { trackingNumber } });
+        let shipment = await prisma.shipment.findUnique({ where: { trackingNumber: trimmedRef } });
+        if (!shipment && trimmedRef) {
+            const invoiceConditions = buildExactShipmentInvoiceConditions(trimmedRef, {
+                includeArInvoice: !isUserRateSuppressed(user)
+            });
+            if (invoiceConditions.length > 0) {
+                shipment = await prisma.shipment.findFirst({ where: { OR: invoiceConditions } });
+            }
+        }
         if (!shipment) return res.status(404).json({ success: false, error: 'Shipment not found' });
         if (!canAccessShipment(req, shipment)) return res.status(403).json({ success: false, error: 'Permission denied' });
         if (!['admin', 'staff'].includes(user.role)) return res.status(403).json({ success: false, error: 'Only Staff or Admin can process warehouse scans.' });
