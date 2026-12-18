@@ -261,6 +261,7 @@ model Shipment {
   trackingEvents    ShipmentTrackingEvent[]
   auditLogs         ShipmentAuditLog[]
   driverVaultEntries DriverVaultEntry[]
+  conversationLinks ShipmentConversationLink[]
 
   @@index([deliveryRunId, stopSequence], map: "Shipment_deliveryRun_idx")
   @@index([userId, status, createdAt], map: "Shipment_user_status_created_idx")
@@ -1458,4 +1459,28 @@ model CodHandoverBatch {
   @@index([driverId, status], map: "CodHandoverBatch_driver_status_idx")
   @@index([status, requestedAt], map: "CodHandoverBatch_status_requested_idx")
   @@index([deliveryRunId], map: "CodHandoverBatch_deliveryRun_idx")
+}
+
+model ShipmentConversationLink {
+  id                     String    @id @default(uuid())
+  shipmentId             String
+  shipment               Shipment  @relation(fields: [shipmentId], references: [id], onDelete: Cascade)
+  trackingNumber         String    @db.VarChar(191)
+  partyRole              String    @db.VarChar(32) // "sender" | "receiver"
+  chatwootAccountId      String    @db.VarChar(64)
+  chatwootInboxId        String    @db.VarChar(64)
+  chatwootContactId      String?   @db.VarChar(191)
+  chatwootConversationId String    @db.VarChar(191)
+  recipientPhoneHash     String    @db.VarChar(64) // SHA-256 hex of E.164 phone
+  recipientPhoneMasked   String?   @db.VarChar(64)
+  recipientName          String?   @db.VarChar(191)
+  lastMessageAt          DateTime?
+  createdAt              DateTime  @default(now())
+  updatedAt              DateTime  @updatedAt
+
+  @@unique([shipmentId, partyRole, chatwootInboxId], map: "ShipConvLink_ship_role_inbox_uq")
+  @@index([recipientPhoneHash, chatwootInboxId, updatedAt], map: "ShipConvLink_phone_inbox_idx")
+  @@index([chatwootConversationId], map: "ShipConvLink_conv_idx")
+  @@index([trackingNumber, partyRole], map: "ShipConvLink_tracking_role_idx")
+  @@index([chatwootContactId, chatwootInboxId], map: "ShipConvLink_contact_inbox_idx")
 }

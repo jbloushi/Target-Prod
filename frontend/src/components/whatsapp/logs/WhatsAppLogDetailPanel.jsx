@@ -125,7 +125,17 @@ export const WhatsAppLogDetailPanel = ({
                     {detail.chatwootConversationId && onOpenChatwootDrawer && (
                         <button
                             type="button"
-                            onClick={() => onOpenChatwootDrawer(detail)}
+                            onClick={() => onOpenChatwootDrawer({
+                                ...detail,
+                                recipientPhone: revealedData?.recipientPhone || detail.recipientPhone || detail.recipientPhoneMasked || '',
+                                recipientName: detail.recipientName || (
+                                    ['sender', 'shipper', 'merchant'].includes((detail.recipientRole || '').toLowerCase())
+                                        ? (isAr ? 'الراسل' : 'Shipper')
+                                        : ['receiver', 'consignee', 'customer'].includes((detail.recipientRole || '').toLowerCase())
+                                            ? (isAr ? 'المستلم' : 'Consignee')
+                                            : ''
+                                )
+                            })}
                             className="px-2.5 py-1 rounded-lg border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
                         >
                             {isAr ? 'فتح المحادثة' : 'Open Inbox'}

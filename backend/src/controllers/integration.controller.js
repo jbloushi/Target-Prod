@@ -4,6 +4,7 @@ const logger = require('../utils/logger');
 const config = require('../config/config');
 const chatwootNotificationService = require('../services/chatwootNotificationService');
 const whatsappReceiptService = require('../services/whatsappReceipt.service');
+const supportEvents = require('../services/supportEvents');
 const { compactHistory, persistTrackingEvents, buildHistoryKey } = require('./shipment.helpers');
 const { normalizeStatus, isStatusAhead, isTerminalStatus, isNegativeOrExceptionPhrase } = require('../constants/statusConstants');
 
@@ -247,6 +248,83 @@ exports.handleChatwootWebhook = async (req, res) => {
 
     logger.info(`[chatwoot-webhook] received event=${event} status=${rawStatus}`);
 
+    if (typeof chatwootNotificationService.refreshDbCredentialsIfNeeded === 'function') {
+        await chatwootNotificationService.refreshDbCredentialsIfNeeded().catch(() => {});
+    }
+    const cwConfig = typeof chatwootNotificationService.getChatwootConfig === 'function'
+        ? chatwootNotificationService.getChatwootConfig()
+        : null;
+    const accountId = String(body.account?.id ?? body.account_id ?? body.conversation?.account_id ?? '');
+    const expectedAccountId = String(cwConfig?.accountId || config.chatwoot?.accountId || '');
+    if (expectedAccountId && accountId && accountId !== expectedAccountId) {
+        logger.warn('[chatwoot-webhook] account mismatch — webhook event ignored');
+        return res.status(200).json({ ok: true, ignored: true });
+    }
+    if (expectedAccountId && !accountId && body.account !== undefined) {
+        logger.warn('[chatwoot-webhook] account mismatch — webhook event ignored');
+        return res.status(200).json({ ok: true, ignored: true });
+    }
+
+    if (event === 'message_created') {
+        const msgObj = body.message || body;
+        const conversationId = body.conversation?.id ?? body.conversation_id ?? msgObj.conversation_id ?? null;
+        if (!conversationId) {
+            logger.warn('[chatwoot-webhook] message_created missing conversation id');
+            return res.status(200).json({ ok: true, ignored: true });
+        }
+
+        const isActivity = msgObj.message_type === 2 || msgObj.message_type === 'activity';
+        const isIncoming = msgObj.message_type === 0 || msgObj.message_type === 'incoming';
+        const templateParams = msgObj.content_attributes?.template_params || msgObj.template_params || null;
+        const isPrivate = Boolean(msgObj.private);
+        const inboxId = body.inbox?.id ?? body.conversation?.inbox_id ?? msgObj.inbox_id ?? null;
+
+        supportEvents.broadcastMessage({
+            conversationId,
+            inboxId,
+            accountId: accountId || expectedAccountId || null,
+            message: {
+                id: messageId || msgObj.id || Date.now(),
+                content: msgObj.content || '',
+                messageType: isActivity ? 'activity' : (isIncoming ? 'incoming' : (isPrivate ? 'note' : 'outgoing')),
+                private: isPrivate,
+                isTemplate: !isActivity && Boolean(templateParams || msgObj.content_attributes?.is_template),
+                templateName: templateParams?.name || null,
+                templateParams: templateParams?.processed_params || templateParams?.parameters || templateParams || null,
+                sender: msgObj.sender ? {
+                    id: msgObj.sender.id,
+                    name: msgObj.sender.name,
+                    type: msgObj.sender.type || (isIncoming ? 'contact' : 'user')
+                } : null,
+                createdAt: parseChatwootTimestamp(msgObj.created_at || body.created_at).toISOString(),
+                status: msgObj.status || 'delivered'
+            }
+        });
+
+        supportEvents.broadcastUnreadUpdate({
+            conversationId,
+            event: 'message_created',
+            inboxId,
+            unreadCount: body.conversation?.unread_count ?? null,
+            timestamp: new Date().toISOString()
+        });
+
+        return res.status(200).json({ ok: true, broadcasted: true });
+    }
+
+    if (event === 'conversation_status_changed' || event === 'conversation_updated') {
+        const conversationId = body.id ?? body.conversation?.id ?? body.conversation_id ?? null;
+        supportEvents.broadcastUnreadUpdate({
+            conversationId,
+            event,
+            status: body.status || body.conversation?.status || null,
+            unreadCount: body.unread_count ?? body.conversation?.unread_count ?? null,
+            inboxId: body.inbox_id ?? body.conversation?.inbox_id ?? null,
+            timestamp: new Date().toISOString()
+        });
+        return res.status(200).json({ ok: true, broadcasted: true });
+    }
+
     if (event !== 'message_updated') {
         logger.info(`[chatwoot-webhook] ignored event type: ${event}`);
         return res.status(200).json({ ok: true, ignored: true });
@@ -254,17 +332,6 @@ exports.handleChatwootWebhook = async (req, res) => {
 
     if (!messageId && !sourceId) {
         logger.warn('[chatwoot-webhook] message_updated missing id field');
-        return res.status(200).json({ ok: true, ignored: true });
-    }
-
-    const accountId = String(body.account?.id ?? body.account_id ?? body.conversation?.account_id ?? '');
-    const expectedAccountId = String(config.chatwoot?.accountId || '');
-    if (expectedAccountId && accountId && accountId !== expectedAccountId) {
-        logger.warn('[chatwoot-webhook] account mismatch — message update ignored');
-        return res.status(200).json({ ok: true, ignored: true });
-    }
-    if (expectedAccountId && !accountId && body.account !== undefined) {
-        logger.warn('[chatwoot-webhook] account mismatch — message update ignored');
         return res.status(200).json({ ok: true, ignored: true });
     }
 

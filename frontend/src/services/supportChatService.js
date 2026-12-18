@@ -59,10 +59,30 @@ export const supportChatService = {
     },
 
     /**
+     * Get party conversation summaries (Shipper & Receiver) for a shipment
+     */
+    async getShipmentConversations(trackingNumber) {
+        const response = await api.get(`/support/shipments/${encodeURIComponent(trackingNumber)}/conversations`);
+        return response.data;
+    },
+
+    /**
      * Resolve/bind conversation for a specific shipment tracking number
      */
-    async getShipmentConversation(trackingNumber) {
-        const response = await api.get(`/support/shipments/${encodeURIComponent(trackingNumber)}/conversation`);
+    async getShipmentConversation(trackingNumber, { role = null, create = false } = {}) {
+        const params = {};
+        if (role) params.role = role;
+        if (create) params.create = 'true';
+        const config = Object.keys(params).length > 0 ? { params } : undefined;
+        const response = await api.get(`/support/shipments/${encodeURIComponent(trackingNumber)}/conversation`, config);
+        return response.data;
+    },
+
+    /**
+     * Send message to a shipment conversation (supports lazy creation by party role)
+     */
+    async sendShipmentConversationMessage(trackingNumber, payload) {
+        const response = await api.post(`/support/shipments/${encodeURIComponent(trackingNumber)}/conversation/messages`, payload);
         return response.data;
     },
 

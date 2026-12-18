@@ -9,8 +9,7 @@ const {
     redactOtpPayload,
     sanitizeErrorMessage
 } = require('../utils/whatsappRedaction.util');
-
-const KNOWN_COUNTRY_CODES = ['965', '966', '971', '974', '973', '968', '20'];
+const { normalizeE164Phone } = require('../utils/phoneNormalization.util');
 
 const STAFF_ACTION_EVENT_TO_POLICY_KEY = {
     manual_payment_request: 'payment_link',
@@ -56,49 +55,6 @@ const SUPPORT_EVENTS = new Set([
     'support_template',
     'support_internal_note'
 ]);
-
-function normalizeE164Phone(phone, countryCode = '965') {
-    if (!phone) return null;
-    const str = String(phone).trim();
-    if (!str || str.includes('*') || str.includes('•')) return null;
-
-    const dialDigits = String(countryCode || '965').replace(/\D/g, '');
-
-    if (str.startsWith('+') || str.startsWith('00')) {
-        const clean = (str.startsWith('00') ? str.slice(2) : str.slice(1)).replace(/\D/g, '');
-        if (clean.length >= 8 && clean.length <= 15) {
-            return `+${clean}`;
-        }
-        return null;
-    }
-
-    const digits = str.replace(/\D/g, '');
-    if (!digits) return null;
-
-    for (const cc of KNOWN_COUNTRY_CODES) {
-        if (digits.startsWith(cc) && digits.length >= cc.length + 7 && digits.length <= 15) {
-            return `+${digits}`;
-        }
-    }
-
-    if (digits.length === 8 && ['2', '5', '6', '9'].includes(digits[0])) {
-        return `+965${digits}`;
-    }
-
-    if (dialDigits) {
-        const local = (digits.startsWith('0') && dialDigits !== '1') ? digits.slice(1) : digits;
-        const combined = `${dialDigits}${local}`;
-        if (combined.length >= 8 && combined.length <= 15) {
-            return `+${combined}`;
-        }
-    }
-
-    if (digits.length >= 8 && digits.length <= 15) {
-        return `+${digits}`;
-    }
-
-    return null;
-}
 
 function firstNonEmptyString(candidates, fallback = '') {
     for (const item of candidates) {

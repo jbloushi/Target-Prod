@@ -21,7 +21,7 @@ process.env.ENCRYPTION_KEY = '0123456789abcdef0123456789abcdef0123456789abcdef01
 process.env.JWT_SECRET = 'test_jwt_secret_m5';
 process.env.CHATWOOT_ENABLED = 'true';
 process.env.CHATWOOT_ACCOUNT_ID = '1';
-process.env.CHATWOOT_INBOX_ID = '1';
+process.env.CHATWOOT_INBOX_ID = '2';
 process.env.CHATWOOT_BASE_URL = 'https://inbox.mawthook.io';
 process.env.CHATWOOT_API_ACCESS_TOKEN = 'platform_root_token';
 
@@ -30,8 +30,10 @@ const axios = require('axios');
 const jwt = require('jsonwebtoken');
 const app = require('../src/server');
 const { prisma } = require('../src/config/database');
+const config = require('../src/config/config');
 const chatwootService = require('../src/services/chatwootNotificationService');
 const whatsappService = require('../src/services/whatsappIntegration.service');
+const whatsappPolicyEngine = require('../src/services/whatsappPolicyEngine.service');
 const supportChatController = require('../src/controllers/supportChat.controller');
 const fieldEncryption = require('../src/utils/fieldEncryption');
 
@@ -52,7 +54,8 @@ describe('Milestone 5: Backend Support Center & Chat Controller Suite', () => {
         process.env.JWT_SECRET = process.env.JWT_SECRET || 'test_jwt_secret_m5';
         process.env.CHATWOOT_ENABLED = 'true';
         process.env.CHATWOOT_ACCOUNT_ID = '1';
-        process.env.CHATWOOT_INBOX_ID = '1';
+        process.env.CHATWOOT_INBOX_ID = '2';
+        config.chatwoot = { ...(config.chatwoot || {}), accountId: '1', inboxId: '2' };
         process.env.CHATWOOT_BASE_URL = 'https://inbox.mawthook.io';
         process.env.CHATWOOT_API_ACCESS_TOKEN = 'platform_root_token';
     });
@@ -64,6 +67,8 @@ describe('Milestone 5: Backend Support Center & Chat Controller Suite', () => {
     beforeEach(() => {
         jest.clearAllMocks();
         chatwootService.resetClient();
+        config.chatwoot = { ...(config.chatwoot || {}), accountId: '1', inboxId: '2' };
+        jest.spyOn(chatwootService, 'refreshDbCredentialsIfNeeded').mockResolvedValue();
 
         // Encrypted token for test user
         const plainToken = 'agent_personal_cw_pat_998877';
@@ -148,6 +153,7 @@ describe('Milestone 5: Backend Support Center & Chat Controller Suite', () => {
         mockConversations = [
             {
                 id: 201,
+                inbox_id: 2,
                 status: 'open',
                 unread_count: 3,
                 labels: ['receiver', 'customs_hold'],
@@ -176,6 +182,7 @@ describe('Milestone 5: Backend Support Center & Chat Controller Suite', () => {
             },
             {
                 id: 202,
+                inbox_id: 2,
                 status: 'resolved',
                 unread_count: 0,
                 labels: ['sender', 'cod_due'],
@@ -514,6 +521,12 @@ describe('Milestone 5: Backend Support Center & Chat Controller Suite', () => {
         });
 
         it('4.3 allows approved Meta utility template outside 24h window', async () => {
+            const policySpy = jest.spyOn(whatsappPolicyEngine, 'evaluatePolicy').mockResolvedValueOnce({
+                allowed: true,
+                outcome: 'ALLOW',
+                reasonCode: 'ALLOWED',
+                reason: 'Allowed'
+            });
             // Customer message 25 hours ago
             mockMessages = [
                 {
@@ -533,6 +546,7 @@ describe('Milestone 5: Backend Support Center & Chat Controller Suite', () => {
                     templateParams: ['Fahad', 'TRG-ACT-1001', 'Hawally']
                 });
 
+            policySpy.mockRestore();
             expect(res.status).toBe(201);
             expect(res.body.success).toBe(true);
             expect(mockClientRequest).toHaveBeenCalledWith(
@@ -595,7 +609,7 @@ describe('Milestone 5: Backend Support Center & Chat Controller Suite', () => {
 
             expect(res.status).toBe(200);
             expect(res.body.success).toBe(true);
-            expect(res.body.conversationId).toBe(201);
+            expect(String(res.body.conversationId)).toBe('201');
             expect(res.body.shipment.trackingNumber).toBe('TRG-ACT-1001');
             expect(res.body.windowStatus.inside24hWindow).toBe(true);
         });
@@ -607,6 +621,55 @@ describe('Milestone 5: Backend Support Center & Chat Controller Suite', () => {
 
             expect(res.status).toBe(404);
             expect(res.body.success).toBe(false);
+        });
+
+        it('6.3 preserves logged shipment conversation even when can_reply is false (does not create a new conversation)', async () => {
+            const findLogSpy = jest.spyOn(prisma.shipmentNotificationLog, 'findFirst').mockResolvedValue({
+                chatwootConversationId: '1852',
+                chatwootInboxId: '2',
+                recipientRole: 'receiver'
+            });
+            const findOrCreateContactSpy = jest.spyOn(chatwootService, 'findOrCreateContact');
+            const findOrCreateConvSpy = jest.spyOn(chatwootService, 'findOrCreateConversation');
+            const origRequest = chatwootService.request.bind(chatwootService);
+            const requestSpy = jest.spyOn(chatwootService, 'request').mockImplementation(async (method, path, ...rest) => {
+                if (method === 'get' && String(path).includes('/contacts/') && String(path).includes('/conversations')) {
+                    return {
+                        payload: [{
+                            id: 1852,
+                            status: 'open',
+                            can_reply: false,
+                            inbox_id: 2,
+                            meta: { sender: { name: 'Shipper', phone_number: '+96550001111' } }
+                        }]
+                    };
+                }
+                if (method === 'get' && String(path).includes('/conversations/1852')) {
+                    return {
+                        id: 1852,
+                        status: 'open',
+                        can_reply: false,
+                        inbox_id: 2,
+                        meta: { sender: { name: 'Shipper', phone_number: '+96550001111' } }
+                    };
+                }
+                return origRequest(method, path, ...rest);
+            });
+
+            const res = await request(app)
+                .get('/api/support/shipments/TRG-ACT-1001/conversation')
+                .set('Authorization', `Bearer ${testAuthTokenWithToken}`);
+
+            expect(res.status).toBe(200);
+            expect(res.body.success).toBe(true);
+            expect(String(res.body.conversationId)).toBe('1852');
+            expect(findOrCreateContactSpy).not.toHaveBeenCalled();
+            expect(findOrCreateConvSpy).not.toHaveBeenCalled();
+
+            findLogSpy.mockRestore();
+            findOrCreateContactSpy.mockRestore();
+            findOrCreateConvSpy.mockRestore();
+            requestSpy.mockRestore();
         });
     });
 

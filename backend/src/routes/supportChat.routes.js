@@ -23,7 +23,9 @@ router.post('/conversations/:id/labels', supportChatController.updateLabels);
 // Logistics Context & Shipment Binding
 router.get('/conversations/:id/context', supportChatController.getLogisticsContext);
 router.get('/context', supportChatController.getLogisticsContext);
+router.get('/shipments/:trackingNumber/conversations', supportChatController.getShipmentConversations);
 router.get('/shipments/:trackingNumber/conversation', supportChatController.getShipmentConversation);
+router.post('/shipments/:trackingNumber/conversation/messages', supportChatController.sendShipmentConversationMessage);
 
 // Unread Badge Count
 router.get('/unread-count', supportChatController.getUnreadCount);

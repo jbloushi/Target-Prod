@@ -77,6 +77,11 @@ export const SupportChatProvider = ({ children }) => {
         reason: 'CHECKING'
     });
     const [logisticsContext, setLogisticsContext] = useState(null);
+    const [activePartyRole, setActivePartyRole] = useState(null);
+    const [shipmentParties, setShipmentParties] = useState(null);
+    const [pendingDraftConversation, setPendingDraftConversation] = useState(null);
+    const [conversationError, setConversationError] = useState(null);
+    const [messagesError, setMessagesError] = useState(null);
 
     // Filters state
     const [filters, setFilters] = useState({
@@ -104,6 +109,25 @@ export const SupportChatProvider = ({ children }) => {
     conversationsRef.current = conversations;
 
     const prevSearchRef = useRef(filters.search);
+    const trackingRequestSeqRef = useRef(0);
+    const contextRequestSeqRef = useRef(0);
+
+    const clearActiveConversation = useCallback(() => {
+        activeConvRef.current = null;
+        setActiveConversation(null);
+        setMessages([]);
+        setWindowStatus({
+            inside24hWindow: false,
+            remainingSeconds: 0,
+            expiresAt: null,
+            lastIncomingTimestamp: null,
+            reason: 'LOADING'
+        });
+        setLogisticsContext(null);
+        setPendingDraftConversation(null);
+        setConversationError(null);
+        setMessagesError(null);
+    }, []);
 
     /**
      * Refresh aggregate unread count for navbar badge
@@ -192,6 +216,7 @@ export const SupportChatProvider = ({ children }) => {
         const silent = Boolean(options?.silent);
         if (!silent) {
             setLoadingMessages(true);
+            setMessagesError(null);
         }
         try {
             const data = await supportChatService.getMessages(conversationId);
@@ -217,6 +242,9 @@ export const SupportChatProvider = ({ children }) => {
             }
         } catch (err) {
             console.error('[SupportChatContext] loadConversationMessages error:', err);
+            if (!silent && (!activeConvRef.current?.id || String(conversationId) === String(activeConvRef.current?.id))) {
+                setMessagesError(err?.response?.data?.error || err?.message || 'Failed to load messages');
+            }
         } finally {
             if (!silent && (!activeConvRef.current?.id || String(conversationId) === String(activeConvRef.current?.id))) {
                 setLoadingMessages(false);
@@ -228,16 +256,24 @@ export const SupportChatProvider = ({ children }) => {
      * Load customer logistics context (profile, active shipments, history)
      */
     const loadLogisticsContext = useCallback(async (conversationId, params = {}) => {
+        contextRequestSeqRef.current += 1;
+        const seq = contextRequestSeqRef.current;
         setLoadingContext(true);
         try {
             const data = await supportChatService.getLogisticsContext(params, conversationId);
+            if (seq !== contextRequestSeqRef.current) return;
+            if (conversationId && activeConvRef.current?.id && String(conversationId) !== String(activeConvRef.current.id)) {
+                return;
+            }
             if (data?.success) {
                 setLogisticsContext(data);
             }
         } catch (err) {
             console.error('[SupportChatContext] loadLogisticsContext error:', err);
         } finally {
-            setLoadingContext(false);
+            if (seq === contextRequestSeqRef.current) {
+                setLoadingContext(false);
+            }
         }
     }, []);
 
@@ -246,10 +282,8 @@ export const SupportChatProvider = ({ children }) => {
      */
     const selectConversation = useCallback(async (conversationOrId) => {
         if (!conversationOrId) {
-            activeConvRef.current = null;
-            setActiveConversation(null);
-            setMessages([]);
-            setLogisticsContext(null);
+            clearActiveConversation();
+            setActivePartyRole(null);
             return;
         }
 
@@ -268,6 +302,16 @@ export const SupportChatProvider = ({ children }) => {
         if (String(convId) !== String(activeConvRef.current?.id)) {
             setMessages([]);
             setLogisticsContext(null);
+            setPendingDraftConversation(null);
+            setConversationError(null);
+            setMessagesError(null);
+            setWindowStatus({
+                inside24hWindow: false,
+                remainingSeconds: 0,
+                expiresAt: null,
+                lastIncomingTimestamp: null,
+                reason: 'CHECKING'
+            });
             activeConvRef.current = conv;
         }
 
@@ -286,39 +330,129 @@ export const SupportChatProvider = ({ children }) => {
                 phone: conv.contact?.phone
             })
         ]);
-    }, [loadConversationMessages, loadLogisticsContext]);
+    }, [clearActiveConversation, loadConversationMessages, loadLogisticsContext]);
 
     /**
-     * Load/bind conversation by shipment tracking number
+     * Load Shipper & Receiver conversation summaries for a shipment
      */
-    const loadConversationByTrackingNumber = useCallback(async (trackingNumber) => {
-        if (!trackingNumber) return null;
+    const loadShipmentConversations = useCallback(async (trackingNumber) => {
+        if (!trackingNumber || typeof supportChatService.getShipmentConversations !== 'function') {
+            return null;
+        }
         try {
-            const data = await supportChatService.getShipmentConversation(trackingNumber);
+            const data = await supportChatService.getShipmentConversations(trackingNumber);
             if (data?.success) {
-                const conv = data.conversation || { id: data.conversationId };
-                const convId = data.conversationId || conv.id;
-                if (String(convId) !== String(activeConvRef.current?.id)) {
-                    setMessages([]);
-                    setLogisticsContext(null);
-                    activeConvRef.current = conv;
+                const summary = {
+                    sender: data.parties?.sender || data.sender || null,
+                    receiver: data.parties?.receiver || data.receiver || null,
+                    defaultRole: data.defaultRole || null,
+                    sameContact: Boolean(data.sameContact),
+                    accountId: data.accountId || null,
+                    activeInboxId: data.activeInboxId || null
+                };
+                setShipmentParties(summary);
+                return summary;
+            }
+        } catch (err) {
+            console.error('[SupportChatContext] loadShipmentConversations error:', err);
+        }
+        return null;
+    }, []);
+
+    /**
+     * Load/bind conversation by shipment tracking number (party-aware, race-guarded)
+     */
+    const loadConversationByTrackingNumber = useCallback(async (trackingNumber, options = {}) => {
+        if (!trackingNumber) return null;
+        const { role = null, create = false } = options || {};
+
+        trackingRequestSeqRef.current += 1;
+        const seq = trackingRequestSeqRef.current;
+
+        clearActiveConversation();
+        if (role) {
+            setActivePartyRole(role);
+        }
+
+        try {
+            const data = (role || create)
+                ? await supportChatService.getShipmentConversation(trackingNumber, { role, create })
+                : await supportChatService.getShipmentConversation(trackingNumber);
+
+            if (seq !== trackingRequestSeqRef.current) {
+                return null;
+            }
+
+            if (data?.success) {
+                const resolvedRole = data.partyRole || role || null;
+                if (resolvedRole) {
+                    setActivePartyRole(resolvedRole);
                 }
+
+                if (data.parties) {
+                    setShipmentParties({
+                        sender: data.parties.sender || null,
+                        receiver: data.parties.receiver || null,
+                        defaultRole: data.defaultRole || resolvedRole || null,
+                        sameContact: Boolean(data.sameContact),
+                        accountId: data.accountId || null,
+                        activeInboxId: data.activeInboxId || null
+                    });
+                }
+
+                if (data.exists === false) {
+                    activeConvRef.current = null;
+                    setActiveConversation(null);
+                    setMessages([]);
+                    setPendingDraftConversation({
+                        trackingNumber,
+                        partyRole: resolvedRole || 'sender',
+                        party: data.party || null,
+                        exists: false,
+                        accountId: data.accountId || null,
+                        inboxId: data.inboxId || null
+                    });
+                    setWindowStatus(data.windowStatus || {
+                        inside24hWindow: false,
+                        remainingSeconds: 0,
+                        expiresAt: null,
+                        lastIncomingTimestamp: null,
+                        reason: 'NO_CONVERSATION'
+                    });
+                    if (data.party?.phone || trackingNumber) {
+                        loadLogisticsContext(null, {
+                            trackingNumber,
+                            phone: data.party?.phone
+                        });
+                    }
+                    return null;
+                }
+
+                const conv = data.conversation || (data.conversationId ? { id: data.conversationId } : null);
+                const convId = data.conversationId || conv?.id;
+                setPendingDraftConversation(null);
+                activeConvRef.current = conv;
                 setActiveConversation(conv);
                 if (data.windowStatus) setWindowStatus(data.windowStatus);
                 if (Array.isArray(data.messages) && data.messages.length > 0) {
                     setMessages(normalizeMessages(data.messages, convId));
                 }
-                await Promise.all([
-                    loadConversationMessages(data.conversationId),
-                    loadLogisticsContext(data.conversationId, { trackingNumber })
-                ]);
+                if (convId) {
+                    await Promise.all([
+                        loadConversationMessages(convId),
+                        loadLogisticsContext(convId, { trackingNumber })
+                    ]);
+                }
                 return conv;
             }
         } catch (err) {
             console.error('[SupportChatContext] loadConversationByTrackingNumber error:', err);
+            if (seq === trackingRequestSeqRef.current) {
+                setConversationError(err?.response?.data?.error || err?.message || 'Failed to load shipment conversation');
+            }
         }
         return null;
-    }, [loadConversationMessages, loadLogisticsContext]);
+    }, [clearActiveConversation, loadConversationMessages, loadLogisticsContext]);
 
     /**
      * Load conversation by phone number
@@ -326,7 +460,7 @@ export const SupportChatProvider = ({ children }) => {
     const loadConversationByPhone = useCallback(async (phone, meta = {}) => {
         if (!phone) return null;
         if (meta.trackingNumber) {
-            return await loadConversationByTrackingNumber(meta.trackingNumber);
+            return await loadConversationByTrackingNumber(meta.trackingNumber, meta.role ? { role: meta.role } : undefined);
         }
 
         // Try finding in current conversations list
@@ -343,7 +477,7 @@ export const SupportChatProvider = ({ children }) => {
 
         // Search via API
         try {
-            const data = await supportChatService.getConversations({ search: phone });
+            const data = await supportChatService.getConversations({ q: phone });
             if (data?.success && data.conversations?.[0]) {
                 const found = data.conversations[0];
                 await selectConversation(found);
@@ -351,6 +485,7 @@ export const SupportChatProvider = ({ children }) => {
             }
         } catch (err) {
             console.error('[SupportChatContext] loadConversationByPhone error:', err);
+            setConversationError(err?.response?.data?.error || err?.message || 'Failed to search conversation by phone');
         }
 
         return null;
@@ -368,28 +503,71 @@ export const SupportChatProvider = ({ children }) => {
         isPrivate = false
     }) => {
         const activeId = activeConvRef.current?.id;
-        if (!activeId) {
+        const draft = !activeId ? pendingDraftConversation : null;
+        if (!activeId && !draft) {
             throw new Error('No active conversation selected');
         }
 
         setSendingMessage(true);
         const clientMessageId = globalThis.crypto?.randomUUID?.() || `client-${Date.now()}-${Math.random().toString(36).slice(2)}`;
         try {
-            const result = await supportChatService.sendMessage(activeId, {
-                content,
-                isTemplate,
-                templateName,
-                templateParams,
-                language,
-                isPrivate,
-                clientMessageId
-            });
+            let result;
+            let targetConvId = activeId;
+
+            if (draft) {
+                result = await supportChatService.sendShipmentConversationMessage(draft.trackingNumber, {
+                    role: draft.partyRole,
+                    content,
+                    isTemplate,
+                    templateName,
+                    templateParams,
+                    language,
+                    isPrivate,
+                    clientMessageId
+                });
+                const promotedConv = result?.conversation || (result?.conversationId ? { id: result.conversationId } : null);
+                if (promotedConv?.id) {
+                    targetConvId = promotedConv.id;
+                    activeConvRef.current = promotedConv;
+                    setActiveConversation(promotedConv);
+                    setPendingDraftConversation(null);
+                    if (result?.windowStatus) {
+                        setWindowStatus(result.windowStatus);
+                    }
+                    setShipmentParties(prev => {
+                        if (!prev || !draft.partyRole || !prev[draft.partyRole]) return prev;
+                        return {
+                            ...prev,
+                            [draft.partyRole]: {
+                                ...prev[draft.partyRole],
+                                exists: true,
+                                conversationId: promotedConv.id
+                            }
+                        };
+                    });
+                }
+            } else {
+                result = await supportChatService.sendMessage(activeId, {
+                    content,
+                    isTemplate,
+                    templateName,
+                    templateParams,
+                    language,
+                    isPrivate,
+                    clientMessageId
+                });
+
+                // Guard against conversation switch while request was in flight
+                if (activeConvRef.current?.id && String(activeConvRef.current.id) !== String(activeId)) {
+                    return result;
+                }
+            }
 
             // Optimistically append new message to thread
             const newMsg = {
                 id: result?.message?.id ?? `pending-${clientMessageId}`,
                 clientMessageId,
-                conversationId: activeId,
+                conversationId: targetConvId,
                 content: content || `[Template: ${templateName}]`,
                 messageType: isPrivate ? 'note' : 'outgoing',
                 private: Boolean(isPrivate),
@@ -401,11 +579,11 @@ export const SupportChatProvider = ({ children }) => {
                 status: 'delivered'
             };
 
-            setMessages(prev => normalizeMessages([...prev, newMsg], activeId));
+            setMessages(prev => normalizeMessages([...prev, newMsg], targetConvId));
 
             // Update conversation card preview
             setConversations(prev => prev.map(c => {
-                if (c.id === activeId) {
+                if (c.id === targetConvId) {
                     return {
                         ...c,
                         lastMessage: newMsg,
@@ -419,7 +597,7 @@ export const SupportChatProvider = ({ children }) => {
         } finally {
             setSendingMessage(false);
         }
-    }, [user]);
+    }, [user, pendingDraftConversation]);
 
     /**
      * Toggle conversation status (open vs resolved)
@@ -625,8 +803,9 @@ export const SupportChatProvider = ({ children }) => {
     }, [user, isSupportStaff, refreshUnreadCount, loadInboxes, loadConversationMessages]);
 
     // Live countdown timer for 24h window
+    const hasRemainingWindowSeconds = windowStatus.inside24hWindow && windowStatus.remainingSeconds > 0;
     useEffect(() => {
-        if (!windowStatus.inside24hWindow || windowStatus.remainingSeconds <= 0) return;
+        if (!hasRemainingWindowSeconds) return;
 
         const timer = setInterval(() => {
             setWindowStatus(prev => {
@@ -646,7 +825,7 @@ export const SupportChatProvider = ({ children }) => {
         }, 1000);
 
         return () => clearInterval(timer);
-    }, [windowStatus.inside24hWindow, windowStatus.remainingSeconds]);
+    }, [hasRemainingWindowSeconds]);
 
     const value = {
         inboxes,
@@ -658,6 +837,11 @@ export const SupportChatProvider = ({ children }) => {
         unreadCount,
         windowStatus,
         logisticsContext,
+        activePartyRole,
+        shipmentParties,
+        pendingDraftConversation,
+        conversationError,
+        messagesError,
         filters,
         setFilters,
         loadingConversations,
@@ -665,7 +849,9 @@ export const SupportChatProvider = ({ children }) => {
         loadingContext,
         sendingMessage,
         loadConversations,
+        clearActiveConversation,
         selectConversation,
+        loadShipmentConversations,
         loadConversationByPhone,
         loadConversationByTrackingNumber,
         sendMessage,

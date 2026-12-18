@@ -35,20 +35,29 @@ export const SupportCenterV2Page = () => {
     useEffect(() => {
         const tracking = searchParams.get('trackingNumber') || searchParams.get('tracking');
         const phone = searchParams.get('phone');
+        const rawRole = (searchParams.get('role') || searchParams.get('party') || '').toLowerCase().trim();
+        const partyRole = ['sender', 'shipper', 'merchant'].includes(rawRole)
+            ? 'sender'
+            : ['receiver', 'consignee', 'customer'].includes(rawRole)
+                ? 'receiver'
+                : null;
         setSyncError(null);
 
         if (routeConversationId) {
-            const numId = Number(routeConversationId);
-            if (currentSelectedRouteIdRef.current !== numId) {
-                currentSelectedRouteIdRef.current = numId;
-                Promise.resolve(selectConversation(numId)).catch((err) => {
+            const resolvedId = /^\d+$/.test(String(routeConversationId))
+                ? Number(routeConversationId)
+                : String(routeConversationId);
+            if (currentSelectedRouteIdRef.current !== resolvedId) {
+                currentSelectedRouteIdRef.current = resolvedId;
+                Promise.resolve(selectConversation(resolvedId)).catch((err) => {
                     setSyncError(err?.message || (isRTL ? 'تعذر فتح المحادثة.' : 'Failed to open conversation.'));
                 });
             }
             setMobileView('thread');
         } else if (tracking) {
             currentSelectedRouteIdRef.current = null;
-            loadConversationByTrackingNumber(tracking)
+            const loadArgs = partyRole ? [tracking, { role: partyRole }] : [tracking];
+            loadConversationByTrackingNumber(...loadArgs)
                 .then((conv) => {
                     if (conv) setMobileView('thread');
                 })

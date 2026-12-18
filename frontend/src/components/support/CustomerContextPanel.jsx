@@ -31,6 +31,9 @@ export const CustomerContextPanel = ({
         logisticsContext,
         loadingContext,
         windowStatus = { inside24hWindow: true },
+        activePartyRole,
+        shipmentParties,
+        loadConversationByTrackingNumber,
         sendLocationRequest
     } = useSupportChat();
 
@@ -81,9 +84,6 @@ export const CustomerContextPanel = ({
             setTimeout(() => setPhoneCopied(false), 2000);
         }).catch(() => {});
     };
-
-    // Clean phone number for WhatsApp wa.me link
-    const cleanPhone = String(customerPhone).replace(/\D/g, '');
 
     // Open pre-send confirmation for GPS Location Request
     const handleRequestLocation = (shipmentItem) => {
@@ -234,18 +234,6 @@ export const CustomerContextPanel = ({
                                         {phoneCopied ? 'check' : 'content_copy'}
                                     </span>
                                 </button>
-                                {cleanPhone && (
-                                    <a
-                                        data-testid="context-whatsapp-btn"
-                                        href={`https://wa.me/${cleanPhone}`}
-                                        target="_blank"
-                                        rel="noopener noreferrer"
-                                        title={isRTL ? 'محادثة عبر واتساب' : 'Chat on WhatsApp'}
-                                        className="inline-flex items-center justify-center h-7 w-7 rounded-lg text-emerald-600 dark:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-950/50 transition-colors"
-                                    >
-                                        <span className="material-symbols-outlined text-xs">chat</span>
-                                    </a>
-                                )}
                             </div>
                         )}
                     </div>
@@ -287,18 +275,6 @@ export const CustomerContextPanel = ({
                                             {phoneCopied ? 'check' : 'content_copy'}
                                         </span>
                                     </button>
-                                    {cleanPhone && (
-                                        <a
-                                            data-testid="context-whatsapp-btn"
-                                            href={`https://wa.me/${cleanPhone}`}
-                                            target="_blank"
-                                            rel="noopener noreferrer"
-                                            title={isRTL ? 'محادثة عبر واتساب' : 'Chat on WhatsApp'}
-                                            className="inline-flex items-center justify-center h-6 w-6 rounded-lg text-emerald-600 dark:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-950/50 transition-colors"
-                                        >
-                                            <span className="material-symbols-outlined text-xs">chat</span>
-                                        </a>
-                                    )}
                                 </div>
                             ) : (
                                 <span className="text-xs text-slate-400 dark:text-slate-500 italic">
@@ -439,6 +415,28 @@ export const CustomerContextPanel = ({
                                         </span>
                                     </div>
                                 </div>
+
+                                {/* 1-click Switch to Shipper / Receiver thread pill */}
+                                {(shp.trackingNumber || shipmentParties) && typeof loadConversationByTrackingNumber === 'function' && (() => {
+                                    const currentRole = activePartyRole || (customerRole === 'sender' || customerRole === 'shipper' ? 'sender' : 'receiver');
+                                    const targetRole = currentRole === 'sender' ? 'receiver' : 'sender';
+                                    const targetLabel = targetRole === 'sender'
+                                        ? (isRTL ? 'التبديل لمحادثة المرسل' : 'Switch to Shipper thread')
+                                        : (isRTL ? 'التبديل لمحادثة المستلم' : 'Switch to Receiver thread');
+                                    return (
+                                        <div className="mb-2">
+                                            <button
+                                                type="button"
+                                                data-testid="context-switch-party-btn"
+                                                onClick={() => loadConversationByTrackingNumber(shp.trackingNumber, { role: targetRole })}
+                                                className="w-full inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-primary/25 bg-primary/5 hover:bg-primary hover:text-white text-primary text-[11px] font-bold transition-colors cursor-pointer"
+                                            >
+                                                <span className="material-symbols-outlined text-xs">swap_horiz</span>
+                                                <span>{targetLabel}</span>
+                                            </button>
+                                        </div>
+                                    );
+                                })()}
 
                                 {/* Keep the shipment summary clear; less frequent actions stay grouped. */}
                                 <details className="group border-t border-slate-200/70 dark:border-slate-700/70 pt-1.5">

@@ -15,15 +15,22 @@ export const NativeChatDrawer = ({
     trackingNumber,
     chatwootConversationId,
     conversationId,
+    accountId,
     shipment,
-    title
+    title,
+    initialParty = null
 }) => {
     const { isRTL } = useLanguage();
     const location = useLocation();
     const isV2Route = location.pathname.includes('-v2') || location.pathname.includes('/v2');
     const {
         activeConversation,
+        activePartyRole,
+        shipmentParties,
+        pendingDraftConversation,
+        conversationError,
         selectConversation,
+        loadShipmentConversations,
         loadConversationByTrackingNumber,
         loadConversationByPhone
     } = useSupportChat();
@@ -33,21 +40,37 @@ export const NativeChatDrawer = ({
     const [localLoading, setLocalLoading] = useState(false);
     const dialogRef = useRef(null);
     const previousActiveElementRef = useRef(null);
+    const onCloseRef = useRef(onClose);
+    onCloseRef.current = onClose;
 
     const effectiveConversationId = chatwootConversationId || conversationId || null;
     const effectiveTrackingNumber = trackingNumber || shipment?.trackingNumber || null;
     const effectivePhone = phone || shipment?.origin?.phone || shipment?.destination?.phone || shipment?.customerPhone || '';
     const displayName = recipientName || shipment?.origin?.contactPerson || shipment?.destination?.contactPerson || shipment?.customerName || title || 'Customer';
+    const effectiveAccountId = accountId || shipmentParties?.accountId || '1';
+    const currentPartyRole = activePartyRole || initialParty || shipmentParties?.defaultRole || 'sender';
+    const activePartySummary = shipmentParties?.[currentPartyRole] || pendingDraftConversation?.party || null;
+    const headerDisplayName = activePartySummary?.name || activeConversation?.contact?.name || displayName;
+    const headerPhone = activePartySummary?.phone || activePartySummary?.phoneMasked || activeConversation?.contact?.phone || effectivePhone;
 
     // Auto-bind / select conversation when drawer opens
     const initDrawerConversation = useCallback(async () => {
         if (!isOpen) return;
         setLocalLoading(true);
         try {
-            if (effectiveConversationId) {
-                await selectConversation(Number(effectiveConversationId));
+            if (effectiveTrackingNumber && typeof loadShipmentConversations === 'function') {
+                loadShipmentConversations(effectiveTrackingNumber);
+            }
+            if (effectiveConversationId && !initialParty) {
+                const parsedId = String(effectiveConversationId).startsWith('local:')
+                    ? effectiveConversationId
+                    : Number(effectiveConversationId);
+                await selectConversation(parsedId);
             } else if (effectiveTrackingNumber) {
-                await loadConversationByTrackingNumber(effectiveTrackingNumber);
+                await loadConversationByTrackingNumber(
+                    effectiveTrackingNumber,
+                    initialParty ? { role: initialParty } : undefined
+                );
             } else if (effectivePhone) {
                 await loadConversationByPhone(effectivePhone, { trackingNumber: effectiveTrackingNumber });
             }
@@ -61,7 +84,9 @@ export const NativeChatDrawer = ({
         effectiveConversationId,
         effectiveTrackingNumber,
         effectivePhone,
+        initialParty,
         selectConversation,
+        loadShipmentConversations,
         loadConversationByTrackingNumber,
         loadConversationByPhone
     ]);
@@ -70,7 +95,20 @@ export const NativeChatDrawer = ({
         initDrawerConversation();
     }, [initDrawerConversation]);
 
+    const handleSwitchParty = useCallback(async (role) => {
+        if (!effectiveTrackingNumber || !role) return;
+        setLocalLoading(true);
+        try {
+            await loadConversationByTrackingNumber(effectiveTrackingNumber, { role });
+        } catch (err) {
+            console.error('[NativeChatDrawer] switch party error:', err);
+        } finally {
+            setLocalLoading(false);
+        }
+    }, [effectiveTrackingNumber, loadConversationByTrackingNumber]);
+
     // Keep keyboard focus inside the drawer and return it to the opener on close.
+    // Stabilize onClose via ref so parent re-renders never steal focus while typing.
     useEffect(() => {
         if (!isOpen) return;
         previousActiveElementRef.current = document.activeElement;
@@ -82,7 +120,10 @@ export const NativeChatDrawer = ({
 
         const handleKeyDown = (e) => {
             if (e.key === 'Escape') {
-                onClose?.();
+                e.preventDefault();
+                e.stopPropagation();
+                e.stopImmediatePropagation?.();
+                onCloseRef.current?.();
                 return;
             }
             if (e.key === 'Tab' && dialogRef.current) {
@@ -103,15 +144,15 @@ export const NativeChatDrawer = ({
                 }
             }
         };
-        document.addEventListener('keydown', handleKeyDown);
+        window.addEventListener('keydown', handleKeyDown, true);
         document.body.style.overflow = 'hidden';
         return () => {
             clearTimeout(focusTimer);
-            document.removeEventListener('keydown', handleKeyDown);
+            window.removeEventListener('keydown', handleKeyDown, true);
             document.body.style.overflow = previousOverflow;
             previousActiveElementRef.current?.focus?.();
         };
-    }, [isOpen, onClose]);
+    }, [isOpen]);
 
     if (!isOpen) return null;
 
@@ -146,7 +187,7 @@ export const NativeChatDrawer = ({
                                     id="native-chat-drawer-title"
                                     className="font-black text-sm text-slate-900 dark:text-white truncate"
                                 >
-                                    {displayName}
+                                    {headerDisplayName}
                                 </h2>
                                 {effectiveTrackingNumber && (
                                     <span
@@ -157,22 +198,22 @@ export const NativeChatDrawer = ({
                                     </span>
                                 )}
                             </div>
-                            {effectivePhone && (
+                            {headerPhone && (
                                 <p dir="ltr" className="font-mono text-xs text-slate-500 dark:text-slate-400 font-semibold truncate">
-                                    {effectivePhone}
+                                    {headerPhone}
                                 </p>
                             )}
                         </div>
                     </div>
 
                     <div className="flex items-center gap-1.5 shrink-0">
-                        {/* Open directly in external Inbox Inbox (inbox.mawthook.io) */}
+                        {/* Open directly in external Inbox (inbox.mawthook.io) */}
                         <a
                             href={
                                 activeConversation?.id && !String(activeConversation.id).startsWith('local:')
-                                    ? `https://inbox.mawthook.io/app/accounts/1/conversations/${activeConversation.id}`
-                                    : effectivePhone
-                                        ? `https://inbox.mawthook.io/app/accounts/1/contacts?page=1&search=${encodeURIComponent(effectivePhone)}`
+                                    ? `https://inbox.mawthook.io/app/accounts/${effectiveAccountId}/conversations/${activeConversation.id}`
+                                    : headerPhone
+                                        ? `https://inbox.mawthook.io/app/accounts/${effectiveAccountId}/contacts?page=1&search=${encodeURIComponent(headerPhone)}`
                                         : 'https://inbox.mawthook.io'
                             }
                             target="_blank"
@@ -211,6 +252,70 @@ export const NativeChatDrawer = ({
                         </button>
                     </div>
                 </div>
+
+                {/* Party Segmented Switcher (Shipper | Receiver) when trackingNumber is present */}
+                {effectiveTrackingNumber && (
+                    <div
+                        data-testid="party-switcher"
+                        className="px-4 py-2 border-b border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-900/80 flex items-center justify-between gap-2 flex-wrap shrink-0"
+                    >
+                        <div className="inline-flex items-center p-0.5 rounded-xl bg-slate-200/70 dark:bg-slate-800 border border-slate-200/80 dark:border-slate-700 gap-0.5 w-full sm:w-auto">
+                            {['sender', 'receiver'].map((role) => {
+                                const party = shipmentParties?.[role];
+                                const fallbackName = role === 'sender'
+                                    ? (shipment?.origin?.contactPerson || (isRTL ? 'المرسل' : 'Shipper'))
+                                    : (shipment?.destination?.contactPerson || (isRTL ? 'المستلم' : 'Receiver'));
+                                const partyName = party?.name || fallbackName;
+                                const partyPhone = party?.phoneMasked || party?.phone || (role === 'sender' ? shipment?.origin?.phone : shipment?.destination?.phone) || '';
+                                const isActive = currentPartyRole === role;
+                                const hasThread = Boolean(party?.exists && party?.conversationId);
+                                return (
+                                    <button
+                                        key={role}
+                                        type="button"
+                                        data-testid={`party-tab-${role}`}
+                                        aria-pressed={isActive}
+                                        onClick={() => handleSwitchParty(role)}
+                                        className={`flex-1 sm:flex-initial inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[11px] font-bold transition-colors cursor-pointer min-w-0 ${
+                                            isActive
+                                                ? 'bg-white dark:bg-slate-900 text-primary shadow-xs border border-primary/20'
+                                                : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                                        }`}
+                                    >
+                                        <span className="uppercase tracking-wider text-[10px] opacity-80 shrink-0">
+                                            {role === 'sender' ? (isRTL ? 'المرسل' : 'Shipper') : (isRTL ? 'المستلم' : 'Receiver')}
+                                        </span>
+                                        <span className="truncate max-w-[100px]">{partyName}</span>
+                                        {partyPhone && (
+                                            <span dir="ltr" className="hidden md:inline font-mono text-[10px] opacity-70 shrink-0">
+                                                {partyPhone}
+                                            </span>
+                                        )}
+                                        <span
+                                            className={`inline-flex items-center px-1.5 py-0.5 rounded-full text-[9px] font-mono font-bold shrink-0 ${
+                                                hasThread
+                                                    ? 'bg-emerald-100 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300'
+                                                    : 'bg-amber-100 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300'
+                                            }`}
+                                        >
+                                            {hasThread ? `#${party.conversationId}` : (isRTL ? 'جديد' : 'New')}
+                                        </span>
+                                    </button>
+                                );
+                            })}
+                        </div>
+
+                        {shipmentParties?.sameContact && (
+                            <span
+                                data-testid="same-contact-badge"
+                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-sky-50 dark:bg-sky-950/50 text-sky-700 dark:text-sky-300 border border-sky-200 dark:border-sky-800/60"
+                            >
+                                <span className="material-symbols-outlined text-xs">link</span>
+                                <span>{isRTL ? 'نفس جهة الاتصال' : 'Same contact'}</span>
+                            </span>
+                        )}
+                    </div>
+                )}
 
                 {/* Subheader: Tab Switcher (Chat vs Logistics Info) */}
                 <div className="px-4 py-2 border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/50 flex items-center justify-between gap-2 flex-wrap shrink-0">
@@ -255,6 +360,15 @@ export const NativeChatDrawer = ({
 
                 {/* Drawer Body */}
                 <div className="flex-1 flex flex-col overflow-hidden relative bg-white dark:bg-slate-900">
+                    {conversationError && (
+                        <div
+                            data-testid="native-chat-drawer-error"
+                            className="px-4 py-2 bg-rose-50 dark:bg-rose-950/40 border-b border-rose-200 dark:border-rose-800/60 text-rose-700 dark:text-rose-300 text-xs font-semibold flex items-center gap-2 shrink-0"
+                        >
+                            <span className="material-symbols-outlined text-sm shrink-0">error</span>
+                            <span>{conversationError}</span>
+                        </div>
+                    )}
                     {localLoading ? (
                         <div className="flex-1 flex flex-col items-center justify-center p-8 text-center">
                             <span className="inline-block w-6 h-6 border-2 border-primary border-t-transparent rounded-full animate-spin mb-2" />
@@ -263,45 +377,83 @@ export const NativeChatDrawer = ({
                             </p>
                         </div>
                     ) : activeTab === 'chat' ? (
-                        <div className="flex-1 flex flex-col h-full overflow-hidden">
-                            {/* Message Thread */}
-                            <div
-                                data-testid="native-chat-drawer-thread"
-                                className="flex-1 overflow-y-auto"
-                            >
-                                <MessageThread
-                                    conversation={activeConversation || {
-                                        id: effectiveConversationId || 0,
-                                        contact: { name: displayName, phone: effectivePhone },
-                                        activeShipment: { trackingNumber: effectiveTrackingNumber }
-                                    }}
-                                />
-                            </div>
+                        (() => {
+                            const isLazyDraft = Boolean(pendingDraftConversation && !activeConversation);
+                            const composerConversation = activeConversation || (isLazyDraft ? {
+                                id: null,
+                                isDraft: true,
+                                trackingNumber: pendingDraftConversation.trackingNumber,
+                                partyRole: pendingDraftConversation.partyRole,
+                                contact: {
+                                    name: pendingDraftConversation.party?.name || headerDisplayName,
+                                    phone: pendingDraftConversation.party?.phone || headerPhone,
+                                    role: pendingDraftConversation.partyRole
+                                },
+                                activeShipment: { trackingNumber: effectiveTrackingNumber },
+                                channelCapabilities: {
+                                    has24hWindow: true,
+                                    supportsMetaTemplates: true,
+                                    isReadOnly: false
+                                }
+                            } : {
+                                id: effectiveConversationId || 0,
+                                contact: { name: headerDisplayName, phone: headerPhone },
+                                activeShipment: { trackingNumber: effectiveTrackingNumber }
+                            });
 
-                            {/* Reply Composer */}
-                            <div
-                                data-testid="native-chat-drawer-composer"
-                                className="border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shrink-0"
-                            >
-                                <ReplyComposer
-                                    conversation={activeConversation || {
-                                        id: effectiveConversationId || 0,
-                                        contact: { name: displayName, phone: effectivePhone },
-                                        activeShipment: { trackingNumber: effectiveTrackingNumber }
-                                    }}
-                                    shipment={shipment || activeConversation?.activeShipment || { trackingNumber: effectiveTrackingNumber }}
-                                    draftText={draftText}
-                                    onDraftChange={setDraftText}
-                                />
-                            </div>
-                        </div>
+                            return (
+                                <div className="flex-1 flex flex-col h-full overflow-hidden">
+                                    {/* Message Thread or Lazy Empty State */}
+                                    <div
+                                        data-testid="native-chat-drawer-thread"
+                                        className="flex-1 overflow-y-auto flex flex-col"
+                                    >
+                                        {isLazyDraft ? (
+                                            <div
+                                                data-testid="lazy-empty-thread-state"
+                                                className="flex-1 flex flex-col items-center justify-center p-8 text-center text-slate-500 dark:text-slate-400"
+                                            >
+                                                <div className="w-14 h-14 rounded-2xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/60 flex items-center justify-center mb-3 text-amber-600 dark:text-amber-400">
+                                                    <span className="material-symbols-outlined text-2xl">add_comment</span>
+                                                </div>
+                                                <h3 className="font-bold text-sm text-slate-900 dark:text-white">
+                                                    {isRTL
+                                                        ? `بدء محادثة جديدة مع ${pendingDraftConversation.partyRole === 'sender' ? 'المرسل' : 'المستلم'}`
+                                                        : `Start conversation with ${pendingDraftConversation.partyRole === 'sender' ? 'Shipper' : 'Receiver'}`}
+                                                </h3>
+                                                <p className="text-xs text-slate-500 dark:text-slate-400 max-w-sm mt-1">
+                                                    {isRTL
+                                                        ? 'لا توجد محادثة سابقة لهذا الطرف بعد. أرسل قالب ميتا معتمداً أو احفظ ملاحظة داخلية لإنشاء المحادثة.'
+                                                        : 'No Inbox thread exists yet for this party. Send an approved Meta template or save an internal note to create and link the thread.'}
+                                                </p>
+                                            </div>
+                                        ) : (
+                                            <MessageThread conversation={composerConversation} />
+                                        )}
+                                    </div>
+
+                                    {/* Reply Composer */}
+                                    <div
+                                        data-testid="native-chat-drawer-composer"
+                                        className="border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shrink-0"
+                                    >
+                                        <ReplyComposer
+                                            conversation={composerConversation}
+                                            shipment={shipment || activeConversation?.activeShipment || { trackingNumber: effectiveTrackingNumber }}
+                                            draftText={draftText}
+                                            onDraftChange={setDraftText}
+                                        />
+                                    </div>
+                                </div>
+                            );
+                        })()
                     ) : (
                         /* Logistics Context Tab */
                         <div className="flex-1 overflow-y-auto">
                             <CustomerContextPanel
                                 conversation={activeConversation || {
                                     id: effectiveConversationId || 0,
-                                    contact: { name: displayName, phone: effectivePhone },
+                                    contact: { name: headerDisplayName, phone: headerPhone },
                                     activeShipment: { trackingNumber: effectiveTrackingNumber }
                                 }}
                                 shipment={shipment || activeConversation?.activeShipment || { trackingNumber: effectiveTrackingNumber }}
@@ -328,7 +480,8 @@ NativeChatDrawer.propTypes = {
     conversationId: PropTypes.oneOfType([PropTypes.string, PropTypes.number]),
     accountId: PropTypes.string,
     shipment: PropTypes.object,
-    title: PropTypes.string
+    title: PropTypes.string,
+    initialParty: PropTypes.oneOf(['sender', 'receiver'])
 };
 
 export default NativeChatDrawer;

@@ -7,9 +7,16 @@ const whatsappPolicyEngine = require('./whatsappPolicyEngine.service');
 const whatsappDispatch = require('./whatsappDispatch.service');
 const whatsappFallbackApproval = require('./whatsappFallbackApproval.service');
 const {
+    maskPhone: redactMaskPhone,
     redactOtpPayload,
     sanitizeErrorMessage
 } = require('../utils/whatsappRedaction.util');
+const {
+    normalizeE164Phone,
+    hashNormalizedPhone,
+    phonesMatch,
+    normalizePartyRole
+} = require('../utils/phoneNormalization.util');
 
 const PROVIDER = 'chatwoot';
 
@@ -509,38 +516,8 @@ function trimTrailingSlash(value) {
     return value ? String(value).replace(/\/+$/, '') : value;
 }
 
-function normalizeDialCode(dialCode) {
-    const digits = String(dialCode || '').replace(/\D/g, '');
-    return digits ? `+${digits}` : null;
-}
-
 function normalizePhone(phone, dialCode = null) {
-    if (!phone) return null;
-    const value = String(phone).trim();
-    if (!value) return null;
-    if (value.startsWith('+')) return `+${value.slice(1).replace(/\D/g, '')}`;
-    const digits = value.replace(/\D/g, '');
-    if (!digits) return null;
-
-    // Auto-detect common full international country codes without leading '+' before prepending fallback dial code
-    const KNOWN_COUNTRY_CODES = ['965', '966', '971', '974', '973', '968', '20'];
-    for (const cc of KNOWN_COUNTRY_CODES) {
-        if (digits.startsWith(cc) && digits.length >= cc.length + 7) {
-            return `+${digits}`;
-        }
-    }
-
-    const normalizedDialCode = normalizeDialCode(dialCode);
-    if (!normalizedDialCode) return `+${digits}`;
-
-    const dialDigits = normalizedDialCode.slice(1);
-    if (digits.startsWith(dialDigits)) return `+${digits}`;
-
-    const localDigits = digits.startsWith('0') && dialDigits !== '1'
-        ? digits.slice(1)
-        : digits;
-
-    return `+${dialDigits}${localDigits}`;
+    return normalizeE164Phone(phone, dialCode || '965');
 }
 
 function maskPhone(phone, dialCode = null) {
@@ -1397,11 +1374,7 @@ class ChatwootNotificationService {
             const result = await this.request('get', `/api/v1/accounts/${cw.accountId}/contacts/search`, undefined, { q: query });
             const contacts = result?.payload || result?.data || result || [];
             found = Array.isArray(contacts)
-                ? contacts.find(contact => {
-                    const cPhone = normalizePhone(contact.phone_number || contact.phoneNumber);
-                    const cDigits = String(cPhone || contact.phone_number || contact.phoneNumber || '').replace(/\D/g, '');
-                    return cPhone === target.phone || (cleanDigits && cDigits && (cleanDigits === cDigits || cleanDigits.endsWith(cDigits) || cDigits.endsWith(cleanDigits)));
-                }) || null
+                ? contacts.find(contact => phonesMatch(contact.phone_number || contact.phoneNumber, target.phone)) || null
                 : null;
         } catch (error) {
             logger.debug(`[chatwoot] contact search failed ${maskPhone(target.phone)}: ${error.response?.status || error.message}`);
@@ -1413,10 +1386,7 @@ class ChatwootNotificationService {
                 const result = await this.request('get', `/api/v1/accounts/${cw.accountId}/contacts/search`, undefined, { q: cleanDigits });
                 const contacts = result?.payload || result?.data || result || [];
                 found = Array.isArray(contacts)
-                    ? contacts.find(contact => {
-                        const cDigits = String(contact.phone_number || contact.phoneNumber || '').replace(/\D/g, '');
-                        return cDigits && (cleanDigits === cDigits || cleanDigits.endsWith(cDigits) || cDigits.endsWith(cleanDigits));
-                    }) || null
+                    ? contacts.find(contact => phonesMatch(contact.phone_number || contact.phoneNumber, target.phone)) || null
                     : null;
             } catch (_) {}
         }
@@ -1515,7 +1485,7 @@ class ChatwootNotificationService {
             const isEmailConflict = /email has already been taken/i.test(errMsg);
             const isPhoneConflict = /phone number has already been taken/i.test(errMsg) || /phone_number/i.test(JSON.stringify(createErr.response?.data || ''));
 
-            // If phone conflict, resolve the existing contact directly from Chatwoot
+            // If phone conflict, resolve the existing contact directly from Chatwoot using strict E.164 match
             if (isPhoneConflict) {
                 logger.warn(`[chatwoot] contact phone number already exists for ${maskPhone(target.phone)}: ${errMsg}. Resolving existing contact.`);
                 const searchQueries = [cleanDigits, target.phone].filter(Boolean);
@@ -1524,10 +1494,7 @@ class ChatwootNotificationService {
                         const searchRes = await this.request('get', `/api/v1/accounts/${cw.accountId}/contacts/search`, undefined, { q });
                         const foundList = searchRes?.payload || searchRes?.data || searchRes || [];
                         if (Array.isArray(foundList) && foundList.length > 0) {
-                            const matched = foundList.find(c => {
-                                const cDigits = String(c.phone_number || c.phoneNumber || '').replace(/\D/g, '');
-                                return cleanDigits && cDigits && (cleanDigits === cDigits || cleanDigits.endsWith(cDigits) || cDigits.endsWith(cleanDigits));
-                            }) || foundList[0];
+                            const matched = foundList.find(c => phonesMatch(c.phone_number || c.phoneNumber, target.phone));
                             if (matched?.id) {
                                 logger.info(`[chatwoot] resolved existing contact on phone conflict: ${matched.id} for ${maskPhone(target.phone)}`);
                                 return matched;
@@ -1552,7 +1519,8 @@ class ChatwootNotificationService {
                                 const searchRes = await this.request('get', `/api/v1/accounts/${cw.accountId}/contacts/search`, undefined, { q });
                                 const foundList = searchRes?.payload || searchRes?.data || searchRes || [];
                                 if (Array.isArray(foundList) && foundList.length > 0) {
-                                    return foundList[0];
+                                    const matched = foundList.find(c => phonesMatch(c.phone_number || c.phoneNumber, target.phone));
+                                    if (matched?.id) return matched;
                                 }
                             } catch (_) {}
                         }
@@ -1562,7 +1530,8 @@ class ChatwootNotificationService {
                             const emailSearch = await this.request('get', `/api/v1/accounts/${cw.accountId}/contacts/search`, undefined, { q: target.email });
                             const emailContacts = emailSearch?.payload || emailSearch?.data || emailSearch || [];
                             if (Array.isArray(emailContacts) && emailContacts.length > 0) {
-                                return emailContacts[0];
+                                const matched = emailContacts.find(c => phonesMatch(c.phone_number || c.phoneNumber, target.phone));
+                                if (matched?.id) return matched;
                             }
                         } catch (_) {}
                     }
@@ -1606,7 +1575,7 @@ class ChatwootNotificationService {
             const conversations = Array.isArray(allConversations)
                 ? allConversations.filter(conv => {
                     const convInboxId = conv?.inbox_id ?? conv?.inbox?.id;
-                    return convInboxId === undefined || convInboxId === null || String(convInboxId) === String(cw.inboxId);
+                    return convInboxId !== undefined && convInboxId !== null && String(convInboxId) === String(cw.inboxId);
                 })
                 : [];
             if (conversations.length > 0) {
@@ -1731,28 +1700,73 @@ class ChatwootNotificationService {
             return conversation;
         }
 
-        // 4. Create new conversation
-        const payload = compactObject({
-            source_id: inbox?.source_id || sourceId,
-            inbox_id: Number(cw.inboxId),
-            contact_id: Number(contactId),
-            status: 'open',
-            custom_attributes: context.isAuthOtp ? undefined : activeAttributes
-        });
+        // 4. Create new conversation under distributed WhatsAppQueueLease lock to prevent duplicate creation races
+        const normalizedTargetPhone = normalizeE164Phone(target?.phone || contact?.phone_number);
+        const phoneHash = hashNormalizedPhone(normalizedTargetPhone);
+        const lockKey = (cw.inboxId && phoneHash) ? `cw_conv:${cw.inboxId}:${phoneHash}` : null;
+        const ownerId = whatsappDispatch.generateOwnerId ? whatsappDispatch.generateOwnerId('cw_conv') : `cw_conv:${process.pid}:${Date.now()}`;
+        let leaseAcquired = false;
 
-        const created = await this.request('post', `/api/v1/accounts/${cw.accountId}/conversations`, payload);
-        conversation = created?.payload || created;
-        logger.info(`[chatwoot] conversation created ${conversation?.id || 'unknown'} ${maskPhone(target.phone)}`);
+        if (lockKey && typeof whatsappDispatch.acquireQueueLease === 'function') {
+            try {
+                const lease = await whatsappDispatch.acquireQueueLease({
+                    lockKey,
+                    ownerId,
+                    ttlMs: 15000,
+                    metadata: { contactId: String(contactId), inboxId: String(cw.inboxId) }
+                });
+                leaseAcquired = Boolean(lease?.acquired && !lease?.unavailable);
+            } catch (leaseErr) {
+                logger.warn(`[chatwoot] failed to acquire conversation lease ${lockKey}: ${leaseErr.message}`);
+            }
+        }
 
-        // Apply labels to newly created conversation
-        if (conversation?.id && !context.isAuthOtp) {
-            const labelRes = await this.applyConversationLabels(conversation.id, labels);
-            if (labelRes?.payload) {
-                conversation.labels = labelRes.payload;
-            } else if (labelRes?.labels) {
-                conversation.labels = labelRes.labels;
-            } else {
-                conversation.labels = labels;
+        try {
+            // Double-check under lock in case a concurrent worker just created the conversation
+            if (leaseAcquired) {
+                try {
+                    const recheckRes = await this.request('get', `/api/v1/accounts/${cw.accountId}/contacts/${contactId}/conversations`);
+                    const recheckAll = recheckRes?.payload || recheckRes?.data || recheckRes || [];
+                    const recheckMatches = Array.isArray(recheckAll)
+                        ? recheckAll.filter(conv => {
+                            const convInboxId = conv?.inbox_id ?? conv?.inbox?.id;
+                            return convInboxId !== undefined && convInboxId !== null && String(convInboxId) === String(cw.inboxId);
+                        })
+                        : [];
+                    if (recheckMatches.length > 0) {
+                        conversation = recheckMatches[0];
+                    }
+                } catch (_) {}
+            }
+
+            if (!conversation?.id) {
+                const payload = compactObject({
+                    source_id: inbox?.source_id || sourceId,
+                    inbox_id: Number(cw.inboxId),
+                    contact_id: Number(contactId),
+                    status: 'open',
+                    custom_attributes: context.isAuthOtp ? undefined : activeAttributes
+                });
+
+                const created = await this.request('post', `/api/v1/accounts/${cw.accountId}/conversations`, payload);
+                conversation = created?.payload || created;
+                logger.info(`[chatwoot] conversation created ${conversation?.id || 'unknown'} ${maskPhone(target.phone)}`);
+
+                // Apply labels to newly created conversation
+                if (conversation?.id && !context.isAuthOtp) {
+                    const labelRes = await this.applyConversationLabels(conversation.id, labels);
+                    if (labelRes?.payload) {
+                        conversation.labels = labelRes.payload;
+                    } else if (labelRes?.labels) {
+                        conversation.labels = labelRes.labels;
+                    } else {
+                        conversation.labels = labels;
+                    }
+                }
+            }
+        } finally {
+            if (leaseAcquired && typeof whatsappDispatch.releaseQueueLease === 'function') {
+                await whatsappDispatch.releaseQueueLease({ lockKey, ownerId }).catch(() => {});
             }
         }
 
@@ -1760,17 +1774,64 @@ class ChatwootNotificationService {
     }
 
     async checkCustomer24hWindow(conversationId, options = {}) {
+        const channelType = options.channelType;
+        if (channelType && !/whatsapp/i.test(String(channelType))) {
+            return {
+                inside24hWindow: true,
+                lastIncomingMessage: null,
+                lastIncomingTimestamp: null,
+                expiresAt: null,
+                remainingSeconds: null,
+                reason: 'NO_WINDOW_RESTRICTION'
+            };
+        }
+
         const cw = getChatwootConfig();
         const now = options.now instanceof Date ? options.now : (options.now ? new Date(options.now) : new Date());
         let messages = options.messages || null;
+        const isIncomingMsg = (m) => m && (m.message_type === 0 || m.message_type === 'incoming');
 
         if (!messages && conversationId) {
+            const collected = [];
             try {
-                const res = await this.request('get', `/api/v1/accounts/${cw.accountId}/conversations/${conversationId}/messages`);
-                messages = res?.payload || res?.data || res || [];
+                const maxPages = 5;
+                let beforeId = null;
+
+                for (let page = 1; page <= maxPages; page++) {
+                    const query = beforeId ? { before: beforeId } : undefined;
+                    const res = await this.request(
+                        'get',
+                        `/api/v1/accounts/${cw.accountId}/conversations/${conversationId}/messages`,
+                        undefined,
+                        query,
+                        options.requestHeaders
+                    );
+                    const pageMessages = res?.payload || res?.data || res || [];
+                    if (!Array.isArray(pageMessages) || pageMessages.length === 0) {
+                        break;
+                    }
+                    collected.push(...pageMessages);
+
+                    if (pageMessages.some(isIncomingMsg)) {
+                        break;
+                    }
+
+                    const numericIds = pageMessages
+                        .map(m => Number(m?.id))
+                        .filter(id => Number.isFinite(id) && id > 0);
+                    if (numericIds.length === 0) {
+                        break;
+                    }
+                    const oldestId = Math.min(...numericIds);
+                    if (!oldestId || oldestId === beforeId) {
+                        break;
+                    }
+                    beforeId = oldestId;
+                }
+                messages = collected;
             } catch (err) {
                 logger.warn(`[chatwoot 24h window] Failed to fetch messages for conversation ${conversationId}: ${err.message}`);
-                messages = [];
+                messages = collected;
             }
         }
 
@@ -1786,7 +1847,7 @@ class ChatwootNotificationService {
         }
 
         // Filter for incoming customer messages: message_type === 0 or 'incoming'
-        const incomingMessages = messages.filter(m => m.message_type === 0 || m.message_type === 'incoming');
+        const incomingMessages = messages.filter(isIncomingMsg);
 
         if (incomingMessages.length === 0) {
             return {
@@ -1826,6 +1887,529 @@ class ChatwootNotificationService {
             expiresAt,
             remainingSeconds,
             reason: inside24hWindow ? 'INSIDE_WINDOW' : 'OUTSIDE_24H_WINDOW'
+        };
+    }
+
+    async linkShipmentConversation({
+        shipmentId,
+        trackingNumber,
+        partyRole,
+        accountId = null,
+        inboxId = null,
+        contactId = null,
+        conversationId,
+        normalizedPhone = null,
+        recipientName = null,
+        lastMessageAt = undefined
+    } = {}) {
+        const canonicalRole = normalizePartyRole(partyRole);
+        const cw = getChatwootConfig();
+        const activeAccountId = String(accountId || cw.accountId || '1');
+        const activeInboxId = inboxId !== null && inboxId !== undefined ? String(inboxId) : (cw.inboxId ? String(cw.inboxId) : null);
+
+        if (!shipmentId || !canonicalRole || !activeInboxId || !conversationId) {
+            return null;
+        }
+        if (!prisma?.shipmentConversationLink?.upsert) {
+            return null;
+        }
+
+        const normPhone = normalizeE164Phone(normalizedPhone);
+        const phoneHash = hashNormalizedPhone(normPhone || normalizedPhone) || '';
+        const phoneMasked = redactMaskPhone(normPhone || normalizedPhone);
+        const cleanContactId = contactId !== undefined && contactId !== null ? String(contactId) : null;
+        const cleanName = recipientName ? String(recipientName).trim().slice(0, 191) : null;
+        const msgDate = lastMessageAt ? new Date(lastMessageAt) : undefined;
+
+        try {
+            return await prisma.shipmentConversationLink.upsert({
+                where: {
+                    shipmentId_partyRole_chatwootInboxId: {
+                        shipmentId: String(shipmentId),
+                        partyRole: canonicalRole,
+                        chatwootInboxId: activeInboxId
+                    }
+                },
+                create: {
+                    shipmentId: String(shipmentId),
+                    trackingNumber: String(trackingNumber || ''),
+                    partyRole: canonicalRole,
+                    chatwootAccountId: activeAccountId,
+                    chatwootInboxId: activeInboxId,
+                    chatwootContactId: cleanContactId,
+                    chatwootConversationId: String(conversationId),
+                    recipientPhoneHash: phoneHash,
+                    recipientPhoneMasked: phoneMasked,
+                    recipientName: cleanName,
+                    ...(msgDate ? { lastMessageAt: msgDate } : {})
+                },
+                update: {
+                    ...(trackingNumber ? { trackingNumber: String(trackingNumber) } : {}),
+                    chatwootAccountId: activeAccountId,
+                    ...(cleanContactId ? { chatwootContactId: cleanContactId } : {}),
+                    chatwootConversationId: String(conversationId),
+                    ...(phoneHash ? { recipientPhoneHash: phoneHash } : {}),
+                    ...(phoneMasked ? { recipientPhoneMasked: phoneMasked } : {}),
+                    ...(cleanName ? { recipientName: cleanName } : {}),
+                    ...(msgDate ? { lastMessageAt: msgDate } : {})
+                }
+            });
+        } catch (err) {
+            logger.warn(`[chatwoot] linkShipmentConversation failed for shipment=${shipmentId} role=${canonicalRole}: ${err.message}`);
+            return null;
+        }
+    }
+
+    _filterConversationsByInbox(conversations, activeInboxId) {
+        if (!Array.isArray(conversations) || !activeInboxId) return [];
+        return conversations.filter(conv => {
+            const convInboxId = conv?.inbox_id ?? conv?.inbox?.id;
+            return convInboxId !== undefined && convInboxId !== null && String(convInboxId) === String(activeInboxId);
+        });
+    }
+
+    _pickBestConversation(conversations, activeInboxId) {
+        const filtered = this._filterConversationsByInbox(conversations, activeInboxId);
+        if (filtered.length === 0) return null;
+
+        const rankConversation = (conv) => {
+            const isOpen = !['resolved', 'closed'].includes(conv.status);
+            const canReply = conv.can_reply === true;
+            return (canReply ? 50 : 0) + (isOpen ? 20 : 0);
+        };
+
+        const sorted = filtered.slice().sort((a, b) => {
+            const rankDiff = rankConversation(b) - rankConversation(a);
+            if (rankDiff !== 0) return rankDiff;
+            const actDiff = (Number(b.last_activity_at) || 0) - (Number(a.last_activity_at) || 0);
+            if (actDiff !== 0) return actDiff;
+            return (Number(b.id) || 0) - (Number(a.id) || 0);
+        });
+
+        return sorted[0];
+    }
+
+    async _findContactReadOnly(phone, activeAccountId, requestHeaders = undefined) {
+        if (!phone) return null;
+        const cleanDigits = String(phone).replace(/\D/g, '');
+        const queries = [phone, cleanDigits].filter((q, idx, arr) => Boolean(q) && arr.indexOf(q) === idx);
+
+        for (const q of queries) {
+            try {
+                const res = await this.request(
+                    'get',
+                    `/api/v1/accounts/${activeAccountId}/contacts/search`,
+                    undefined,
+                    { q },
+                    requestHeaders
+                );
+                const contacts = res?.payload || res?.data || res || [];
+                if (Array.isArray(contacts)) {
+                    const matched = contacts.find(c => phonesMatch(c.phone_number || c.phoneNumber, phone));
+                    if (matched?.id) return matched;
+                }
+            } catch (err) {
+                if (err?.response?.status === 401 || err?.response?.status === 403) {
+                    throw err;
+                }
+                logger.debug(`[chatwoot] read-only contact search failed ${maskPhone(phone)}: ${err.response?.status || err.message}`);
+            }
+        }
+        return null;
+    }
+
+    async resolveCanonicalConversationForParty({
+        shipment,
+        role,
+        createIfMissing = false,
+        requestHeaders = undefined,
+        accountId = null,
+        inboxId = null
+    } = {}) {
+        await this.refreshDbCredentialsIfNeeded();
+        const cw = getChatwootConfig();
+        const activeAccountId = String(accountId || cw.accountId || '1');
+        const activeInboxId = inboxId !== null && inboxId !== undefined
+            ? String(inboxId)
+            : (cw.inboxId ? String(cw.inboxId) : null);
+
+        const partyRole = role ? normalizePartyRole(role) : 'sender';
+        if (!partyRole) {
+            const err = new Error(`Invalid party role: ${role}`);
+            err.code = 'INVALID_PARTY_ROLE';
+            err.status = 400;
+            throw err;
+        }
+
+        const resolvedParties = whatsappPolicyEngine.resolveShipmentParties(shipment);
+        const rawParty = partyRole === 'sender' ? resolvedParties.shipper : resolvedParties.receiver;
+        const partyPhone = rawParty?.phone ? normalizeE164Phone(rawParty.phone, rawParty.countryCode || '965') : null;
+        const phoneHash = partyPhone ? hashNormalizedPhone(partyPhone) : null;
+        const phoneMasked = partyPhone ? redactMaskPhone(partyPhone) : null;
+        const partyName = rawParty?.name || null;
+
+        const party = {
+            role: partyRole,
+            name: partyName,
+            phone: partyPhone,
+            phoneMasked,
+            phoneHash,
+            hasPhone: Boolean(partyPhone)
+        };
+
+        const emptyResult = (contact = null) => ({
+            partyRole,
+            exists: false,
+            created: false,
+            accountId: activeAccountId,
+            inboxId: activeInboxId,
+            conversationId: null,
+            conversation: null,
+            contactId: contact?.id ? String(contact.id) : null,
+            contact: contact || null,
+            party,
+            windowStatus: null,
+            link: null
+        });
+
+        if (!activeInboxId || !partyPhone) {
+            if (createIfMissing && !activeInboxId) {
+                const err = new Error('Active Chatwoot WhatsApp inbox is not configured');
+                err.code = 'INBOX_NOT_CONFIGURED';
+                err.status = 500;
+                throw err;
+            }
+            if (createIfMissing && !partyPhone) {
+                const err = new Error(`No valid phone number for shipment ${partyRole}`);
+                err.code = 'MISSING_PARTY_PHONE';
+                err.status = 400;
+                throw err;
+            }
+            return emptyResult(null);
+        }
+
+        const buildResolvedResult = async ({ conversation, contact, link = null, created = false }) => {
+            const convInboxId = conversation?.inbox_id ?? conversation?.inbox?.id;
+            if (!conversation?.id || convInboxId === undefined || convInboxId === null || String(convInboxId) !== String(activeInboxId)) {
+                return null;
+            }
+            const resolvedContactId = contact?.id
+                ? String(contact.id)
+                : (link?.chatwootContactId || (conversation.meta?.sender?.id ? String(conversation.meta.sender.id) : null));
+            const resolvedContact = contact || conversation.meta?.sender || null;
+            const persistedLink = link || (shipment?.id
+                ? await this.linkShipmentConversation({
+                    shipmentId: shipment.id,
+                    trackingNumber: shipment.trackingNumber,
+                    partyRole,
+                    accountId: activeAccountId,
+                    inboxId: activeInboxId,
+                    contactId: resolvedContactId,
+                    conversationId: String(conversation.id),
+                    normalizedPhone: partyPhone,
+                    recipientName: partyName,
+                    lastMessageAt: conversation.last_activity_at
+                        ? new Date(typeof conversation.last_activity_at === 'number' && conversation.last_activity_at < 1e12 ? conversation.last_activity_at * 1000 : conversation.last_activity_at)
+                        : undefined
+                })
+                : null);
+
+            const channelType = conversation.meta?.channel || conversation.channel || null;
+            const windowStatus = created
+                ? {
+                    inside24hWindow: false,
+                    lastIncomingMessage: null,
+                    lastIncomingTimestamp: null,
+                    expiresAt: null,
+                    remainingSeconds: 0,
+                    reason: 'NO_INCOMING_MESSAGES'
+                }
+                : await this.checkCustomer24hWindow(conversation.id, { channelType, requestHeaders });
+
+            return {
+                partyRole,
+                exists: true,
+                created,
+                accountId: activeAccountId,
+                inboxId: activeInboxId,
+                conversationId: String(conversation.id),
+                conversation,
+                contactId: resolvedContactId,
+                contact: resolvedContact,
+                party,
+                windowStatus,
+                link: persistedLink
+            };
+        };
+
+        const verifyConversationById = async (conversationId) => {
+            if (!conversationId) return null;
+            try {
+                const res = await this.request(
+                    'get',
+                    `/api/v1/accounts/${activeAccountId}/conversations/${conversationId}`,
+                    undefined,
+                    undefined,
+                    requestHeaders
+                );
+                const conv = res?.payload || res?.data || res;
+                const convInboxId = conv?.inbox_id ?? conv?.inbox?.id;
+                if (conv?.id && convInboxId !== undefined && convInboxId !== null && String(convInboxId) === String(activeInboxId)) {
+                    return conv;
+                }
+                return null;
+            } catch (err) {
+                if (err?.response?.status === 401 || err?.response?.status === 403) {
+                    throw err;
+                }
+                return null;
+            }
+        };
+
+        // 1. Check ShipmentConversationLink for (shipmentId, partyRole, activeInboxId)
+        if (shipment?.id && prisma?.shipmentConversationLink?.findUnique) {
+            try {
+                const existingLink = await prisma.shipmentConversationLink.findUnique({
+                    where: {
+                        shipmentId_partyRole_chatwootInboxId: {
+                            shipmentId: String(shipment.id),
+                            partyRole,
+                            chatwootInboxId: activeInboxId
+                        }
+                    }
+                });
+                if (existingLink?.chatwootConversationId && (!existingLink.recipientPhoneHash || existingLink.recipientPhoneHash === phoneHash)) {
+                    const conv = await verifyConversationById(existingLink.chatwootConversationId);
+                    if (conv) {
+                        const resolved = await buildResolvedResult({ conversation: conv, contact: conv.meta?.sender || null, link: existingLink, created: false });
+                        if (resolved) return resolved;
+                    }
+                }
+            } catch (err) {
+                if (err?.response?.status === 401 || err?.response?.status === 403) throw err;
+            }
+        }
+
+        // 2. Check ShipmentConversationLink by (recipientPhoneHash, activeInboxId) across shipments
+        if (phoneHash && prisma?.shipmentConversationLink?.findFirst) {
+            try {
+                const phoneLink = await prisma.shipmentConversationLink.findFirst({
+                    where: {
+                        recipientPhoneHash: phoneHash,
+                        chatwootInboxId: activeInboxId
+                    },
+                    orderBy: { updatedAt: 'desc' }
+                });
+                if (phoneLink?.chatwootConversationId) {
+                    const conv = await verifyConversationById(phoneLink.chatwootConversationId);
+                    if (conv) {
+                        const resolved = await buildResolvedResult({ conversation: conv, contact: conv.meta?.sender || null, created: false });
+                        if (resolved) return resolved;
+                    }
+                }
+            } catch (err) {
+                if (err?.response?.status === 401 || err?.response?.status === 403) throw err;
+            }
+        }
+
+        // 3. Read-only lookup of Chatwoot contact & conversations strictly on activeInboxId
+        const lookupContactAndConversation = async () => {
+            const contact = await this._findContactReadOnly(partyPhone, activeAccountId, requestHeaders);
+            if (!contact?.id) return { contact: null, conversation: null };
+
+            try {
+                const convRes = await this.request(
+                    'get',
+                    `/api/v1/accounts/${activeAccountId}/contacts/${contact.id}/conversations`,
+                    undefined,
+                    undefined,
+                    requestHeaders
+                );
+                const allConvs = convRes?.payload || convRes?.data || convRes || [];
+                const bestConv = this._pickBestConversation(allConvs, activeInboxId);
+                return { contact, conversation: bestConv };
+            } catch (err) {
+                if (err?.response?.status === 401 || err?.response?.status === 403) throw err;
+                return { contact, conversation: null };
+            }
+        };
+
+        const initial = await lookupContactAndConversation();
+        if (initial.conversation) {
+            const resolved = await buildResolvedResult({ conversation: initial.conversation, contact: initial.contact, created: false });
+            if (resolved) return resolved;
+        }
+
+        // Read-only mode stops here without mutating Chatwoot
+        if (!createIfMissing) {
+            return emptyResult(initial.contact);
+        }
+
+        // 4. Create under WhatsAppQueueLease lock (`cw_conv:<inboxId>:<phoneHash>`, 15s TTL)
+        const lockKey = `cw_conv:${activeInboxId}:${phoneHash}`;
+        const ownerId = whatsappDispatch.generateOwnerId ? whatsappDispatch.generateOwnerId('cw_conv') : `cw_conv:${process.pid}:${Date.now()}`;
+        let leaseAcquired = false;
+
+        if (typeof whatsappDispatch.acquireQueueLease === 'function') {
+            try {
+                const lease = await whatsappDispatch.acquireQueueLease({
+                    lockKey,
+                    ownerId,
+                    ttlMs: 15000,
+                    metadata: { shipmentId: shipment?.id || null, partyRole, inboxId: activeInboxId }
+                });
+                leaseAcquired = Boolean(lease?.acquired && !lease?.unavailable);
+            } catch (leaseErr) {
+                logger.warn(`[chatwoot] canonical conversation lease error ${lockKey}: ${leaseErr.message}`);
+            }
+        }
+
+        try {
+            // Re-check inside lock
+            const recheck = await lookupContactAndConversation();
+            if (recheck.conversation) {
+                const resolved = await buildResolvedResult({ conversation: recheck.conversation, contact: recheck.contact, created: false });
+                if (resolved) return resolved;
+            }
+
+            let contact = recheck.contact;
+            if (!contact?.id) {
+                const contactPayload = {
+                    inbox_id: Number(activeInboxId),
+                    name: partyName || partyPhone,
+                    phone_number: partyPhone,
+                    custom_attributes: compactObject({
+                        shipment_tracking_number: shipment?.trackingNumber,
+                        shipment_id: shipment?.id,
+                        role: partyRole,
+                        recipient_role: partyRole
+                    })
+                };
+                const createdContactRes = await this.request(
+                    'post',
+                    `/api/v1/accounts/${activeAccountId}/contacts`,
+                    contactPayload,
+                    undefined,
+                    requestHeaders
+                );
+                contact = createdContactRes?.payload?.contact || createdContactRes?.payload || createdContactRes;
+            }
+
+            if (!contact?.id) {
+                throw new Error('Failed to resolve or create Chatwoot contact');
+            }
+
+            const cleanDigits = partyPhone.replace(/\D/g, '');
+            const inboxes = contact.contact_inboxes || contact.contactInboxes || [];
+            const matchingInbox = Array.isArray(inboxes)
+                ? inboxes.find(item => String(item.inbox?.id || item.inbox_id) === String(activeInboxId))
+                : null;
+
+            const convPayload = compactObject({
+                source_id: matchingInbox?.source_id || cleanDigits || `contact:${contact.id}:whatsapp`,
+                inbox_id: Number(activeInboxId),
+                contact_id: Number(contact.id),
+                status: 'open',
+                custom_attributes: compactObject({
+                    shipment_tracking_number: shipment?.trackingNumber,
+                    shipment_id: shipment?.id,
+                    recipient_role: partyRole
+                })
+            });
+
+            const createdConvRes = await this.request(
+                'post',
+                `/api/v1/accounts/${activeAccountId}/conversations`,
+                convPayload,
+                undefined,
+                requestHeaders
+            );
+            const createdConv = createdConvRes?.payload || createdConvRes;
+            if (createdConv && createdConv.inbox_id === undefined && createdConv.inbox?.id === undefined) {
+                createdConv.inbox_id = Number(activeInboxId);
+            }
+
+            const resolved = await buildResolvedResult({ conversation: createdConv, contact, created: true });
+            if (resolved) return resolved;
+
+            return emptyResult(contact);
+        } finally {
+            if (leaseAcquired && typeof whatsappDispatch.releaseQueueLease === 'function') {
+                await whatsappDispatch.releaseQueueLease({ lockKey, ownerId }).catch(() => {});
+            }
+        }
+    }
+
+    async resolveShipmentPartySummaries({ shipment, requestHeaders = undefined } = {}) {
+        await this.refreshDbCredentialsIfNeeded();
+        const cw = getChatwootConfig();
+        const accountId = String(cw.accountId || '1');
+        const activeInboxId = cw.inboxId ? String(cw.inboxId) : null;
+
+        const [senderRes, receiverRes] = await Promise.all([
+            this.resolveCanonicalConversationForParty({
+                shipment,
+                role: 'sender',
+                createIfMissing: false,
+                requestHeaders,
+                accountId,
+                inboxId: activeInboxId
+            }),
+            this.resolveCanonicalConversationForParty({
+                shipment,
+                role: 'receiver',
+                createIfMissing: false,
+                requestHeaders,
+                accountId,
+                inboxId: activeInboxId
+            })
+        ]);
+
+        const toSummary = (res) => {
+            const rawLastActivity = res.conversation?.last_activity_at;
+            let lastMessageAt = res.link?.lastMessageAt || null;
+            if (rawLastActivity) {
+                const ms = typeof rawLastActivity === 'number' && rawLastActivity < 1e12
+                    ? rawLastActivity * 1000
+                    : new Date(rawLastActivity).getTime();
+                if (Number.isFinite(ms) && ms > 0) {
+                    lastMessageAt = new Date(ms);
+                }
+            }
+            return {
+                role: res.partyRole,
+                name: res.party.name,
+                phone: res.party.phone,
+                phoneMasked: res.party.phoneMasked,
+                hasPhone: res.party.hasPhone,
+                exists: res.exists,
+                conversationId: res.conversationId,
+                contactId: res.contactId,
+                inboxId: res.inboxId,
+                unreadCount: Number(res.conversation?.unread_count ?? 0),
+                status: res.conversation?.status || null,
+                lastMessageAt
+            };
+        };
+
+        const senderSummary = toSummary(senderRes);
+        const receiverSummary = toSummary(receiverRes);
+        const sameContact = Boolean(
+            senderRes.party.phone &&
+            receiverRes.party.phone &&
+            phonesMatch(senderRes.party.phone, receiverRes.party.phone)
+        );
+        const defaultRole = (!senderSummary.exists && receiverSummary.exists) ? 'receiver' : 'sender';
+
+        return {
+            defaultRole,
+            sameContact,
+            accountId,
+            activeInboxId,
+            parties: {
+                sender: senderSummary,
+                receiver: receiverSummary
+            }
         };
     }
 
@@ -1984,6 +2568,21 @@ class ChatwootNotificationService {
         const cw = getChatwootConfig();
         const cwMsgId = messageResponse?.id ? String(messageResponse.id) : null;
         const cwSourceId = messageResponse?.source_id ? String(messageResponse.source_id) : null;
+
+        if (shipment?.id && conversation?.id && cw.inboxId) {
+            await this.linkShipmentConversation({
+                shipmentId: shipment.id,
+                trackingNumber: shipment.trackingNumber,
+                partyRole: target.role,
+                accountId: cw.accountId,
+                inboxId: cw.inboxId,
+                contactId: contact?.id ? String(contact.id) : null,
+                conversationId: String(conversation.id),
+                normalizedPhone: recipientPhone,
+                recipientName,
+                lastMessageAt: new Date()
+            }).catch(() => null);
+        }
 
         if (logId) {
             await prisma.shipmentNotificationLog.update({
@@ -2493,6 +3092,21 @@ class ChatwootNotificationService {
                     errorMessage: null
                 }).catch(() => {});
 
+                if (shipment?.id && conversation?.id && cw.inboxId) {
+                    await this.linkShipmentConversation({
+                        shipmentId: shipment.id,
+                        trackingNumber: shipment.trackingNumber,
+                        partyRole: target.role,
+                        accountId: cw.accountId,
+                        inboxId: cw.inboxId,
+                        contactId: contact?.id ? String(contact.id) : null,
+                        conversationId: String(conversation.id),
+                        normalizedPhone: target.phone,
+                        recipientName: target.name,
+                        lastMessageAt: new Date()
+                    }).catch(() => null);
+                }
+
                 results.push({
                     target: target.role,
                     status: 'SUBMITTED',
@@ -2618,10 +3232,15 @@ service.CANONICAL_EVENT_TEMPLATES = CANONICAL_EVENT_TEMPLATES;
 service.APPROVED_META_TEMPLATES = APPROVED_META_TEMPLATES;
 service.checkCustomer24hWindow = service.checkCustomer24hWindow.bind(service);
 service.dispatchSingleNotification = service.dispatchSingleNotification.bind(service);
+service.getChatwootConfig = getChatwootConfig;
+service.linkShipmentConversation = service.linkShipmentConversation.bind(service);
+service.resolveCanonicalConversationForParty = service.resolveCanonicalConversationForParty.bind(service);
+service.resolveShipmentPartySummaries = service.resolveShipmentPartySummaries.bind(service);
 
 module.exports = service;
 module.exports.CANONICAL_EVENT_TEMPLATES = CANONICAL_EVENT_TEMPLATES;
 module.exports.APPROVED_META_TEMPLATES = APPROVED_META_TEMPLATES;
+module.exports.getChatwootConfig = getChatwootConfig;
 module.exports.buildShipmentNotificationContext = buildShipmentNotificationContext;
 module.exports.buildPlainContent = buildPlainContent;
 module.exports.buildMessagePayload = buildMessagePayload;
@@ -2632,5 +3251,8 @@ module.exports.maskPhone = maskPhone;
 module.exports.normalizePhone = normalizePhone;
 module.exports.resolveUpgradedRole = resolveUpgradedRole;
 module.exports.slugify = slugify;
+module.exports.linkShipmentConversation = service.linkShipmentConversation;
+module.exports.resolveCanonicalConversationForParty = service.resolveCanonicalConversationForParty;
+module.exports.resolveShipmentPartySummaries = service.resolveShipmentPartySummaries;
 
 

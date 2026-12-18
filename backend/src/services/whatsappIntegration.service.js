@@ -15,60 +15,10 @@ const {
     redactOtpPayload,
     sanitizeErrorMessage
 } = require('../utils/whatsappRedaction.util');
+const { normalizeE164Phone } = require('../utils/phoneNormalization.util');
 
 function normalizePhone(phone, phoneCountryCode = '965') {
-    if (!phone) return null;
-    let s = String(phone).trim();
-    if (!s) return null;
-
-    const dialDigits = String(phoneCountryCode || '').replace(/\D/g, '');
-
-    // If explicitly prefixed with + or 00, normalize directly
-    if (s.startsWith('+') || s.startsWith('00')) {
-        const clean = (s.startsWith('00') ? s.slice(2) : s.slice(1)).replace(/\D/g, '');
-        if (!clean) return null;
-        if (dialDigits && clean.startsWith(dialDigits)) {
-            const rest = clean.slice(dialDigits.length).replace(/^0+/, '');
-            return `+${dialDigits}${rest}`;
-        }
-        return clean.length >= 8 && clean.length <= 16 ? `+${clean}` : null;
-    }
-
-    let digits = s.replace(/\D/g, '');
-    if (!digits) return null;
-
-    // Auto-detect common full international country codes without leading '+' before prepending fallback dial code
-    const KNOWN_COUNTRY_CODES = ['965', '966', '971', '974', '973', '968', '20'];
-    for (const cc of KNOWN_COUNTRY_CODES) {
-        if (digits.startsWith(cc) && digits.length >= cc.length + 7) {
-            return `+${digits}`;
-        }
-    }
-
-    if (dialDigits) {
-        if (digits.startsWith(dialDigits) && digits.length >= dialDigits.length + 7) {
-            return `+${digits}`;
-        }
-        const localDigits = (digits.startsWith('0') && dialDigits !== '1')
-            ? digits.slice(1)
-            : digits;
-        const combined = `${dialDigits}${localDigits}`;
-        if (combined.length >= 8 && combined.length <= 16) {
-            return `+${combined}`;
-        }
-    }
-
-    // Kuwait local 8-digit mobile numbers starting with 2, 5, 6, 9 (e.g. 97959567 -> +96597959567)
-    if (digits.length === 8 && ['2', '5', '6', '9'].includes(digits[0])) {
-        return `+965${digits}`;
-    }
-
-    // E.164 standard is 8 to 15 digits
-    if (digits.length >= 8 && digits.length <= 16) {
-        return `+${digits}`;
-    }
-
-    return null;
+    return normalizeE164Phone(phone, phoneCountryCode);
 }
 
 function maskPhoneForLog(phone) {
@@ -1308,6 +1258,26 @@ class WhatsAppIntegrationService {
                         payloadJson: redactOtpPayload(chatwootResult.payload || null)
                     }
                 }).catch(() => {});
+
+                if (
+                    shipment?.id &&
+                    chatwootResult?.chatwootConversationId &&
+                    chatwootResult?.chatwootInboxId &&
+                    typeof chatwootService.linkShipmentConversation === 'function'
+                ) {
+                    await chatwootService.linkShipmentConversation({
+                        shipmentId: shipment.id,
+                        trackingNumber: shipment.trackingNumber,
+                        partyRole: normalizedRole,
+                        accountId: chatwootResult.chatwootAccountId,
+                        inboxId: chatwootResult.chatwootInboxId,
+                        contactId: chatwootResult.chatwootContactId,
+                        conversationId: chatwootResult.chatwootConversationId,
+                        normalizedPhone: phone,
+                        recipientName: effectiveRecipientName,
+                        lastMessageAt: new Date()
+                    }).catch(() => null);
+                }
 
                 return {
                     status: 'SENT',

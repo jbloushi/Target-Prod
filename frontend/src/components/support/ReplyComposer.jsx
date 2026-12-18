@@ -63,6 +63,15 @@ const APPROVED_META_TEMPLATES = [
     }
 ];
 
+const formatDestination = (dest) => {
+    if (!dest) return '';
+    if (typeof dest === 'string') return dest;
+    if (typeof dest === 'object') {
+        return [dest.area, dest.city, dest.country].filter(Boolean).join(', ') || dest.address || '';
+    }
+    return String(dest);
+};
+
 export const ReplyComposer = ({
     conversation,
     shipment,
@@ -73,6 +82,8 @@ export const ReplyComposer = ({
     const { user } = useAuth();
     const {
         windowStatus,
+        pendingDraftConversation,
+        activePartyRole,
         sendMessage,
         sendingMessage
     } = useSupportChat();
@@ -97,6 +108,9 @@ export const ReplyComposer = ({
     const activeShipment = shipment || activeConv?.activeShipment || {};
     const trackingNumber = activeShipment?.trackingNumber || '';
     const customerName = activeConv?.contact?.name || 'Customer';
+    const isDraftConversation = Boolean(activeConv?.isDraft || (!activeConv?.id && pendingDraftConversation));
+    const composerResetKey = `${activeConv?.id ?? 'draft'}:${activeConv?.partyRole || activePartyRole || ''}`;
+    const prevResetKeyRef = React.useRef(composerResetKey);
 
     // Channel capabilities (default to WhatsApp capabilities when omitted by legacy callers/tests)
     const capabilities = activeConv?.channelCapabilities || {
@@ -107,33 +121,41 @@ export const ReplyComposer = ({
     const isReadOnlyChannel = Boolean(activeConv?.isReadOnly || capabilities.isReadOnly);
     const has24hWindow = capabilities.has24hWindow !== false;
     const supportsMetaTemplates = capabilities.supportsMetaTemplates !== false && !isReadOnlyChannel;
-    const canSendFreeText = !isReadOnlyChannel && (!has24hWindow || windowStatus.inside24hWindow);
+    const canSendFreeText = !isDraftConversation && !isReadOnlyChannel && (!has24hWindow || windowStatus.inside24hWindow);
 
     // The API exposes configuration state, never the personal token itself.
     const hasChatwootToken = user?.hasChatwootToken === true;
 
-    // Reset collapsed template drawer when switching conversations
+    // Reset composer state when switching conversations or party role
     useEffect(() => {
+        if (prevResetKeyRef.current !== composerResetKey) {
+            prevResetKeyRef.current = composerResetKey;
+            setFreeText(draftText || '');
+            setTemplateValues({});
+            setSendError(null);
+        }
         setShowTemplateDetails(false);
         if (isReadOnlyChannel) {
             setIsPrivate(true);
             setComposerMode('free');
+        } else if (isDraftConversation) {
+            setComposerMode(supportsMetaTemplates ? 'template' : 'free');
         } else if (!supportsMetaTemplates) {
             setComposerMode('free');
         }
-    }, [activeConv?.id, isReadOnlyChannel, supportsMetaTemplates]);
+    }, [composerResetKey, draftText, isDraftConversation, isReadOnlyChannel, supportsMetaTemplates]);
 
-    // Public replies require templates after expiry on WhatsApp; private notes remain available.
+    // Public replies require templates after expiry on WhatsApp or on lazy draft threads; private notes remain available.
     useEffect(() => {
         if (isReadOnlyChannel) {
             setIsPrivate(true);
             setComposerMode('free');
             return;
         }
-        if (has24hWindow && !windowStatus.inside24hWindow && !isPrivate) {
+        if ((isDraftConversation || (has24hWindow && !windowStatus.inside24hWindow)) && !isPrivate) {
             setComposerMode(supportsMetaTemplates ? 'template' : 'free');
         }
-    }, [has24hWindow, supportsMetaTemplates, isReadOnlyChannel, windowStatus.inside24hWindow, isPrivate]);
+    }, [has24hWindow, supportsMetaTemplates, isReadOnlyChannel, isDraftConversation, windowStatus.inside24hWindow, isPrivate]);
 
     if (!activeConv) return null;
 
@@ -150,12 +172,12 @@ export const ReplyComposer = ({
         }
 
         try {
-            if (!isPrivate && supportsMetaTemplates && (composerMode === 'template' || (has24hWindow && !windowStatus.inside24hWindow))) {
+            if (!isPrivate && supportsMetaTemplates && (composerMode === 'template' || isDraftConversation || (has24hWindow && !windowStatus.inside24hWindow))) {
                 const tmpl = APPROVED_META_TEMPLATES.find(t => t.name === selectedTemplateName) || APPROVED_META_TEMPLATES[0];
                 const params = currentTemplate.fields.map(field => String(templateValuesForCurrent[field.key] || '').trim());
 
                 await sendMessage({
-                    content: isRTL ? tmpl.bodyAr : tmpl.bodyEn,
+                    content: previewBody,
                     isTemplate: true,
                     templateName: tmpl.name,
                     templateParams: params,
@@ -189,7 +211,7 @@ export const ReplyComposer = ({
     const defaultTemplateValue = (field) => {
         if (field.defaultValue === 'contact') return customerName;
         if (field.defaultValue === 'tracking') return trackingNumber;
-        if (field.defaultValue === 'destination') return activeShipment?.destination || '';
+        if (field.defaultValue === 'destination') return formatDestination(activeShipment?.destination);
         return '';
     };
     const templateValuesForCurrent = Object.fromEntries(currentTemplate.fields.map(field => [
