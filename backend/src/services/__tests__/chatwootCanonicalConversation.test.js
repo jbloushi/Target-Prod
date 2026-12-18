@@ -417,4 +417,35 @@ describe('chatwootNotificationService canonical conversation & 24h window', () =
             })
         );
     });
+
+    test('returns read-only legacyConversationId when contact only has an Inbox 1 conversation without persisting a link', async () => {
+        requestSpy.mockImplementation(async (method, path) => {
+            if (method === 'get' && path.includes('/contacts/search')) {
+                return {
+                    payload: [{ id: 501, phone_number: '+96566112233', name: 'Sara Receiver' }]
+                };
+            }
+            if (method === 'get' && path.includes('/contacts/501/conversations')) {
+                return {
+                    payload: [
+                        { id: 651, inbox_id: 1, status: 'open', can_reply: true, last_activity_at: 2000 },
+                        { id: 640, inbox_id: 1, status: 'resolved', can_reply: false, last_activity_at: 1000 }
+                    ]
+                };
+            }
+            throw new Error(`Unexpected ${method} ${path}`);
+        });
+
+        const result = await chatwootService.resolveCanonicalConversationForParty({
+            shipment: sampleShipment,
+            role: 'receiver',
+            createIfMissing: false
+        });
+
+        expect(result.exists).toBe(false);
+        expect(result.conversationId).toBeNull();
+        expect(result.legacyConversationId).toBe('651');
+        expect(result.legacyConversation).toEqual(expect.objectContaining({ id: 651, inbox_id: 1 }));
+        expect(prisma.shipmentConversationLink.upsert).not.toHaveBeenCalled();
+    });
 });

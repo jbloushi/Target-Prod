@@ -212,9 +212,11 @@ export const NativeChatDrawer = ({
                             href={
                                 activeConversation?.id && !String(activeConversation.id).startsWith('local:')
                                     ? `https://inbox.mawthook.io/app/accounts/${effectiveAccountId}/conversations/${activeConversation.id}`
-                                    : headerPhone
-                                        ? `https://inbox.mawthook.io/app/accounts/${effectiveAccountId}/contacts?page=1&search=${encodeURIComponent(headerPhone)}`
-                                        : 'https://inbox.mawthook.io'
+                                    : pendingDraftConversation?.legacyConversationId
+                                        ? `https://inbox.mawthook.io/app/accounts/${effectiveAccountId}/conversations/${pendingDraftConversation.legacyConversationId}`
+                                        : headerPhone
+                                            ? `https://inbox.mawthook.io/app/accounts/${effectiveAccountId}/contacts?page=1&search=${encodeURIComponent(headerPhone)}`
+                                            : 'https://inbox.mawthook.io'
                             }
                             target="_blank"
                             rel="noopener noreferrer"
@@ -298,7 +300,11 @@ export const NativeChatDrawer = ({
                                                     : 'bg-amber-100 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300'
                                             }`}
                                         >
-                                            {hasThread ? `#${party.conversationId}` : (isRTL ? 'جديد' : 'New')}
+                                            {hasThread
+                                                ? `#${party.conversationId}`
+                                                : party?.legacyConversationId
+                                                    ? `#${party.legacyConversationId} (Inbox 1)`
+                                                    : (isRTL ? 'جديد' : 'New')}
                                         </span>
                                     </button>
                                 );
@@ -403,12 +409,33 @@ export const NativeChatDrawer = ({
 
                             return (
                                 <div className="flex-1 flex flex-col h-full overflow-hidden">
-                                    {/* Message Thread or Lazy Empty State */}
+                                    {/* Message Thread or Legacy Inbox 1 / Lazy Empty State */}
                                     <div
                                         data-testid="native-chat-drawer-thread"
                                         className="flex-1 overflow-y-auto flex flex-col"
                                     >
-                                        {isLazyDraft ? (
+                                        {isLazyDraft && pendingDraftConversation?.legacyConversationId ? (
+                                            <>
+                                                <div
+                                                    data-testid="legacy-inbox-banner"
+                                                    className="px-4 py-2 bg-amber-50 dark:bg-amber-950/40 border-b border-amber-200 dark:border-amber-800/60 text-amber-900 dark:text-amber-200 text-xs font-semibold flex items-center gap-2 shrink-0"
+                                                >
+                                                    <span className="material-symbols-outlined text-sm shrink-0">history</span>
+                                                    <span>
+                                                        {isRTL
+                                                            ? `سجل أرشيفي من Inbox #1 (#${pendingDraftConversation.legacyConversationId}، للقراءة فقط). أرسل قالب ميتا معتمداً أدناه لبدء محادثة جديدة على Inbox #2 النشط.`
+                                                            : `Archived Inbox #1 history (#${pendingDraftConversation.legacyConversationId}, read-only). Send an approved Meta template below to start a new thread on active Inbox #2.`}
+                                                    </span>
+                                                </div>
+                                                <MessageThread
+                                                    conversation={pendingDraftConversation.legacyConversation || {
+                                                        id: pendingDraftConversation.legacyConversationId,
+                                                        contact: { name: headerDisplayName, phone: headerPhone },
+                                                        activeShipment: { trackingNumber: effectiveTrackingNumber }
+                                                    }}
+                                                />
+                                            </>
+                                        ) : isLazyDraft ? (
                                             <div
                                                 data-testid="lazy-empty-thread-state"
                                                 className="flex-1 flex flex-col items-center justify-center p-8 text-center text-slate-500 dark:text-slate-400"

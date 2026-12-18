@@ -204,6 +204,57 @@ describe('Support Chat & Canonical Party Conversation Hardening', () => {
             );
         });
 
+        it('GET /shipments/:trackingNumber/conversation forwards legacyConversationId and legacyConversation when exists is false', async () => {
+            chatwootService.resolveShipmentPartySummaries = jest.fn().mockResolvedValue({
+                accountId: '1',
+                activeInboxId: '2',
+                defaultRole: 'sender',
+                sameContact: false,
+                parties: {
+                    sender: { role: 'sender', exists: false, legacyConversationId: '651', legacyInboxId: '1' },
+                    receiver: { role: 'receiver', exists: false }
+                }
+            });
+            chatwootService.resolveCanonicalConversationForParty = jest.fn().mockResolvedValue({
+                partyRole: 'sender',
+                exists: false,
+                created: false,
+                accountId: '1',
+                inboxId: '2',
+                conversationId: null,
+                conversation: null,
+                legacyConversationId: '651',
+                legacyConversation: {
+                    id: 651,
+                    inbox_id: 1,
+                    status: 'open',
+                    unread_count: 0,
+                    labels: [],
+                    meta: { sender: { id: 44, name: 'Sender Co', phone_number: '+96550001111' } }
+                },
+                contactId: 44,
+                contact: { id: 44, name: 'Sender Co' },
+                party: { role: 'sender', name: 'Sender Co', phone: '+96550001111', phoneMasked: '+965****1111', phoneHash: 'abc', hasPhone: true },
+                windowStatus: null,
+                link: null
+            });
+
+            const res = await request(app)
+                .get('/api/support/shipments/TRK-9001/conversation?role=sender')
+                .set('Authorization', `Bearer ${staffToken}`);
+
+            expect(res.status).toBe(200);
+            expect(res.body.exists).toBe(false);
+            expect(res.body.conversationId).toBeNull();
+            expect(res.body.legacyConversationId).toBe('651');
+            expect(res.body.legacyConversation).toEqual(
+                expect.objectContaining({
+                    id: 651,
+                    inboxId: 1
+                })
+            );
+        });
+
         it('GET /shipments/:trackingNumber/conversation maps upstream Chatwoot errors honestly without local:* fallback', async () => {
             chatwootService.resolveShipmentPartySummaries = jest.fn().mockRejectedValue(
                 Object.assign(new Error('Unauthorized'), { status: 401 })
