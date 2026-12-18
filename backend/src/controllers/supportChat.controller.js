@@ -1161,6 +1161,14 @@ exports.getShipmentConversation = async (req, res) => {
                 conversation: resolved.conversation
                     ? normalizeConversationItem(resolved.conversation, null, activeInboxId)
                     : null,
+                legacyConversationId: resolved.legacyConversationId ?? null,
+                legacyConversation: resolved.legacyConversation
+                    ? normalizeConversationItem(
+                        resolved.legacyConversation,
+                        null,
+                        resolved.legacyConversation.inbox_id ?? resolved.legacyConversation.inbox?.id
+                    )
+                    : null,
                 contact: resolved.contact || null,
                 windowStatus: resolved.windowStatus || {
                     inside24hWindow: false,

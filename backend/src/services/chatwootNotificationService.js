@@ -1968,25 +1968,36 @@ class ChatwootNotificationService {
         });
     }
 
-    _pickBestConversation(conversations, activeInboxId) {
-        const filtered = this._filterConversationsByInbox(conversations, activeInboxId);
-        if (filtered.length === 0) return null;
-
+    _sortConversationsByRank(conversations) {
         const rankConversation = (conv) => {
             const isOpen = !['resolved', 'closed'].includes(conv.status);
             const canReply = conv.can_reply === true;
             return (canReply ? 50 : 0) + (isOpen ? 20 : 0);
         };
 
-        const sorted = filtered.slice().sort((a, b) => {
+        return conversations.slice().sort((a, b) => {
             const rankDiff = rankConversation(b) - rankConversation(a);
             if (rankDiff !== 0) return rankDiff;
             const actDiff = (Number(b.last_activity_at) || 0) - (Number(a.last_activity_at) || 0);
             if (actDiff !== 0) return actDiff;
             return (Number(b.id) || 0) - (Number(a.id) || 0);
         });
+    }
 
-        return sorted[0];
+    _pickBestConversation(conversations, activeInboxId) {
+        const filtered = this._filterConversationsByInbox(conversations, activeInboxId);
+        if (filtered.length === 0) return null;
+        return this._sortConversationsByRank(filtered)[0];
+    }
+
+    _pickBestLegacyConversation(conversations, activeInboxId) {
+        if (!Array.isArray(conversations) || !activeInboxId) return null;
+        const legacy = conversations.filter(conv => {
+            const convInboxId = conv?.inbox_id ?? conv?.inbox?.id;
+            return convInboxId !== undefined && convInboxId !== null && String(convInboxId) !== String(activeInboxId);
+        });
+        if (legacy.length === 0) return null;
+        return this._sortConversationsByRank(legacy)[0];
     }
 
     async _findContactReadOnly(phone, activeAccountId, requestHeaders = undefined) {
@@ -2057,7 +2068,7 @@ class ChatwootNotificationService {
             hasPhone: Boolean(partyPhone)
         };
 
-        const emptyResult = (contact = null) => ({
+        const emptyResult = (contact = null, legacyConversation = null) => ({
             partyRole,
             exists: false,
             created: false,
@@ -2065,6 +2076,8 @@ class ChatwootNotificationService {
             inboxId: activeInboxId,
             conversationId: null,
             conversation: null,
+            legacyConversation: legacyConversation || null,
+            legacyConversationId: legacyConversation?.id ? String(legacyConversation.id) : null,
             contactId: contact?.id ? String(contact.id) : null,
             contact: contact || null,
             party,
@@ -2251,7 +2264,7 @@ class ChatwootNotificationService {
         // 3. Read-only lookup of Chatwoot contact & conversations strictly on activeInboxId
         const lookupContactAndConversation = async () => {
             const contact = await this._findContactReadOnly(partyPhone, activeAccountId, requestHeaders);
-            if (!contact?.id) return { contact: null, conversation: null };
+            if (!contact?.id) return { contact: null, conversation: null, legacyConversation: null };
 
             try {
                 const convRes = await this.request(
@@ -2263,10 +2276,13 @@ class ChatwootNotificationService {
                 );
                 const allConvs = convRes?.payload || convRes?.data || convRes || [];
                 const bestConv = this._pickBestConversation(allConvs, activeInboxId);
-                return { contact, conversation: bestConv };
+                const legacyConv = (!bestConv && !createIfMissing)
+                    ? this._pickBestLegacyConversation(allConvs, activeInboxId)
+                    : null;
+                return { contact, conversation: bestConv, legacyConversation: legacyConv };
             } catch (err) {
                 if (err?.response?.status === 401 || err?.response?.status === 403) throw err;
-                return { contact, conversation: null };
+                return { contact, conversation: null, legacyConversation: null };
             }
         };
 
@@ -2278,7 +2294,7 @@ class ChatwootNotificationService {
 
         // Read-only mode stops here without mutating Chatwoot
         if (!createIfMissing) {
-            return emptyResult(initial.contact);
+            return emptyResult(initial.contact, initial.legacyConversation);
         }
 
         // 4. Create under WhatsAppQueueLease lock (`cw_conv:<inboxId>:<phoneHash>`, 15s TTL)
@@ -2412,6 +2428,7 @@ class ChatwootNotificationService {
                     lastMessageAt = new Date(ms);
                 }
             }
+            const legacyConvInboxId = res.legacyConversation?.inbox_id ?? res.legacyConversation?.inbox?.id;
             return {
                 role: res.partyRole,
                 name: res.party.name,
@@ -2420,6 +2437,8 @@ class ChatwootNotificationService {
                 hasPhone: res.party.hasPhone,
                 exists: res.exists,
                 conversationId: res.conversationId,
+                legacyConversationId: res.legacyConversationId || null,
+                legacyInboxId: legacyConvInboxId !== undefined && legacyConvInboxId !== null ? String(legacyConvInboxId) : null,
                 contactId: res.contactId,
                 inboxId: res.inboxId,
                 unreadCount: Number(res.conversation?.unread_count ?? 0),

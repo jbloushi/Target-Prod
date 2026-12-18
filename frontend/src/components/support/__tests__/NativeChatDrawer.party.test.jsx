@@ -324,4 +324,126 @@ describe('NativeChatDrawer Party Switcher, Lazy Empty State & Hardening', () => 
             window.removeEventListener('keydown', parentWindowEscapeSpy);
         }
     });
+
+    it('renders read-only legacy Inbox 1 history with banner and promotes to Inbox 2 on template send', async () => {
+        supportChatService.getShipmentConversations.mockResolvedValueOnce({
+            success: true,
+            defaultRole: 'receiver',
+            sameContact: false,
+            accountId: '42',
+            activeInboxId: '2',
+            parties: {
+                sender: {
+                    role: 'sender',
+                    name: 'Al-Kout Trading',
+                    phone: '+965 99112233',
+                    exists: true,
+                    conversationId: 501
+                },
+                receiver: {
+                    role: 'receiver',
+                    name: 'Fatima Al-Ali',
+                    phone: '+965 55443322',
+                    exists: false,
+                    conversationId: null,
+                    legacyConversationId: '651',
+                    legacyInboxId: '1'
+                }
+            }
+        });
+
+        supportChatService.getShipmentConversation.mockResolvedValueOnce({
+            success: true,
+            partyRole: 'receiver',
+            exists: false,
+            accountId: '42',
+            inboxId: '2',
+            legacyConversationId: '651',
+            legacyConversation: {
+                id: 651,
+                inboxId: 1,
+                status: 'open',
+                isReadOnly: true,
+                contact: { name: 'Fatima Al-Ali', phone: '+965 55443322' },
+                activeShipment: { trackingNumber: 'TRG-LEGACY-1' }
+            },
+            party: {
+                role: 'receiver',
+                name: 'Fatima Al-Ali',
+                phone: '+965 55443322',
+                hasPhone: true
+            },
+            windowStatus: { inside24hWindow: false, remainingSeconds: 0, reason: 'NO_CONVERSATION' }
+        });
+
+        supportChatService.getMessages.mockResolvedValueOnce({
+            success: true,
+            messages: [
+                {
+                    id: 65101,
+                    content: 'Archived message from Inbox 1',
+                    messageType: 'incoming',
+                    createdAt: '2026-12-01T10:00:00Z'
+                }
+            ]
+        });
+
+        supportChatService.sendShipmentConversationMessage.mockResolvedValueOnce({
+            success: true,
+            conversationId: 888,
+            conversation: {
+                id: 888,
+                inboxId: 2,
+                status: 'open',
+                contact: { name: 'Fatima Al-Ali', phone: '+965 55443322', role: 'receiver' },
+                activeShipment: { trackingNumber: 'TRG-LEGACY-1' }
+            },
+            message: { id: 9002 }
+        });
+
+        render(
+            <MemoryRouter>
+                <SupportChatProvider>
+                    <NativeChatDrawer
+                        isOpen={true}
+                        onClose={vi.fn()}
+                        trackingNumber="TRG-LEGACY-1"
+                        initialParty="receiver"
+                    />
+                </SupportChatProvider>
+            </MemoryRouter>
+        );
+
+        await waitFor(() => {
+            expect(screen.getByTestId('legacy-inbox-banner')).toBeInTheDocument();
+        });
+
+        expect(screen.getByTestId('legacy-inbox-banner')).toHaveTextContent('#651');
+        expect(screen.getByTestId('party-tab-receiver')).toHaveTextContent('#651 (Inbox 1)');
+        expect(screen.queryByTestId('lazy-empty-thread-state')).toBeNull();
+        expect(screen.getByTestId('native-chat-drawer-external-chatwoot-btn').getAttribute('href')).toContain('/accounts/42/conversations/651');
+
+        await waitFor(() => {
+            expect(screen.getByText('Archived message from Inbox 1')).toBeInTheDocument();
+        });
+
+        expect(screen.getByTestId('composer-mode-free')).toBeDisabled();
+        fireEvent.click(screen.getByTestId('send-template-btn'));
+
+        await waitFor(() => {
+            expect(supportChatService.sendShipmentConversationMessage).toHaveBeenCalledWith(
+                'TRG-LEGACY-1',
+                expect.objectContaining({
+                    role: 'receiver',
+                    isTemplate: true,
+                    templateName: 'customer_inquiry_start'
+                })
+            );
+        });
+
+        await waitFor(() => {
+            expect(screen.queryByTestId('legacy-inbox-banner')).toBeNull();
+            expect(screen.getByTestId('party-tab-receiver')).toHaveTextContent('#888');
+        });
+    });
 });

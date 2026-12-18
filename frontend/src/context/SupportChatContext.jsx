@@ -102,6 +102,9 @@ export const SupportChatProvider = ({ children }) => {
     const activeConvRef = useRef(activeConversation);
     activeConvRef.current = activeConversation;
 
+    const pendingDraftConvRef = useRef(pendingDraftConversation);
+    pendingDraftConvRef.current = pendingDraftConversation;
+
     const filtersRef = useRef(filters);
     filtersRef.current = filters;
 
@@ -114,6 +117,7 @@ export const SupportChatProvider = ({ children }) => {
 
     const clearActiveConversation = useCallback(() => {
         activeConvRef.current = null;
+        pendingDraftConvRef.current = null;
         setActiveConversation(null);
         setMessages([]);
         setWindowStatus({
@@ -220,8 +224,10 @@ export const SupportChatProvider = ({ children }) => {
         }
         try {
             const data = await supportChatService.getMessages(conversationId);
-            // Check if active conversation changed while fetching: discard stale response
-            if (!activeConvRef.current?.id || String(conversationId) !== String(activeConvRef.current?.id)) {
+            // Check if active or legacy draft conversation changed while fetching: discard stale response
+            const isCurrentActive = Boolean(activeConvRef.current?.id && String(conversationId) === String(activeConvRef.current?.id));
+            const isCurrentLegacy = Boolean(pendingDraftConvRef.current?.legacyConversationId && String(conversationId) === String(pendingDraftConvRef.current?.legacyConversationId));
+            if (!isCurrentActive && !isCurrentLegacy) {
                 return;
             }
             if (data?.success) {
@@ -236,17 +242,21 @@ export const SupportChatProvider = ({ children }) => {
                     if (pendingLocal.length === 0) return incoming;
                     return normalizeMessages([...incoming, ...pendingLocal], conversationId);
                 });
-                if (data.windowStatus) {
+                if (isCurrentActive && data.windowStatus) {
                     setWindowStatus(data.windowStatus);
                 }
             }
         } catch (err) {
             console.error('[SupportChatContext] loadConversationMessages error:', err);
-            if (!silent && (!activeConvRef.current?.id || String(conversationId) === String(activeConvRef.current?.id))) {
+            const isCurrentActive = Boolean(activeConvRef.current?.id && String(conversationId) === String(activeConvRef.current?.id));
+            const isCurrentLegacy = Boolean(pendingDraftConvRef.current?.legacyConversationId && String(conversationId) === String(pendingDraftConvRef.current?.legacyConversationId));
+            if (!silent && (isCurrentActive || isCurrentLegacy || (!activeConvRef.current?.id && !pendingDraftConvRef.current?.legacyConversationId))) {
                 setMessagesError(err?.response?.data?.error || err?.message || 'Failed to load messages');
             }
         } finally {
-            if (!silent && (!activeConvRef.current?.id || String(conversationId) === String(activeConvRef.current?.id))) {
+            const isCurrentActive = Boolean(activeConvRef.current?.id && String(conversationId) === String(activeConvRef.current?.id));
+            const isCurrentLegacy = Boolean(pendingDraftConvRef.current?.legacyConversationId && String(conversationId) === String(pendingDraftConvRef.current?.legacyConversationId));
+            if (!silent && (isCurrentActive || isCurrentLegacy || (!activeConvRef.current?.id && !pendingDraftConvRef.current?.legacyConversationId))) {
                 setLoadingMessages(false);
             }
         }
@@ -401,17 +411,23 @@ export const SupportChatProvider = ({ children }) => {
                 }
 
                 if (data.exists === false) {
-                    activeConvRef.current = null;
-                    setActiveConversation(null);
-                    setMessages([]);
-                    setPendingDraftConversation({
+                    const legacyConversation = data.legacyConversation || null;
+                    const legacyConversationId = data.legacyConversationId || legacyConversation?.id || null;
+                    const draftPayload = {
                         trackingNumber,
                         partyRole: resolvedRole || 'sender',
                         party: data.party || null,
                         exists: false,
                         accountId: data.accountId || null,
-                        inboxId: data.inboxId || null
-                    });
+                        inboxId: data.inboxId || null,
+                        legacyConversation,
+                        legacyConversationId
+                    };
+                    activeConvRef.current = null;
+                    pendingDraftConvRef.current = draftPayload;
+                    setActiveConversation(null);
+                    setMessages([]);
+                    setPendingDraftConversation(draftPayload);
                     setWindowStatus(data.windowStatus || {
                         inside24hWindow: false,
                         remainingSeconds: 0,
@@ -419,11 +435,18 @@ export const SupportChatProvider = ({ children }) => {
                         lastIncomingTimestamp: null,
                         reason: 'NO_CONVERSATION'
                     });
+                    const tasks = [];
+                    if (legacyConversationId) {
+                        tasks.push(loadConversationMessages(legacyConversationId));
+                    }
                     if (data.party?.phone || trackingNumber) {
-                        loadLogisticsContext(null, {
+                        tasks.push(loadLogisticsContext(null, {
                             trackingNumber,
                             phone: data.party?.phone
-                        });
+                        }));
+                    }
+                    if (tasks.length > 0) {
+                        await Promise.all(tasks);
                     }
                     return null;
                 }
