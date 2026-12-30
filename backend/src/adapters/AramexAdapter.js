@@ -77,18 +77,24 @@ class AramexAdapter {
 
         const out = {
             Reference1: party.reference || '',
+            Reference2: '',
+            AccountNumber: fallbackAccountNumber || '',
             PartyAddress: this._toAramexAddress(party),
             Contact: {
+                Department: '',
                 PersonName: contactName,
+                Title: '',
                 CompanyName: companyName,
                 PhoneNumber1: phone,
+                PhoneNumber1Ext: '',
+                PhoneNumber2: '',
+                PhoneNumber2Ext: '',
+                FaxNumber: '',
                 CellPhone: phone,
-                EmailAddress: email
+                EmailAddress: email,
+                Type: ''
             }
         };
-        if (fallbackAccountNumber) {
-            out.AccountNumber = fallbackAccountNumber;
-        }
         return out;
     }
 
@@ -299,12 +305,16 @@ class AramexAdapter {
             Shipments: [
                 {
                     Reference1: payload.trackingNumber || payload.reference || `TRG-${nowMs}`,
+                    Reference2: '',
+                    Reference3: '',
                     Shipper: shipper,
                     Consignee: consignee,
                     ShippingDateTime: `/Date(${nowMs})/`,
                     DueDate: `/Date(${dueMs})/`,
                     Comments: payload.specialInstructions || payload.instructions || '',
                     PickupLocation: 'Reception',
+                    OperationsInstructions: '',
+                    AccountingInstrcutions: '',
                     Details: {
                         Dimensions: {
                             Length: Number(payload.length || 10),
@@ -318,18 +328,24 @@ class AramexAdapter {
                         ProductType: productType,
                         PaymentType: 'P',
                         PaymentOptions: '',
+                        Services: '',
                         NumberOfPieces: pieces,
                         DescriptionOfGoods: description,
                         GoodsOriginCountry: shipper.PartyAddress.CountryCode,
                         CustomsValueAmount: {
                             CurrencyCode: currency,
                             Value: declaredValue > 0 ? declaredValue : 10
-                        }
+                        },
+                        Items: []
                     }
                 }
             ],
             Transaction: {
-                Reference1: payload.trackingNumber || `TX-${nowMs}`
+                Reference1: payload.trackingNumber || `TX-${nowMs}`,
+                Reference2: '',
+                Reference3: '',
+                Reference4: '',
+                Reference5: ''
             },
             LabelInfo: null
         };
@@ -346,7 +362,7 @@ class AramexAdapter {
             await this._logToCarrier(
                 'CreateShipments',
                 requestBody,
-                httpErr.response?.data || { error: httpErr.message, code: httpErr.code || null },
+                httpErr.response?.data || { error: httpErr.message, code: httpErr.code || null, endpointUrl: url, isTest: this.config.isTest },
                 httpErr.response?.status || 504,
                 Date.now() - startTime,
                 null
