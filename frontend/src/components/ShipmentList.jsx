@@ -6,6 +6,7 @@ import { useAuth } from '../context/AuthContext';
 import { useLanguage } from '../context/LanguageContext';
 import { useShipments } from '../utils/useShipments';
 import { useShipmentStats } from '../utils/useShipmentStats';
+import { useDebouncedValue } from '../hooks/useDebouncedValue';
 import StatusBadge from './common/StatusBadge';
 import TradeRouteDisplay from './common/TradeRouteDisplay';
 import ShipmentInspectorDrawer from './common/ShipmentInspectorDrawer';
@@ -195,6 +196,7 @@ export const ShipmentList = ({
   // State
   const [activeFilter, setActiveFilter] = useState(initialFilter || 'all');
   const [search, setSearch] = useState(qParam);
+  const debouncedSearch = useDebouncedValue(search, 300);
   const [page, setPage] = useState(1);
   const [selectedIds, setSelectedIds] = useState([]);
   const [inspectingShipment, setInspectingShipment] = useState(null);
@@ -250,7 +252,7 @@ export const ShipmentList = ({
   const { shipments: rawShipments, pagination, loading, mutate } = useShipments({
     page,
     limit: perPage,
-    q: search || undefined,
+    q: debouncedSearch || undefined,
     statusIn: FILTER_STATUSES[activeFilter],
     organizationId,
     carrier: carrierParam || undefined,

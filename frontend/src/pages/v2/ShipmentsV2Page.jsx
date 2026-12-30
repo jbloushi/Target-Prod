@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { useNavigate, useSearchParams, Link } from 'react-router-dom';
 import { useSWRConfig } from 'swr';
 import { useSnackbar } from 'notistack';
@@ -22,6 +22,7 @@ import {
 } from '../../utils/shipmentDeletionPolicy';
 
 // V2 Design System Components
+import { TopProgressBar, TableSkeleton } from '../../ui';
 import MetricCardV2 from './components/MetricCardV2';
 import ErrorBannerV2 from './components/ErrorBannerV2';
 import EmptyStateV2 from './components/EmptyStateV2';
@@ -436,9 +437,20 @@ export const ShipmentsV2Page = () => {
         searchParams.get('endDate') || ''
     );
     const [search, setSearch] = useState(initialSearch);
+    const [debouncedSearch, setDebouncedSearch] = useState(initialSearch);
+    const searchTimerRef = useRef(null);
     const [page, setPage] = useState(1);
     const [perPage, setPerPage] = useState(25);
     const [selectedIds, setSelectedIds] = useState([]);
+    const [busyRowAction, setBusyRowAction] = useState(null); // { id, type: 'label' | 'delete' } | null
+    const [deleteConfirmShipment, setDeleteConfirmShipment] = useState(null);
+    const [deletingShipment, setDeletingShipment] = useState(false);
+
+    useEffect(() => {
+        return () => {
+            if (searchTimerRef.current) clearTimeout(searchTimerRef.current);
+        };
+    }, []);
 
     // Modals & Drawer State
     const [inspectingShipment, setInspectingShipment] = useState(null);
@@ -499,7 +511,10 @@ export const ShipmentsV2Page = () => {
         if (nextCarrier !== selectedCarrier) setSelectedCarrier(nextCarrier);
         if (nextCorridor !== selectedCorridor) setSelectedCorridor(nextCorridor);
         if (nextPeriod !== selectedPeriod) setSelectedPeriod(nextPeriod);
-        if (nextQ !== search) setSearch(nextQ);
+        if (!searchTimerRef.current && nextQ !== debouncedSearch) {
+            setSearch(nextQ);
+            setDebouncedSearch(nextQ);
+        }
     }, [searchParams, canViewAllOrgs]);
 
     // Update URL helper
@@ -578,11 +593,29 @@ export const ShipmentsV2Page = () => {
 
     const handleSearchChange = (val) => {
         setSearch(val);
-        setPage(1);
-        updateUrlParams({ q: val || null });
+        if (searchTimerRef.current) {
+            clearTimeout(searchTimerRef.current);
+            searchTimerRef.current = null;
+        }
+        if (!val) {
+            setDebouncedSearch('');
+            setPage(1);
+            updateUrlParams({ q: null });
+            return;
+        }
+        searchTimerRef.current = setTimeout(() => {
+            searchTimerRef.current = null;
+            setDebouncedSearch(val);
+            setPage(1);
+            updateUrlParams({ q: val || null });
+        }, 300);
     };
 
     const handleResetAllFilters = () => {
+        if (searchTimerRef.current) {
+            clearTimeout(searchTimerRef.current);
+            searchTimerRef.current = null;
+        }
         setSelectedOrgId('all');
         setActiveStage('all');
         setSelectedCarrier('ALL');
@@ -591,6 +624,7 @@ export const ShipmentsV2Page = () => {
         setCustomStartDate('');
         setCustomEndDate('');
         setSearch('');
+        setDebouncedSearch('');
         setPage(1);
         setSelectedIds([]);
         setSearchParams(new URLSearchParams(), { replace: true });
@@ -600,6 +634,7 @@ export const ShipmentsV2Page = () => {
     const {
         stats,
         loading: statsLoading,
+        isValidating: statsValidating,
         error: statsError
     } = useShipmentStats({
         organizationId: canViewAllOrgs && selectedOrgId !== 'all' ? selectedOrgId : undefined,
@@ -613,12 +648,13 @@ export const ShipmentsV2Page = () => {
         shipments: rawShipments,
         pagination,
         loading: shipmentsLoading,
+        isValidating: shipmentsValidating,
         error: shipmentsError,
         mutate: mutateShipments
     } = useShipments({
         page,
         limit: perPage,
-        q: search || undefined,
+        q: debouncedSearch || undefined,
         statusIn: STAGE_STATUS_QUERY[activeStage],
         organizationId: canViewAllOrgs && selectedOrgId !== 'all' ? selectedOrgId : undefined,
         carrier: selectedCarrier !== 'ALL' ? selectedCarrier : undefined,
@@ -760,112 +796,118 @@ export const ShipmentsV2Page = () => {
     };
 
     const handleDownloadLabel = async (s) => {
+        if (!s || busyRowAction?.id === s.id) return;
         const raw = s.raw || s;
-        if (!canViewDocuments) {
-            try {
-                const { generateWaybillPDF } = await import('../../utils/pdfGenerator');
-                await generateWaybillPDF(raw);
-                enqueueSnackbar(
-                    isRTL
-                        ? `تم إصدار بوليصة QR للشحنة ${s.trackingNumber}`
-                        : `Target Hub QR waybill generated for ${s.trackingNumber}`,
-                    { variant: 'success' }
-                );
-            } catch {
-                enqueueSnackbar('Failed to generate Target Hub QR PDF', { variant: 'error' });
-            }
-            return;
-        }
-        const existingLabel =
-            raw.labelUrl ||
-            raw.awbUrl ||
-            (Array.isArray(raw.documents)
-                ? raw.documents.find((d) =>
-                      ['label', 'awb', 'waybilldoc'].includes(
-                          String(d?.type || '').toLowerCase()
-                      )
-                  )?.url
-                : null);
-
-        const openDocUrl = async (url) => {
-            if (typeof url === 'string' && url.startsWith('data:application/pdf;base64,')) {
-                const byteCharacters = atob(url.split(',')[1]);
-                const byteNumbers = new Array(byteCharacters.length);
-                for (let i = 0; i < byteCharacters.length; i++) {
-                    byteNumbers[i] = byteCharacters.charCodeAt(i);
-                }
-                const blobUrl = URL.createObjectURL(
-                    new Blob([new Uint8Array(byteNumbers)], { type: 'application/pdf' })
-                );
-                window.open(blobUrl, '_blank');
-            } else {
-                const { BACKEND_URL } = await import('../../services/api');
-                const finalUrl = url.startsWith('http') ? url : `${BACKEND_URL}${url}`;
-                window.open(finalUrl, '_blank');
-            }
-        };
-
-        if (existingLabel) {
-            await openDocUrl(existingLabel);
-            return;
-        }
-
-        const canSeeCarrier = canViewCarrier(user?.role);
-        const carrierCode = String(raw.carrierCode || raw.carrier || '').toUpperCase();
-        if (
-            carrierCode &&
-            carrierCode !== 'INTERNAL' &&
-            hasCapability(userRole, CAPABILITIES.BOOK_CARRIERS)
-        ) {
-            try {
-                const displayCarrierToast = canSeeCarrier
-                    ? (carrierCode === 'DGR' ? 'DGR' : (carrierCode === 'DGR2' ? 'DHL' : carrierCode))
-                    : MASKED_CARRIER_LABEL;
-                enqueueSnackbar(
-                    isRTL
-                        ? 'جاري جلب بوليصة الشحن الرسمية من الناقل...'
-                        : `Fetching official label from ${displayCarrierToast}...`,
-                    { variant: 'info' }
-                );
-                const res = await shipmentService.generateCarrierDocuments(
-                    raw.trackingNumber
-                );
-                const docUrl = res?.data?.labelUrl || res?.data?.awbUrl;
-                if (docUrl) {
-                    await openDocUrl(docUrl);
+        setBusyRowAction({ id: s.id, type: 'label' });
+        try {
+            if (!canViewDocuments) {
+                try {
+                    const { generateWaybillPDF } = await import('../../utils/pdfGenerator');
+                    await generateWaybillPDF(raw);
                     enqueueSnackbar(
                         isRTL
-                            ? 'تم فتح بوليصة الناقل الرسمية بنجاح'
-                            : `Official ${displayCarrierToast} label opened`,
+                            ? `تم إصدار بوليصة QR للشحنة ${s.trackingNumber}`
+                            : `Target Hub QR waybill generated for ${s.trackingNumber}`,
                         { variant: 'success' }
+                    );
+                } catch {
+                    enqueueSnackbar('Failed to generate Target Hub QR PDF', { variant: 'error' });
+                }
+                return;
+            }
+            const existingLabel =
+                raw.labelUrl ||
+                raw.awbUrl ||
+                (Array.isArray(raw.documents)
+                    ? raw.documents.find((d) =>
+                          ['label', 'awb', 'waybilldoc'].includes(
+                              String(d?.type || '').toLowerCase()
+                          )
+                      )?.url
+                    : null);
+
+            const openDocUrl = async (url) => {
+                if (typeof url === 'string' && url.startsWith('data:application/pdf;base64,')) {
+                    const byteCharacters = atob(url.split(',')[1]);
+                    const byteNumbers = new Array(byteCharacters.length);
+                    for (let i = 0; i < byteCharacters.length; i++) {
+                        byteNumbers[i] = byteCharacters.charCodeAt(i);
+                    }
+                    const blobUrl = URL.createObjectURL(
+                        new Blob([new Uint8Array(byteNumbers)], { type: 'application/pdf' })
+                    );
+                    window.open(blobUrl, '_blank');
+                } else {
+                    const { BACKEND_URL } = await import('../../services/api');
+                    const finalUrl = url.startsWith('http') ? url : `${BACKEND_URL}${url}`;
+                    window.open(finalUrl, '_blank');
+                }
+            };
+
+            if (existingLabel) {
+                await openDocUrl(existingLabel);
+                return;
+            }
+
+            const canSeeCarrier = canViewCarrier(user?.role);
+            const carrierCode = String(raw.carrierCode || raw.carrier || '').toUpperCase();
+            if (
+                carrierCode &&
+                carrierCode !== 'INTERNAL' &&
+                hasCapability(userRole, CAPABILITIES.BOOK_CARRIERS)
+            ) {
+                try {
+                    const displayCarrierToast = canSeeCarrier
+                        ? (carrierCode === 'DGR' ? 'DGR' : (carrierCode === 'DGR2' ? 'DHL' : carrierCode))
+                        : MASKED_CARRIER_LABEL;
+                    enqueueSnackbar(
+                        isRTL
+                            ? 'جاري جلب بوليصة الشحن الرسمية من الناقل...'
+                            : `Fetching official label from ${displayCarrierToast}...`,
+                        { variant: 'info' }
+                    );
+                    const res = await shipmentService.generateCarrierDocuments(
+                        raw.trackingNumber
+                    );
+                    const docUrl = res?.data?.labelUrl || res?.data?.awbUrl;
+                    if (docUrl) {
+                        await openDocUrl(docUrl);
+                        enqueueSnackbar(
+                            isRTL
+                                ? 'تم فتح بوليصة الناقل الرسمية بنجاح'
+                                : `Official ${displayCarrierToast} label opened`,
+                            { variant: 'success' }
+                        );
+                        return;
+                    }
+                } catch (carrierErr) {
+                    enqueueSnackbar(
+                        carrierErr.response?.data?.error ||
+                            carrierErr.response?.data?.message ||
+                            carrierErr.message ||
+                            'Failed to fetch carrier label',
+                        { variant: 'error' }
                     );
                     return;
                 }
-            } catch (carrierErr) {
-                enqueueSnackbar(
-                    carrierErr.response?.data?.error ||
-                        carrierErr.response?.data?.message ||
-                        carrierErr.message ||
-                        'Failed to fetch carrier label',
-                    { variant: 'error' }
-                );
-                return;
             }
-        }
 
-        try {
-            const { generateWaybillPDF } = await import('../../utils/pdfGenerator');
-            await generateWaybillPDF(raw);
-            enqueueSnackbar(`Waybill generated for ${s.trackingNumber}`, {
-                variant: 'success'
-            });
-        } catch {
-            enqueueSnackbar('Failed to generate waybill PDF', { variant: 'error' });
+            try {
+                const { generateWaybillPDF } = await import('../../utils/pdfGenerator');
+                await generateWaybillPDF(raw);
+                enqueueSnackbar(`Waybill generated for ${s.trackingNumber}`, {
+                    variant: 'success'
+                });
+            } catch {
+                enqueueSnackbar('Failed to generate waybill PDF', { variant: 'error' });
+            }
+        } finally {
+            setBusyRowAction(null);
         }
     };
 
-    const handleDelete = async (s) => {
-        if (!canDeleteShipments) return;
+    const handleDelete = (s) => {
+        if (!canDeleteShipments || !s || busyRowAction?.id === s.id) return;
         const rawShipment = s.raw || s;
         if (!canDeleteShipmentStatus(s.status, rawShipment, userRole)) {
             enqueueSnackbar(
@@ -875,28 +917,35 @@ export const ShipmentsV2Page = () => {
             );
             return;
         }
-        if (
-            !window.confirm(
-                isRTL
-                    ? `هل أنت متأكد من حذف الشحنة ${s.trackingNumber} نهائياً؟`
-                    : `Are you sure you want to permanently delete shipment ${s.trackingNumber}?`
-            )
-        ) {
-            return;
-        }
+        setDeleteConfirmShipment(s);
+    };
+
+    const handleConfirmDelete = async () => {
+        if (!deleteConfirmShipment || deletingShipment) return;
+        const target = deleteConfirmShipment;
+        setDeletingShipment(true);
+        setBusyRowAction({ id: target.id, type: 'delete' });
         try {
-            await shipmentService.deleteShipment(s.trackingNumber);
+            await shipmentService.deleteShipment(target.trackingNumber);
+            setSelectedIds((prev) => prev.filter((id) => id !== target.id));
+            setDeleteConfirmShipment(null);
             enqueueSnackbar(
                 isRTL
-                    ? `تم حذف الشحنة ${s.trackingNumber} بنجاح`
-                    : `Shipment ${s.trackingNumber} deleted`,
+                    ? `تم حذف الشحنة ${target.trackingNumber} بنجاح`
+                    : `Shipment ${target.trackingNumber} deleted`,
                 { variant: 'success' }
             );
             mutateShipments();
+            globalMutate(
+                (key) => typeof key === 'string' && key.startsWith('/api/shipments/stats')
+            );
         } catch (e) {
-            enqueueSnackbar(getShipmentDeleteErrorMessage(e, s.status), {
+            enqueueSnackbar(getShipmentDeleteErrorMessage(e, target.status), {
                 variant: 'warning'
             });
+        } finally {
+            setDeletingShipment(false);
+            setBusyRowAction(null);
         }
     };
 
@@ -1536,6 +1585,18 @@ export const ShipmentsV2Page = () => {
                             aria-label="Consignment Manifest List"
                             className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/90 dark:border-slate-800 shadow-2xs overflow-hidden"
                         >
+                            <TopProgressBar
+                                active={
+                                    (shipmentsValidating && !shipmentsLoading) ||
+                                    (statsValidating && !statsLoading)
+                                }
+                                label={
+                                    isRTL
+                                        ? 'جاري تحديث سجل الشحنات...'
+                                        : 'Refreshing consignment manifest...'
+                                }
+                            />
+
                             {/* Search & Facet Filter Toolbar */}
                             <ShipmentsFilterBarV2
                                 search={search}
@@ -1629,17 +1690,7 @@ export const ShipmentsV2Page = () => {
 
                             {/* Table or Empty State */}
                             {shipmentsLoading && shipments.length === 0 ? (
-                                <div className="py-16 flex flex-col items-center justify-center gap-3">
-                                    <span
-                                        className="loading loading-spinner loading-md text-primary"
-                                        aria-label="Loading consignment manifest"
-                                    />
-                                    <p className="text-xs font-bold text-slate-500 dark:text-slate-400">
-                                        {isRTL
-                                            ? 'جاري تحميل سجل الشحنات...'
-                                            : 'Loading consignment manifest...'}
-                                    </p>
-                                </div>
+                                <TableSkeleton rows={8} columns={7} showCheckbox />
                             ) : shipments.length === 0 ? (
                                 <EmptyStateV2
                                     icon="inventory_2"
@@ -1682,6 +1733,7 @@ export const ShipmentsV2Page = () => {
                                     <ShipmentsTableV2
                                         shipments={shipments}
                                         selectedIds={selectedIds}
+                                        busyRowAction={busyRowAction}
                                         onToggleSelectAll={toggleSelectAll}
                                         onToggleSelectRow={toggleSelectRow}
                                         onInspect={handleInspect}
@@ -1870,6 +1922,7 @@ export const ShipmentsV2Page = () => {
                             {canViewDocuments && (
                                 <button
                                     type="button"
+                                    disabled={busyRowAction?.type === 'label'}
                                     onClick={() => {
                                         const firstSelected = shipments.find((s) =>
                                             selectedIds.includes(s.id)
@@ -1878,16 +1931,22 @@ export const ShipmentsV2Page = () => {
                                             handleDownloadLabel(firstSelected);
                                         }
                                     }}
-                                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-600 text-white text-xs font-bold cursor-pointer"
+                                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-600 text-white text-xs font-bold disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
                                 >
-                                    <span
-                                        className="material-symbols-outlined text-sm leading-none"
-                                        aria-hidden="true"
-                                    >
-                                        print
-                                    </span>
+                                    {busyRowAction?.type === 'label' ? (
+                                        <span className="loading loading-spinner loading-xs" aria-hidden="true" />
+                                    ) : (
+                                        <span
+                                            className="material-symbols-outlined text-sm leading-none"
+                                            aria-hidden="true"
+                                        >
+                                            print
+                                        </span>
+                                    )}
                                     <span>
-                                        {isRTL ? 'طباعة البوليصة' : 'Print Waybill'}
+                                        {busyRowAction?.type === 'label'
+                                            ? (isRTL ? 'جاري التجهيز...' : 'Preparing...')
+                                            : (isRTL ? 'طباعة البوليصة' : 'Print Waybill')}
                                     </span>
                                 </button>
                             )}
@@ -1943,6 +2002,71 @@ export const ShipmentsV2Page = () => {
                     ]}
                     selectedOrgId={selectedOrgId}
                 />
+            )}
+            {/* 10. Async Delete Shipment Confirmation Modal */}
+            {deleteConfirmShipment && canDeleteShipments && (
+                <div
+                    role="dialog"
+                    aria-modal="true"
+                    aria-labelledby="delete-shipment-modal-title"
+                    onClick={() => {
+                        if (!deletingShipment) setDeleteConfirmShipment(null);
+                    }}
+                    className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/60 backdrop-blur-xs"
+                >
+                    <div
+                        onClick={(e) => e.stopPropagation()}
+                        dir={isRTL ? 'rtl' : 'ltr'}
+                        className="w-full max-w-md rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-2xl p-5 space-y-4"
+                    >
+                        <div className="flex items-start gap-3">
+                            <div className="w-10 h-10 rounded-xl bg-rose-100 dark:bg-rose-950/50 text-rose-600 dark:text-rose-400 flex items-center justify-center shrink-0">
+                                <span className="material-symbols-outlined text-xl" aria-hidden="true">
+                                    delete_forever
+                                </span>
+                            </div>
+                            <div className="min-w-0">
+                                <h3
+                                    id="delete-shipment-modal-title"
+                                    className="text-base font-black text-slate-900 dark:text-white"
+                                >
+                                    {isRTL ? 'تأكيد حذف الشحنة نهائياً' : 'Delete Consignment Permanently?'}
+                                </h3>
+                                <p className="text-xs text-slate-600 dark:text-slate-300 mt-1">
+                                    {isRTL
+                                        ? `هل أنت متأكد من حذف الشحنة ${deleteConfirmShipment.trackingNumber} نهائياً؟ لا يمكن التراجع عن هذا الإجراء.`
+                                        : `Are you sure you want to permanently delete shipment ${deleteConfirmShipment.trackingNumber}? This action cannot be undone.`}
+                                </p>
+                            </div>
+                        </div>
+
+                        <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
+                            <button
+                                type="button"
+                                disabled={deletingShipment}
+                                onClick={() => setDeleteConfirmShipment(null)}
+                                className="px-3.5 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-xs font-bold text-slate-700 dark:text-slate-200 disabled:opacity-50 cursor-pointer"
+                            >
+                                {isRTL ? 'إلغاء' : 'Cancel'}
+                            </button>
+                            <button
+                                type="button"
+                                disabled={deletingShipment}
+                                onClick={handleConfirmDelete}
+                                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
+                            >
+                                {deletingShipment && (
+                                    <span className="loading loading-spinner loading-xs" aria-hidden="true" />
+                                )}
+                                <span>
+                                    {deletingShipment
+                                        ? (isRTL ? 'جاري الحذف...' : 'Deleting...')
+                                        : (isRTL ? 'تأكيد الحذف' : 'Delete Permanently')}
+                                </span>
+                            </button>
+                        </div>
+                    </div>
+                </div>
             )}
         </div>
     );

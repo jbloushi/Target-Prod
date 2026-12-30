@@ -79,9 +79,11 @@ export const FleetDispatchV2Page = () => {
     const [runs, setRuns] = useState([]);
     const [runsLoading, setRunsLoading] = useState(false);
     const [selectedRun, setSelectedRun] = useState(null);
+    const [settlingRunId, setSettlingRunId] = useState(null);
 
     // Vehicle modal
     const [isVehicleModalOpen, setIsVehicleModalOpen] = useState(false);
+    const [addingVehicle, setAddingVehicle] = useState(false);
     const [newVehicle, setNewVehicle] = useState({
         plateNumber: '',
         make: '',
@@ -220,24 +222,28 @@ export const FleetDispatchV2Page = () => {
     };
 
     const handleSettleCod = async (runId) => {
-        if (!canSettleCod) return;
+        if (!canSettleCod || settlingRunId) return;
         try {
+            setSettlingRunId(runId);
             const res = await fleetService.settleRunCod(runId);
             enqueueSnackbar(res?.message || (isRTL ? 'تم توريد التحصيل النقدي للخزينة' : 'COD settled into vault!'), { variant: 'success' });
             fetchRuns();
             if (selectedRun?.id === runId) setSelectedRun(null);
         } catch (err) {
             enqueueSnackbar(err?.response?.data?.error || err?.message || (isRTL ? 'فشل تسوية التحصيل' : 'Failed settling run COD'), { variant: 'error' });
+        } finally {
+            setSettlingRunId(null);
         }
     };
 
     const handleAddVehicle = async () => {
-        if (!canManageFleet) return;
+        if (!canManageFleet || addingVehicle) return;
         if (!newVehicle.plateNumber.trim()) {
             enqueueSnackbar(isRTL ? 'رقم اللوحة مطلوب' : 'Plate number is required', { variant: 'warning' });
             return;
         }
         try {
+            setAddingVehicle(true);
             await fleetService.createVehicle(newVehicle);
             enqueueSnackbar(isRTL ? 'تمت إضافة المركبة للأسطول' : 'Vehicle added to fleet', { variant: 'success' });
             setIsVehicleModalOpen(false);
@@ -245,6 +251,8 @@ export const FleetDispatchV2Page = () => {
             fetchDeck();
         } catch (err) {
             enqueueSnackbar(err?.response?.data?.error || err?.message || (isRTL ? 'فشل إضافة المركبة' : 'Failed adding vehicle'), { variant: 'error' });
+        } finally {
+            setAddingVehicle(false);
         }
     };
 
@@ -576,10 +584,18 @@ export const FleetDispatchV2Page = () => {
                                                     {canSettleCod && Number(r.totalCodCollected) > 0 && !r.codSettled && (
                                                         <button
                                                             type="button"
+                                                            disabled={settlingRunId === r.id}
                                                             onClick={() => handleSettleCod(r.id)}
-                                                            className="flex-1 min-h-[40px] rounded-xl bg-emerald-600 text-white text-xs font-bold cursor-pointer"
+                                                            className="flex-1 min-h-[40px] rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
                                                         >
-                                                            {isRTL ? 'تسوية COD' : 'Settle COD'}
+                                                            {settlingRunId === r.id && (
+                                                                <span className="loading loading-spinner loading-xs" aria-hidden="true" />
+                                                            )}
+                                                            <span>
+                                                                {settlingRunId === r.id
+                                                                    ? (isRTL ? 'جاري التسوية...' : 'Settling...')
+                                                                    : (isRTL ? 'تسوية COD' : 'Settle COD')}
+                                                            </span>
                                                         </button>
                                                     )}
                                                 </div>
@@ -645,10 +661,18 @@ export const FleetDispatchV2Page = () => {
                                                                 {canSettleCod && Number(r.totalCodCollected) > 0 && !r.codSettled && (
                                                                     <button
                                                                         type="button"
+                                                                        disabled={settlingRunId === r.id}
                                                                         onClick={() => handleSettleCod(r.id)}
-                                                                        className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs cursor-pointer"
+                                                                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
                                                                     >
-                                                                        {isRTL ? 'تسوية COD' : 'Settle COD'}
+                                                                        {settlingRunId === r.id && (
+                                                                            <span className="loading loading-spinner loading-xs" aria-hidden="true" />
+                                                                        )}
+                                                                        <span>
+                                                                            {settlingRunId === r.id
+                                                                                ? (isRTL ? 'جاري التسوية...' : 'Settling...')
+                                                                                : (isRTL ? 'تسوية COD' : 'Settle COD')}
+                                                                        </span>
                                                                     </button>
                                                                 )}
                                                                 {r.codSettled && (
@@ -948,11 +972,28 @@ export const FleetDispatchV2Page = () => {
                             </div>
                         </div>
                         <div className="flex justify-end gap-2 pt-3 border-t border-slate-100 dark:border-slate-800">
-                            <button type="button" onClick={() => setIsVehicleModalOpen(false)} className="min-h-[44px] px-4 rounded-xl text-xs font-bold text-slate-600 dark:text-slate-300 cursor-pointer">
+                            <button
+                                type="button"
+                                disabled={addingVehicle}
+                                onClick={() => setIsVehicleModalOpen(false)}
+                                className="min-h-[44px] px-4 rounded-xl text-xs font-bold text-slate-600 dark:text-slate-300 disabled:opacity-50 cursor-pointer"
+                            >
                                 {isRTL ? 'إلغاء' : 'Cancel'}
                             </button>
-                            <button type="button" onClick={handleAddVehicle} className="min-h-[44px] px-5 rounded-xl bg-primary text-white text-xs font-bold cursor-pointer">
-                                {isRTL ? 'حفظ المركبة' : 'Save Vehicle'}
+                            <button
+                                type="button"
+                                disabled={addingVehicle}
+                                onClick={handleAddVehicle}
+                                className="min-h-[44px] px-5 rounded-xl bg-primary text-white text-xs font-bold inline-flex items-center gap-1.5 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
+                            >
+                                {addingVehicle && (
+                                    <span className="loading loading-spinner loading-xs" aria-hidden="true" />
+                                )}
+                                <span>
+                                    {addingVehicle
+                                        ? (isRTL ? 'جاري الحفظ...' : 'Saving...')
+                                        : (isRTL ? 'حفظ المركبة' : 'Save Vehicle')}
+                                </span>
                             </button>
                         </div>
                     </div>

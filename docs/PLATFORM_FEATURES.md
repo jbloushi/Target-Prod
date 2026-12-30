@@ -90,7 +90,7 @@ Current carrier list:
 | `DGR` | Active | DHL/DGR adapter path. |
 | `DHL` | Compatibility | Backward-compatible alias handled by DGR adapter paths. |
 | `OTE` | Active | OTE carrier adapter using LogesTechs shipment (v2) + fulfillment (v5) APIs with credentialed header auth. |
-| `ARAMEX` | Adapter present | Basic adapter option exists. Confirm before production rollout. |
+| `ARAMEX` | Active | Aramex ShippingAPI.V2 adapter (`PPX`, `EPX`, `PDX`, `OND`) with DGR & optional services support. |
 | `FEDEX` | Inactive | Listed but not active for normal use. |
 | `UPS` | Inactive | Not implemented. |
 

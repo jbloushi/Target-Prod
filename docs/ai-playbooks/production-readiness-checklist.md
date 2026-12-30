@@ -158,8 +158,7 @@ If `database` shows anything other than `"connected"`, do not proceed.
 □ DHL/DHLX: Confirm DHL_API_URL points to production endpoint (not /test)
 □ DHL/DHLX: Test with a real quote request via the platform — should return live rates
 □ OTE: Test with a test shipment creation in sandbox first if credentials changed
-□ ARAMEX: Confirm no real users are assigned to Aramex carrier
-         (Aramex adapter is a mock — should not be in production use)
+□ ARAMEX: Confirm ARAMEX_USERNAME, ARAMEX_PASSWORD, ARAMEX_ACCOUNT_NUMBER, and ARAMEX_ACCOUNT_PIN are configured for live/UAT
 □ FedEx: Confirm no users are assigned to FedEx carrier (all methods throw)
 □ Confirm CarrierLog table is receiving entries (check after first test booking)
 ```

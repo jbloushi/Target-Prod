@@ -921,31 +921,53 @@ class RateCardService {
                 rawCostRate = Number(costCell);
             }
         } else {
-            // Above 30 kg: Flat per-kg addition with full-kg round-up for excess weight
-            const bracket30 = card.brackets.find(b => Math.abs(b.weight - maxBracket) < 0.01);
-            const sellingAt30 = bracket30?.rates?.[String(zone)];
-            const costAt30 = bracket30?.costRates?.[String(zone)];
-            const primaryAt30 = isCostMode
-                ? (costAt30 !== undefined && costAt30 !== null ? costAt30 : sellingAt30)
-                : sellingAt30;
+            // Above maxBracket: continue counting in the card's weight step (e.g. 0.5 kg)
+            // using explicit overMaxPerKg or the marginal slope of the last two brackets.
+            const sortedBrackets = [...(card.brackets || [])].sort((a, b) => Number(a.weight) - Number(b.weight));
+            const bracketMax = sortedBrackets.find(b => Math.abs(b.weight - maxBracket) < 0.01) || sortedBrackets[sortedBrackets.length - 1];
+            const prevBracket = sortedBrackets.length >= 2 ? sortedBrackets[sortedBrackets.length - 2] : null;
+            const sellingAtMax = bracketMax?.rates?.[String(zone)];
+            const costAtMax = bracketMax?.costRates?.[String(zone)];
+            const primaryAtMax = isCostMode
+                ? (costAtMax !== undefined && costAtMax !== null ? costAtMax : sellingAtMax)
+                : sellingAtMax;
 
-            if (!bracket30 || primaryAt30 === undefined || primaryAt30 === null) {
-                throw new Error(`Base 30kg rate not found for zone ${zone}.`);
+            if (!bracketMax || primaryAtMax === undefined || primaryAtMax === null) {
+                throw new Error(`Base ${maxBracket}kg rate not found for zone ${zone}.`);
             }
-            const rawExcess = Number((billable - maxBracket).toFixed(3));
-            excessWeight = Math.max(1, Math.ceil(rawExcess - 1e-6));
-            const fallbackExcess = card.over30KgPerKgRate?.[String(zone)] !== undefined ? card.over30KgPerKgRate[String(zone)] : 4.0;
-            excessPerKgRate = isCostMode
-                ? Number(card.overMaxCostPerKg?.[String(zone)] ?? fallbackExcess)
-                : Number(fallbackExcess);
 
-            // Weight over 30kg is calculated per excess kg (rounded up to next full kg)
-            baseRate = Number(primaryAt30) + (excessWeight * excessPerKgRate);
+            const wDiff = prevBracket ? Number((Number(bracketMax.weight) - Number(prevBracket.weight)).toFixed(3)) : 0;
+            const effectiveStep = (wDiff > 0 ? wDiff : (step > 0 ? step : 0.5));
+            const rawExcess = Number((billable - maxBracket).toFixed(3));
+            const excessSteps = Math.max(1, Math.ceil((rawExcess - 1e-6) / effectiveStep));
+            excessWeight = Number((excessSteps * effectiveStep).toFixed(3));
+
+            const prevSelling = prevBracket?.rates?.[String(zone)];
+            const prevCost = prevBracket?.costRates?.[String(zone)];
+            const derivedSellingPerKg = (wDiff > 0 && sellingAtMax !== undefined && prevSelling !== undefined)
+                ? Number(((Number(sellingAtMax) - Number(prevSelling)) / wDiff).toFixed(4))
+                : 4.0;
+            const derivedCostPerKg = (wDiff > 0 && costAtMax !== undefined && prevCost !== undefined)
+                ? Number(((Number(costAtMax) - Number(prevCost)) / wDiff).toFixed(4))
+                : derivedSellingPerKg;
+
+            const explicitSellingPerKg = card.over30KgPerKgRate?.[String(zone)];
+            const fallbackExcess = (explicitSellingPerKg !== undefined && explicitSellingPerKg !== null && Number.isFinite(Number(explicitSellingPerKg)))
+                ? Number(explicitSellingPerKg)
+                : derivedSellingPerKg;
+
+            const explicitCostPerKg = card.overMaxCostPerKg?.[String(zone)];
+            const resolvedCostPerKg = (explicitCostPerKg !== undefined && explicitCostPerKg !== null && Number.isFinite(Number(explicitCostPerKg)))
+                ? Number(explicitCostPerKg)
+                : (isCostMode ? (explicitSellingPerKg !== undefined ? Number(explicitSellingPerKg) : derivedCostPerKg) : derivedCostPerKg);
+
+            excessPerKgRate = isCostMode ? resolvedCostPerKg : fallbackExcess;
+
+            baseRate = Number(primaryAtMax) + (excessWeight * excessPerKgRate);
             if (isCostMode) {
                 rawCostRate = baseRate;
-            } else if (costAt30 !== undefined && costAt30 !== null) {
-                const excessCostPerKg = Number(card.overMaxCostPerKg?.[String(zone)] ?? excessPerKgRate);
-                rawCostRate = Number(costAt30) + (excessWeight * excessCostPerKg);
+            } else if (costAtMax !== undefined && costAtMax !== null) {
+                rawCostRate = Number(costAtMax) + (excessWeight * resolvedCostPerKg);
             }
         }
 

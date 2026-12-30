@@ -26,6 +26,7 @@ jest.mock('../src/config/database', () => {
     },
     journalEntryLine: {
       findMany: jest.fn(),
+      groupBy: jest.fn(),
       count: jest.fn()
     },
     vendor: {
@@ -203,8 +204,7 @@ describe('Native Full Double-Entry Accounting ERP', () => {
           name: 'NBK Operating Cash',
           type: 'ASSET',
           subType: 'CASH',
-          currency: 'KWD',
-          journalLines: [{ baseDebit: 100, baseCredit: 20 }]
+          currency: 'KWD'
         },
         {
           id: 'acc-2',
@@ -212,9 +212,12 @@ describe('Native Full Double-Entry Accounting ERP', () => {
           name: 'Freight Revenue',
           type: 'REVENUE',
           subType: 'REVENUE',
-          currency: 'KWD',
-          journalLines: [{ baseDebit: 0, baseCredit: 80 }]
+          currency: 'KWD'
         }
+      ]);
+      prisma.journalEntryLine.groupBy.mockResolvedValue([
+        { accountId: 'acc-1', _sum: { baseDebit: 100, baseCredit: 20 } },
+        { accountId: 'acc-2', _sum: { baseDebit: 0, baseCredit: 80 } }
       ]);
 
       const tb = await generalLedgerService.getTrialBalance({ asOfDate: new Date() });
@@ -231,23 +234,25 @@ describe('Native Full Double-Entry Accounting ERP', () => {
           id: 'acc-4010',
           code: '4010',
           name: 'Freight Revenue',
-          type: 'REVENUE',
-          journalLines: [{ baseDebit: 0, baseCredit: 500 }]
+          type: 'REVENUE'
         },
         {
           id: 'acc-5010',
           code: '5010',
           name: 'Carrier Wholesale Expense',
-          type: 'COGS',
-          journalLines: [{ baseDebit: 300, baseCredit: 0 }]
+          type: 'COGS'
         },
         {
           id: 'acc-6010',
           code: '6010',
           name: 'Fleet Fuel',
-          type: 'EXPENSE',
-          journalLines: [{ baseDebit: 50, baseCredit: 0 }]
+          type: 'EXPENSE'
         }
+      ]);
+      prisma.journalEntryLine.groupBy.mockResolvedValue([
+        { accountId: 'acc-4010', _sum: { baseDebit: 0, baseCredit: 500 } },
+        { accountId: 'acc-5010', _sum: { baseDebit: 300, baseCredit: 0 } },
+        { accountId: 'acc-6010', _sum: { baseDebit: 50, baseCredit: 0 } }
       ]);
 
       const incomeStmt = await generalLedgerService.getIncomeStatement({

@@ -14,6 +14,7 @@ import { canViewCarrier } from '../../../utils/carrierVisibility';
 export const ShipmentsTableV2 = ({
     shipments = [],
     selectedIds = [],
+    busyRowAction = null,
     onToggleSelectAll,
     onToggleSelectRow,
     onInspect,
@@ -104,6 +105,8 @@ export const ShipmentsTableV2 = ({
                     {shipments.map((s) => {
                         const isSelected = selectedIds.includes(s.id);
                         const isMenuOpen = openActionRowId === s.id;
+                        const isRowBusy = busyRowAction?.id === s.id;
+                        const rowBusyType = isRowBusy ? busyRowAction?.type : null;
                         const isBooked = hasCarrierBooking(s.raw);
                         const canDeleteThisRow =
                             canDeleteShipments &&
@@ -388,6 +391,7 @@ export const ShipmentsTableV2 = ({
                                         <div className="relative">
                                             <button
                                                 type="button"
+                                                disabled={isRowBusy}
                                                 aria-label={
                                                     isRTL
                                                         ? `خيارات إضافية للشحنة ${s.trackingNumber}`
@@ -399,14 +403,21 @@ export const ShipmentsTableV2 = ({
                                                         isMenuOpen ? null : s.id
                                                     )
                                                 }
-                                                className="inline-flex items-center justify-center w-7 h-7 rounded-lg text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+                                                className="inline-flex items-center justify-center w-7 h-7 rounded-lg text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-60 disabled:cursor-wait transition-colors cursor-pointer"
                                             >
-                                                <span
-                                                    className="material-symbols-outlined text-base leading-none"
-                                                    aria-hidden="true"
-                                                >
-                                                    more_horiz
-                                                </span>
+                                                {isRowBusy ? (
+                                                    <span
+                                                        className="loading loading-spinner loading-xs text-primary"
+                                                        aria-hidden="true"
+                                                    />
+                                                ) : (
+                                                    <span
+                                                        className="material-symbols-outlined text-base leading-none"
+                                                        aria-hidden="true"
+                                                    >
+                                                        more_horiz
+                                                    </span>
+                                                )}
                                             </button>
 
                                             {isMenuOpen && (
@@ -466,22 +477,29 @@ export const ShipmentsTableV2 = ({
                                                         <button
                                                             type="button"
                                                             role="menuitem"
+                                                            disabled={isRowBusy}
                                                             onClick={() => {
                                                                 setOpenActionRowId(null);
                                                                 onDownloadLabel(s);
                                                             }}
-                                                            className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                                                            className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
                                                         >
-                                                            <span
-                                                                className="material-symbols-outlined text-sm"
-                                                                aria-hidden="true"
-                                                            >
-                                                                {canViewDocuments ? 'print' : 'qr_code_2'}
-                                                            </span>
+                                                            {rowBusyType === 'label' ? (
+                                                                <span className="loading loading-spinner loading-xs" aria-hidden="true" />
+                                                            ) : (
+                                                                <span
+                                                                    className="material-symbols-outlined text-sm"
+                                                                    aria-hidden="true"
+                                                                >
+                                                                    {canViewDocuments ? 'print' : 'qr_code_2'}
+                                                                </span>
+                                                            )}
                                                             <span>
-                                                                {canViewDocuments
-                                                                    ? (isRTL ? 'طباعة البوليصة' : 'Print Waybill')
-                                                                    : (isRTL ? 'طباعة بوليصة QR' : 'Print Target Hub QR')}
+                                                                {rowBusyType === 'label'
+                                                                    ? (isRTL ? 'جاري جلب البوليصة...' : 'Fetching label...')
+                                                                    : canViewDocuments
+                                                                        ? (isRTL ? 'طباعة البوليصة' : 'Print Waybill')
+                                                                        : (isRTL ? 'طباعة بوليصة QR' : 'Print Target Hub QR')}
                                                             </span>
                                                         </button>
 
@@ -539,6 +557,7 @@ export const ShipmentsTableV2 = ({
                                                                 <button
                                                                     type="button"
                                                                     role="menuitem"
+                                                                    disabled={isRowBusy}
                                                                     onClick={() => {
                                                                         setOpenActionRowId(null);
                                                                         onDelete(s);
@@ -550,22 +569,28 @@ export const ShipmentsTableV2 = ({
                                                                                 : 'Booked with carrier; cancel/void instead'
                                                                             : undefined
                                                                     }
-                                                                    className={`w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg font-bold cursor-pointer ${
+                                                                    className={`w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg font-bold disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer ${
                                                                         canDeleteThisRow
                                                                             ? 'text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40'
                                                                             : 'text-slate-400 dark:text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800'
                                                                     }`}
                                                                 >
-                                                                    <span
-                                                                        className="material-symbols-outlined text-sm"
-                                                                        aria-hidden="true"
-                                                                    >
-                                                                        delete
-                                                                    </span>
+                                                                    {rowBusyType === 'delete' ? (
+                                                                        <span className="loading loading-spinner loading-xs" aria-hidden="true" />
+                                                                    ) : (
+                                                                        <span
+                                                                            className="material-symbols-outlined text-sm"
+                                                                            aria-hidden="true"
+                                                                        >
+                                                                            delete
+                                                                        </span>
+                                                                    )}
                                                                     <span>
-                                                                        {isRTL
-                                                                            ? 'حذف الشحنة'
-                                                                            : 'Delete Shipment'}
+                                                                        {rowBusyType === 'delete'
+                                                                            ? (isRTL ? 'جاري الحذف...' : 'Deleting...')
+                                                                            : (isRTL
+                                                                                ? 'حذف الشحنة'
+                                                                                : 'Delete Shipment')}
                                                                     </span>
                                                                 </button>
                                                             </>

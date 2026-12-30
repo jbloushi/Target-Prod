@@ -198,6 +198,175 @@ const buildSingleDriverSummary = async (driver, organizationId = null) => {
   };
 };
 
+const formatDriverSummary = ({
+  driver,
+  physicalCashDec,
+  pendingBatches,
+  shortageDec,
+  openShipments,
+  pickupEntries,
+  lastVaultActivityAt
+}) => {
+  let pendingBagDec = new Decimal(0);
+  let knetSlipTotalDec = new Decimal(0);
+  let knetSlipCount = 0;
+
+  for (const b of pendingBatches) {
+    pendingBagDec = pendingBagDec.plus(roundDec(b.declaredCashAmount));
+    knetSlipTotalDec = knetSlipTotalDec.plus(roundDec(b.knetSlipTotal));
+    knetSlipCount += Number(b.knetSlipCount || 0);
+  }
+
+  const physicalCashInCustody = toApiAmount(physicalCashDec);
+  const isLimitExceeded = physicalCashInCustody >= HOLDING_LIMIT_KWD;
+  const remainingCeilingKwd = Number(Math.max(0, HOLDING_LIMIT_KWD - physicalCashInCustody).toFixed(3));
+
+  return {
+    driver: {
+      id: driver.id,
+      name: driver.name,
+      phone: driver.phone || null,
+      email: driver.email || null
+    },
+    currency: BASE_CURRENCY,
+    physicalCashInCustody,
+    pendingBagTotal: toApiAmount(pendingBagDec),
+    pendingBagCount: pendingBatches.length,
+    pendingBatches,
+    knetSlipTotal: toApiAmount(knetSlipTotalDec),
+    knetSlipCount,
+    shortageBalance1160: toApiAmount(shortageDec),
+    holdingLimitKwd: HOLDING_LIMIT_KWD,
+    isLimitExceeded,
+    remainingCeilingKwd,
+    openShipments,
+    openPickupCollections: pickupEntries,
+    lastVaultActivityAt: lastVaultActivityAt || null
+  };
+};
+
+const buildBatchedDriverSummaries = async (drivers, organizationId = null) => {
+  if (!drivers.length) return [];
+  const driverIds = drivers.map((d) => d.id);
+
+  const [vaultAggs, pendingBatches, shortageAggs, openShipments, pickupEntries] =
+    await Promise.all([
+      prisma.driverVaultEntry.groupBy({
+        by: ['driverId', 'entryType'],
+        where: { driverId: { in: driverIds } },
+        _sum: { amount: true },
+        _max: { createdAt: true }
+      }),
+      prisma.codHandoverBatch.findMany({
+        where: { driverId: { in: driverIds }, status: 'PENDING_CASHIER' },
+        orderBy: { requestedAt: 'desc' }
+      }),
+      prisma.journalEntryLine.groupBy({
+        by: ['driverId'],
+        where: {
+          driverId: { in: driverIds },
+          account: { code: '1160' },
+          journalEntry: { status: 'POSTED' }
+        },
+        _sum: { baseDebit: true, baseCredit: true }
+      }),
+      prisma.shipment.findMany({
+        where: {
+          assignedDriverId: { in: driverIds },
+          codAmount: { gt: 0 },
+          status: 'delivered',
+          codStatus: { in: ['COLLECTED', 'PENDING_REMITTANCE'] },
+          ...(organizationId && organizationId !== 'none' ? { organizationId } : {})
+        },
+        select: {
+          id: true,
+          assignedDriverId: true,
+          trackingNumber: true,
+          codAmount: true,
+          codCurrency: true,
+          codStatus: true,
+          deliveredAt: true,
+          updatedAt: true
+        },
+        orderBy: { updatedAt: 'desc' }
+      }),
+      prisma.driverVaultEntry.findMany({
+        where: {
+          driverId: { in: driverIds },
+          sourceType: 'PICKUP_FREIGHT_CASH'
+        },
+        orderBy: { createdAt: 'desc' },
+        select: {
+          id: true,
+          driverId: true,
+          shipmentId: true,
+          amount: true,
+          currency: true,
+          notes: true,
+          createdAt: true
+        }
+      })
+    ]);
+
+  const cashByDriver = new Map();
+  const lastActivityByDriver = new Map();
+  for (const row of vaultAggs) {
+    const prev = cashByDriver.get(row.driverId) || new Decimal(0);
+    const sumAmt = roundDec(row._sum?.amount || 0);
+    cashByDriver.set(
+      row.driverId,
+      row.entryType === 'DEBIT' ? prev.plus(sumAmt) : prev.minus(sumAmt)
+    );
+    const rowMax = row._max?.createdAt ? new Date(row._max.createdAt) : null;
+    const prevMax = lastActivityByDriver.get(row.driverId);
+    if (rowMax && (!prevMax || rowMax > prevMax)) {
+      lastActivityByDriver.set(row.driverId, rowMax);
+    }
+  }
+
+  const pendingByDriver = new Map();
+  for (const b of pendingBatches) {
+    if (!pendingByDriver.has(b.driverId)) pendingByDriver.set(b.driverId, []);
+    pendingByDriver.get(b.driverId).push(b);
+  }
+
+  const shortageByDriver = new Map();
+  for (const s of shortageAggs) {
+    const net = roundDec(s._sum?.baseDebit || 0).minus(roundDec(s._sum?.baseCredit || 0));
+    shortageByDriver.set(s.driverId, net);
+  }
+
+  const shipmentsByDriver = new Map();
+  for (const sh of openShipments) {
+    const dId = sh.assignedDriverId;
+    if (!shipmentsByDriver.has(dId)) shipmentsByDriver.set(dId, []);
+    const { assignedDriverId: _unused, ...rest } = sh;
+    shipmentsByDriver.get(dId).push(rest);
+  }
+
+  const pickupsByDriver = new Map();
+  for (const p of pickupEntries) {
+    if (!pickupsByDriver.has(p.driverId)) pickupsByDriver.set(p.driverId, []);
+    const bucket = pickupsByDriver.get(p.driverId);
+    if (bucket.length < 25) {
+      const { driverId: _unused, ...rest } = p;
+      bucket.push(rest);
+    }
+  }
+
+  return drivers.map((driver) =>
+    formatDriverSummary({
+      driver,
+      physicalCashDec: cashByDriver.get(driver.id) || new Decimal(0),
+      pendingBatches: pendingByDriver.get(driver.id) || [],
+      shortageDec: shortageByDriver.get(driver.id) || new Decimal(0),
+      openShipments: shipmentsByDriver.get(driver.id) || [],
+      pickupEntries: pickupsByDriver.get(driver.id) || [],
+      lastVaultActivityAt: lastActivityByDriver.get(driver.id) || null
+    })
+  );
+};
+
 const getDriverVaultSummary = async ({ driverId, organizationId } = {}) => {
   if (driverId) {
     const driver = await prisma.user.findUnique({
@@ -218,9 +387,7 @@ const getDriverVaultSummary = async ({ driverId, organizationId } = {}) => {
     orderBy: { name: 'asc' }
   });
 
-  const summaries = await Promise.all(
-    drivers.map((d) => buildSingleDriverSummary(d, organizationId))
-  );
+  const summaries = await buildBatchedDriverSummaries(drivers, organizationId);
 
   const totals = summaries.reduce(
     (acc, s) => ({

@@ -7,7 +7,6 @@ import StatusBadge from '../../components/common/StatusBadge';
 import TradeRouteDisplay from '../../components/common/TradeRouteDisplay';
 import ShipmentInspectorDrawer from '../../components/common/ShipmentInspectorDrawer';
 import WarehouseIntakeModal from '../../components/warehouse/WarehouseIntakeModal';
-import { generateCarrierManifestPDF } from '../../utils/pdfGenerator';
 import MetricCardV2 from './components/MetricCardV2';
 import ErrorBannerV2 from './components/ErrorBannerV2';
 import EmptyStateV2 from './components/EmptyStateV2';
@@ -166,6 +165,7 @@ export const WarehouseScanV2Page = () => {
             setManifestLoading(true);
             const res = await shipmentService.generateCarrierManifest({ carrier });
             if (res?.data) {
+                const { generateCarrierManifestPDF } = await import('../../utils/pdfGenerator');
                 await generateCarrierManifestPDF(res.data);
                 enqueueSnackbar(isRTL ? 'تم توليد كشف تسليم الناقل بنجاح' : 'Carrier manifest generated', { variant: 'success' });
             }

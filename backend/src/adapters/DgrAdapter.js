@@ -443,7 +443,7 @@ class DgrAdapter extends CarrierAdapter {
             throw err;
         }
 
-        const maxRetries = 7;
+        const maxRetries = 2; // Cap interactive rate-lookup date offsets (up to 3 attempts total)
         let lastError = null;
         let lastPayload = null;
 
@@ -453,7 +453,8 @@ class DgrAdapter extends CarrierAdapter {
 
             try {
                 const res = await axios.post(`${activeConfig.baseUrl}/rates`, payload, {
-                    headers: this.getAuthHeader(activeConfig)
+                    headers: this.getAuthHeader(activeConfig),
+                    timeout: 12000
                 });
 
                 if (!res.data || !res.data.products) return [];
@@ -793,7 +794,8 @@ class DgrAdapter extends CarrierAdapter {
 
             try {
                 const res = await axios.post(`${activeConfig.baseUrl}/shipments`, payload, {
-                    headers: this.getAuthHeader(activeConfig)
+                    headers: this.getAuthHeader(activeConfig),
+                    timeout: 25000
                 });
 
                 // Audit logging with sanitized documents to prevent DB bloat

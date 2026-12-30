@@ -11,10 +11,7 @@ import api, {
 } from '../../services/api';
 import { WhatsAppConfirmSendModal } from '../../components/whatsapp/operator';
 import { CAPABILITIES, hasCapability } from '../../utils/capabilities';
-import jsPDF from 'jspdf';
-import autoTable from 'jspdf-autotable';
 import { TK } from '../../tokens/kineticHorizon';
-import { generateAccountStatementPDF, getLogoBase64 } from '../../utils/pdfGenerator';
 import { getInvoiceStatusLabel, getPaymentMethodLabel } from '../../utils/financeLabels';
 
 // Reusable V2 components
@@ -574,6 +571,11 @@ const OrgCreditHealthV2 = ({
 };
 
 const generateConsolidatedInvoicePDF = async (invoice) => {
+    const [{ default: jsPDF }, { default: autoTable }, { getLogoBase64 }] = await Promise.all([
+        import('jspdf'),
+        import('jspdf-autotable'),
+        import('../../utils/pdfGenerator')
+    ]);
     const doc = new jsPDF();
     const pageWidth = doc.internal.pageSize.width;
     const primaryColor = [25, 118, 210];
@@ -838,6 +840,11 @@ export const FinanceV2Page = () => {
         shipmentId: '',
         amount: ''
     });
+    const [allocatingFifo, setAllocatingFifo] = useState(false);
+    const [allocatingManual, setAllocatingManual] = useState(false);
+    const [updatingInvoiceId, setUpdatingInvoiceId] = useState(null);
+    const [exportingStatementPdf, setExportingStatementPdf] = useState(false);
+    const [generatingInvoicePdfId, setGeneratingInvoicePdfId] = useState(null);
 
     const curLabel = isRTL ? 'د.ك' : 'KWD';
     const formatKWD = useCallback(
@@ -1441,7 +1448,9 @@ export const FinanceV2Page = () => {
     };
 
     const handleDownloadStatementPDF = async () => {
+        if (exportingStatementPdf) return;
         try {
+            setExportingStatementPdf(true);
             const canQueryServerStatement =
                 selectedOrgId && !['all', 'none', 'self'].includes(selectedOrgId);
             let statementEntries = displayLedgerRows.slice(0, 50);
@@ -1466,6 +1475,7 @@ export const FinanceV2Page = () => {
                 }
             }
 
+            const { generateAccountStatementPDF } = await import('../../utils/pdfGenerator');
             await generateAccountStatementPDF({
                 organization: { name: currentScopeName },
                 currency: 'KWD',
@@ -1480,6 +1490,23 @@ export const FinanceV2Page = () => {
             );
         } catch (err) {
             enqueueSnackbar('Statement export ready', { variant: 'info' });
+        } finally {
+            setExportingStatementPdf(false);
+        }
+    };
+
+    const handleExportInvoicePdf = async (inv) => {
+        if (!inv || generatingInvoicePdfId) return;
+        try {
+            setGeneratingInvoicePdfId(inv.id);
+            await generateConsolidatedInvoicePDF(inv);
+        } catch (err) {
+            enqueueSnackbar(
+                err?.message || (isRTL ? 'فشل تصدير الفاتورة بصيغة PDF' : 'Failed to generate invoice PDF'),
+                { variant: 'error' }
+            );
+        } finally {
+            setGeneratingInvoicePdfId(null);
         }
     };
 
@@ -1662,12 +1689,16 @@ export const FinanceV2Page = () => {
     };
 
     const handleInvoiceStatusUpdate = async (invoiceId, status) => {
+        if (updatingInvoiceId) return;
         try {
+            setUpdatingInvoiceId(invoiceId);
             await financeService.updateInvoiceStatus(invoiceId, status);
             enqueueSnackbar(isRTL ? 'تم تحديث حالة الفاتورة' : `Invoice marked ${status}`, { variant: 'success' });
             loadTelemetry();
         } catch (err) {
             enqueueSnackbar(err?.response?.data?.error || err.message, { variant: 'error' });
+        } finally {
+            setUpdatingInvoiceId(null);
         }
     };
 
@@ -1715,6 +1746,7 @@ export const FinanceV2Page = () => {
     };
 
     const handleFifoAllocate = async () => {
+        if (allocatingFifo) return;
         if (!selectedOrgId || ['all', 'none', 'self'].includes(selectedOrgId)) {
             enqueueSnackbar(
                 isRTL ? 'اختر منظمة محددة لتشغيل التوزيع التلقائي (FIFO)' : 'Select a specific organization for FIFO allocation',
@@ -1723,16 +1755,20 @@ export const FinanceV2Page = () => {
             return;
         }
         try {
+            setAllocatingFifo(true);
             await financeService.allocatePaymentsFifo(selectedOrgId);
             enqueueSnackbar(isRTL ? 'تم توزيع الدفعات تلقائياً (FIFO)' : 'FIFO payment allocation completed', { variant: 'success' });
             loadTelemetry();
         } catch (err) {
             enqueueSnackbar(err?.response?.data?.error || err.message, { variant: 'error' });
+        } finally {
+            setAllocatingFifo(false);
         }
     };
 
     const handleManualAllocate = async (e) => {
         e.preventDefault();
+        if (allocatingManual) return;
         const targetOrg =
             selectedOrgId && !['all', 'none', 'self'].includes(selectedOrgId)
                 ? selectedOrgId
@@ -1742,6 +1778,7 @@ export const FinanceV2Page = () => {
             return;
         }
         try {
+            setAllocatingManual(true);
             await financeService.allocatePaymentManual(targetOrg, {
                 paymentId: manualAllocForm.paymentId,
                 shipmentIds: [manualAllocForm.shipmentId],
@@ -1753,6 +1790,8 @@ export const FinanceV2Page = () => {
             loadTelemetry();
         } catch (err) {
             enqueueSnackbar(err?.response?.data?.error || err.message, { variant: 'error' });
+        } finally {
+            setAllocatingManual(false);
         }
     };
 
@@ -1995,16 +2034,25 @@ export const FinanceV2Page = () => {
                         {/* Export Statement Button */}
                         <button
                             type="button"
+                            disabled={exportingStatementPdf}
                             onClick={handleDownloadStatementPDF}
-                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 hover:bg-slate-100 dark:bg-slate-800 dark:hover:bg-slate-700 text-xs font-bold text-slate-700 dark:text-slate-200 transition-colors whitespace-nowrap cursor-pointer"
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 hover:bg-slate-100 dark:bg-slate-800 dark:hover:bg-slate-700 text-xs font-bold text-slate-700 dark:text-slate-200 disabled:opacity-50 disabled:cursor-not-allowed transition-colors whitespace-nowrap cursor-pointer"
                         >
-                            <span
-                                className="material-symbols-outlined text-sm leading-none"
-                                aria-hidden="true"
-                            >
-                                picture_as_pdf
+                            {exportingStatementPdf ? (
+                                <span className="loading loading-spinner loading-xs" aria-hidden="true" />
+                            ) : (
+                                <span
+                                    className="material-symbols-outlined text-sm leading-none"
+                                    aria-hidden="true"
+                                >
+                                    picture_as_pdf
+                                </span>
+                            )}
+                            <span>
+                                {exportingStatementPdf
+                                    ? (isRTL ? 'جاري تجهيز PDF...' : 'Generating PDF...')
+                                    : (isRTL ? 'كشف حساب PDF' : 'Statement PDF')}
                             </span>
-                            <span>{isRTL ? 'كشف حساب PDF' : 'Statement PDF'}</span>
                         </button>
 
                         {/* Post Payment Button (Admin / Accounting) */}
@@ -2447,19 +2495,26 @@ export const FinanceV2Page = () => {
 
                                         <button
                                             type="button"
+                                            disabled={exportingStatementPdf}
                                             onClick={handleDownloadStatementPDF}
-                                            className="w-full inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl bg-primary hover:bg-primary/90 text-white text-xs font-bold shadow-2xs transition-colors cursor-pointer"
+                                            className="w-full inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl bg-primary hover:bg-primary/90 text-white text-xs font-bold shadow-2xs disabled:opacity-50 disabled:cursor-not-allowed transition-colors cursor-pointer"
                                         >
-                                            <span
-                                                className="material-symbols-outlined text-sm leading-none"
-                                                aria-hidden="true"
-                                            >
-                                                download
-                                            </span>
+                                            {exportingStatementPdf ? (
+                                                <span className="loading loading-spinner loading-xs" aria-hidden="true" />
+                                            ) : (
+                                                <span
+                                                    className="material-symbols-outlined text-sm leading-none"
+                                                    aria-hidden="true"
+                                                >
+                                                    download
+                                                </span>
+                                            )}
                                             <span>
-                                                {isRTL
-                                                    ? 'تنزيل كشف الحساب المعتمد'
-                                                    : 'Download Official Statement'}
+                                                {exportingStatementPdf
+                                                    ? (isRTL ? 'جاري تجهيز الكشف...' : 'Generating PDF...')
+                                                    : (isRTL
+                                                        ? 'تنزيل كشف الحساب المعتمد'
+                                                        : 'Download Official Statement')}
                                             </span>
                                         </button>
                                     </div>
@@ -2664,10 +2719,18 @@ export const FinanceV2Page = () => {
                                                     </button>
                                                     <button
                                                         type="button"
+                                                        disabled={allocatingFifo}
                                                         onClick={handleFifoAllocate}
-                                                        className="h-8 px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-bold text-slate-700 dark:text-slate-200 cursor-pointer"
+                                                        className="inline-flex items-center gap-1.5 h-8 px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-bold text-slate-700 dark:text-slate-200 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
                                                     >
-                                                        {isRTL ? 'توزيع تلقائي FIFO' : 'FIFO Allocate'}
+                                                        {allocatingFifo && (
+                                                            <span className="loading loading-spinner loading-xs" aria-hidden="true" />
+                                                        )}
+                                                        <span>
+                                                            {allocatingFifo
+                                                                ? (isRTL ? 'جاري التوزيع...' : 'Allocating...')
+                                                                : (isRTL ? 'توزيع تلقائي FIFO' : 'FIFO Allocate')}
+                                                        </span>
                                                     </button>
                                                     <button
                                                         type="button"
@@ -2846,10 +2909,18 @@ export const FinanceV2Page = () => {
                                                                                 {normStatus === 'draft' && (
                                                                                     <button
                                                                                         type="button"
+                                                                                        disabled={updatingInvoiceId === inv.id}
                                                                                         onClick={() => handleInvoiceStatusUpdate(inv.id, 'sent')}
-                                                                                        className="px-2 py-1 rounded-lg text-[11px] font-bold bg-sky-500/15 text-sky-700 dark:text-sky-300 hover:bg-sky-500/25 cursor-pointer"
+                                                                                        className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-bold bg-sky-500/15 text-sky-700 dark:text-sky-300 hover:bg-sky-500/25 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
                                                                                     >
-                                                                                        {isRTL ? 'إصدار' : 'Issue'}
+                                                                                        {updatingInvoiceId === inv.id && (
+                                                                                            <span className="loading loading-spinner loading-xs" aria-hidden="true" />
+                                                                                        )}
+                                                                                        <span>
+                                                                                            {updatingInvoiceId === inv.id
+                                                                                                ? (isRTL ? 'جاري الإصدار...' : 'Issuing...')
+                                                                                                : (isRTL ? 'إصدار' : 'Issue')}
+                                                                                        </span>
                                                                                     </button>
                                                                                 )}
                                                                                 {!isPaid && invBalance > 0.001 && (
@@ -2885,24 +2956,39 @@ export const FinanceV2Page = () => {
                                                                         )}
                                                                         <button
                                                                             type="button"
+                                                                            disabled={
+                                                                                inv.isShipmentStatement
+                                                                                    ? exportingStatementPdf
+                                                                                    : generatingInvoicePdfId === inv.id
+                                                                            }
                                                                             onClick={(e) => {
                                                                                 e.stopPropagation();
                                                                                 if (inv.isShipmentStatement) {
                                                                                     handleDownloadStatementPDF();
                                                                                 } else {
-                                                                                    generateConsolidatedInvoicePDF(inv);
+                                                                                    handleExportInvoicePdf(inv);
                                                                                 }
                                                                             }}
-                                                                            className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-xs font-bold text-primary dark:text-sky-400 hover:bg-primary/10 dark:hover:bg-sky-400/15 transition-colors whitespace-nowrap cursor-pointer"
+                                                                            className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-xs font-bold text-primary dark:text-sky-400 hover:bg-primary/10 dark:hover:bg-sky-400/15 disabled:opacity-50 disabled:cursor-not-allowed transition-colors whitespace-nowrap cursor-pointer"
                                                                         >
-                                                                            <span
-                                                                                className="material-symbols-outlined text-sm leading-none"
-                                                                                aria-hidden="true"
-                                                                            >
-                                                                                picture_as_pdf
-                                                                            </span>
+                                                                            {(inv.isShipmentStatement
+                                                                                ? exportingStatementPdf
+                                                                                : generatingInvoicePdfId === inv.id) ? (
+                                                                                <span className="loading loading-spinner loading-xs" aria-hidden="true" />
+                                                                            ) : (
+                                                                                <span
+                                                                                    className="material-symbols-outlined text-sm leading-none"
+                                                                                    aria-hidden="true"
+                                                                                >
+                                                                                    picture_as_pdf
+                                                                                </span>
+                                                                            )}
                                                                             <span className="hidden lg:inline">
-                                                                                PDF
+                                                                                {(inv.isShipmentStatement
+                                                                                    ? exportingStatementPdf
+                                                                                    : generatingInvoicePdfId === inv.id)
+                                                                                    ? (isRTL ? 'جاري...' : 'PDF...')
+                                                                                    : 'PDF'}
                                                                             </span>
                                                                         </button>
                                                                     </div>
@@ -3845,11 +3931,27 @@ export const FinanceV2Page = () => {
                             className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-mono"
                         />
                         <div className="flex justify-end gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
-                            <button type="button" onClick={() => setManualAllocModalOpen(false)} className="px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 font-bold cursor-pointer">
+                            <button
+                                type="button"
+                                disabled={allocatingManual}
+                                onClick={() => setManualAllocModalOpen(false)}
+                                className="px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 font-bold disabled:opacity-50 cursor-pointer"
+                            >
                                 {isRTL ? 'إلغاء' : 'Cancel'}
                             </button>
-                            <button type="submit" className="px-4 py-1.5 rounded-xl bg-primary text-white font-bold cursor-pointer">
-                                {isRTL ? 'تخصيص' : 'Allocate'}
+                            <button
+                                type="submit"
+                                disabled={allocatingManual}
+                                className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-xl bg-primary text-white font-bold disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
+                            >
+                                {allocatingManual && (
+                                    <span className="loading loading-spinner loading-xs" aria-hidden="true" />
+                                )}
+                                <span>
+                                    {allocatingManual
+                                        ? (isRTL ? 'جاري التخصيص...' : 'Allocating...')
+                                        : (isRTL ? 'تخصيص' : 'Allocate')}
+                                </span>
                             </button>
                         </div>
                     </form>

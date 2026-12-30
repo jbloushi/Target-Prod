@@ -17,7 +17,6 @@ import {
     hasCarrierBooking
 } from '../utils/shipmentDeletionPolicy';
 import { getCarrierDisplayName, getEventDisplayMessage } from '../utils/shipmentDisplay';
-import { generateWaybillPDF } from '../utils/pdfGenerator';
 import { dedupeTrackingEvents } from '../utils/dedupeTrackingEvents';
 import { extractGpsPin, buildGoogleMapsPinUrl, formatGpsCoords } from '../utils/gpsCoordinates';
 import StatusBadge from '../components/common/StatusBadge';
@@ -547,6 +546,7 @@ const ShipmentDetailsPage = () => {
     const handleGenerateInvoiceQR = async () => {
         if (!shipment) return;
         try {
+            const { generateWaybillPDF } = await import('../utils/pdfGenerator');
             await generateWaybillPDF(shipment);
             enqueueSnackbar(isRTL ? 'تم إصدار الفاتورة / QR بنجاح' : 'Target Invoice/QR generated successfully', { variant: 'success' });
         } catch (err) {

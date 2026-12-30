@@ -14,6 +14,8 @@ export { default as PageHeader } from './components/PageHeader';
 export { default as Modal } from './components/Modal';
 export { default as StatusPill } from './components/StatusPill';
 export { default as Loader } from './components/Loader';
+export { default as TopProgressBar } from './components/TopProgressBar';
+export { default as TableSkeleton } from './components/TableSkeleton';
 export { default as Alert } from './components/Alert';
 export { default as FilterChip } from './components/FilterChip';
 export { default as Tabs, Tab } from './components/Tabs'; // Added

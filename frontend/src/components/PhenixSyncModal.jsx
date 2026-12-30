@@ -1,8 +1,12 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { phenixService, settingsService } from '../services/api';
 import { useLanguage } from '../context/LanguageContext';
 import { useAuth } from '../context/AuthContext';
 import { useSnackbar } from 'notistack';
+
+const PHENIX_POLL_INTERVAL_MS = 2000;
+const PHENIX_MAX_POLL_ATTEMPTS = 180; // 6 minutes max @ 2s interval
+const PHENIX_MAX_CONSECUTIVE_ERRORS = 4;
 
 const PhenixSyncModal = ({ isOpen, onClose, onSyncSuccess }) => {
     const { t, lang } = useLanguage();
@@ -17,9 +21,47 @@ const PhenixSyncModal = ({ isOpen, onClose, onSyncSuccess }) => {
 
     const [loading, setLoading] = useState(false);
     const [previewLoading, setPreviewLoading] = useState(false);
+    const [syncStageIdx, setSyncStageIdx] = useState(0);
+    const [activeRun, setActiveRun] = useState(null);
     const [previewData, setPreviewData] = useState(null);
     const [syncResult, setSyncResult] = useState(null);
     const [error, setError] = useState(null);
+
+    const pollTimerRef = useRef(null);
+    const isMountedRef = useRef(true);
+
+    const clearPollTimer = useCallback(() => {
+        if (pollTimerRef.current) {
+            clearTimeout(pollTimerRef.current);
+            pollTimerRef.current = null;
+        }
+    }, []);
+
+    useEffect(() => {
+        isMountedRef.current = true;
+        return () => {
+            isMountedRef.current = false;
+            clearPollTimer();
+        };
+    }, [clearPollTimer]);
+
+    const isBusy = loading || previewLoading;
+
+    useEffect(() => {
+        if (!isBusy) {
+            setSyncStageIdx(0);
+            return undefined;
+        }
+        setSyncStageIdx(0);
+        const t1 = setTimeout(() => setSyncStageIdx((prev) => Math.max(prev, 1)), 1800);
+        const t2 = setTimeout(() => {
+            if (loading) setSyncStageIdx((prev) => Math.max(prev, 2));
+        }, 4200);
+        return () => {
+            clearTimeout(t1);
+            clearTimeout(t2);
+        };
+    }, [isBusy, loading]);
 
     // Superadmin Auto-Sync Background State
     const [systemSettings, setSystemSettings] = useState(null);
@@ -90,9 +132,88 @@ const PhenixSyncModal = ({ isOpen, onClose, onSyncSuccess }) => {
         }
     };
 
+    const pollPhenixRun = (runId, attempt = 1, consecutiveErrors = 0) => {
+        if (!isMountedRef.current) return;
+        if (attempt > PHENIX_MAX_POLL_ATTEMPTS) {
+            setError(
+                isRTL
+                    ? 'استغرقت مزامنة Phenix وقتاً أطول من المتوقع ولا تزال تعمل في الخلفية. يرجى تحديث قائمة الشحنات بعد قليل.'
+                    : 'Phenix sync is taking longer than expected and continues in the background. Please refresh shipments shortly.'
+            );
+            setActiveRun(null);
+            setLoading(false);
+            return;
+        }
+
+        pollTimerRef.current = setTimeout(async () => {
+            if (!isMountedRef.current) return;
+            try {
+                const pollRes = await phenixService.getPhenixSyncRun(runId);
+                if (!isMountedRef.current) return;
+
+                const run = pollRes?.run || pollRes?.data?.run || pollRes?.data || pollRes || {};
+                setActiveRun(run);
+
+                if ((run.createdCount || 0) + (run.updatedCount || 0) > 0) {
+                    setSyncStageIdx(2);
+                } else if ((run.totalFetched || 0) > 0) {
+                    setSyncStageIdx((prev) => Math.max(prev, 1));
+                }
+
+                const normStatus = String(run.status || '').toLowerCase();
+                if (['completed', 'success', 'partial', 'succeeded', 'done'].includes(normStatus)) {
+                    const summaryObj = run.summary && typeof run.summary === 'object' ? run.summary : {};
+                    const finalData = {
+                        ...summaryObj,
+                        totalFetched: summaryObj.totalFetched ?? run.totalFetched ?? 0,
+                        matchedCount: summaryObj.matchedCount ?? run.matchedCount ?? 0,
+                        completeCount: summaryObj.completeCount ?? run.completeCount ?? 0,
+                        skippedIncompleteCount: summaryObj.skippedIncompleteCount ?? run.skippedCount ?? 0,
+                        createdCount: summaryObj.createdCount ?? run.createdCount ?? 0,
+                        updatedCount: summaryObj.updatedCount ?? run.updatedCount ?? 0,
+                        carrierSyncedCount: summaryObj.carrierSyncedCount ?? 0,
+                        errorCount: run.errorCount ?? (Array.isArray(summaryObj.errors) ? summaryObj.errors.length : 0),
+                        results: Array.isArray(summaryObj.results) ? summaryObj.results : []
+                    };
+                    setSyncResult(finalData);
+                    setPreviewData(null);
+                    setActiveRun(null);
+                    setLoading(false);
+                    if (onSyncSuccess) {
+                        onSyncSuccess(finalData);
+                    }
+                    return;
+                }
+
+                if (['failed', 'error', 'timed_out', 'timeout', 'cancelled'].includes(normStatus)) {
+                    setError(run.errorMessage || 'Failed to synchronize shipments from Phenix ERP');
+                    setActiveRun(null);
+                    setLoading(false);
+                    return;
+                }
+
+                pollPhenixRun(runId, attempt + 1, 0);
+            } catch (pollErr) {
+                if (!isMountedRef.current) return;
+                const nextErrors = consecutiveErrors + 1;
+                if (nextErrors >= PHENIX_MAX_CONSECUTIVE_ERRORS) {
+                    setError(pollErr?.message || 'Lost connection while polling Phenix ERP sync status');
+                    setActiveRun(null);
+                    setLoading(false);
+                    return;
+                }
+                pollPhenixRun(runId, attempt + 1, nextErrors);
+            }
+        }, PHENIX_POLL_INTERVAL_MS);
+    };
+
     const handleSync = async () => {
+        if (loading || previewLoading) return;
+        clearPollTimer();
         setLoading(true);
         setError(null);
+        setSyncResult(null);
+        setActiveRun(null);
         try {
             const res = await phenixService.syncShipments({
                 carrier,
@@ -100,25 +221,52 @@ const PhenixSyncModal = ({ isOpen, onClose, onSyncSuccess }) => {
                 sendWhatsApp,
                 onlyComplete
             });
-            setSyncResult(res.data);
+
+            const runId = res?.runId || res?.data?.runId;
+            const isAsync = Boolean(res?.async || res?.data?.async || (runId && !res?.data?.results));
+
+            if (isAsync && runId) {
+                setActiveRun({
+                    id: runId,
+                    status: res?.status || 'running',
+                    rawStatus: 'RUNNING',
+                    totalFetched: 0,
+                    matchedCount: 0,
+                    completeCount: 0,
+                    skippedCount: 0,
+                    createdCount: 0,
+                    updatedCount: 0,
+                    errorCount: 0
+                });
+                pollPhenixRun(runId, 1, 0);
+                return;
+            }
+
+            // Backwards-compatible synchronous 200 response path
+            const syncData = res?.data || res;
+            setSyncResult(syncData);
             setPreviewData(null);
+            setLoading(false);
             if (onSyncSuccess) {
-                onSyncSuccess(res.data);
+                onSyncSuccess(syncData);
             }
         } catch (err) {
             setError(err.message || 'Failed to synchronize shipments from Phenix ERP');
-        } finally {
+            setActiveRun(null);
             setLoading(false);
         }
     };
 
     const resetState = () => {
+        clearPollTimer();
+        setActiveRun(null);
         setPreviewData(null);
         setSyncResult(null);
         setError(null);
     };
 
     const handleClose = () => {
+        if (loading || previewLoading) return;
         resetState();
         onClose();
     };
@@ -154,13 +302,109 @@ const PhenixSyncModal = ({ isOpen, onClose, onSyncSuccess }) => {
                     </div>
                     <button
                         onClick={handleClose}
-                        className="inline-flex items-center justify-center h-8 w-8 rounded-lg text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-white transition-colors shrink-0"
+                        disabled={isBusy}
+                        title={isBusy ? 'Sync in progress — please wait' : 'Close'}
+                        className="inline-flex items-center justify-center h-8 w-8 rounded-lg text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-white disabled:opacity-40 disabled:cursor-not-allowed transition-colors shrink-0"
                         type="button"
                         aria-label="Close"
                     >
                         <span className="material-symbols-outlined text-lg">close</span>
                     </button>
                 </div>
+
+                {/* Indeterminate Linear Progress Bar + Stage Banner when Sync/Preview is In-Flight */}
+                {isBusy && (
+                    <div
+                        role="status"
+                        aria-live="polite"
+                        className="shrink-0 border-b border-primary/20 dark:border-sky-500/30 bg-primary/5 dark:bg-sky-950/40"
+                    >
+                        <div className="relative w-full h-1 overflow-hidden bg-primary/15 dark:bg-sky-500/20">
+                            <div
+                                className="absolute inset-y-0 w-2/5 rounded-full bg-gradient-to-r from-transparent via-primary to-sky-400"
+                                style={{ animation: 'phenixProgressSlide 1.2s cubic-bezier(0.4, 0, 0.2, 1) infinite' }}
+                            />
+                            <style>{`
+                                @keyframes phenixProgressSlide {
+                                    0% { transform: translateX(-120%); }
+                                    100% { transform: translateX(350%); }
+                                }
+                            `}</style>
+                        </div>
+                        <div className="px-4 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
+                            <div className="flex items-center gap-2 font-bold text-primary dark:text-sky-300">
+                                <span className="inline-block w-3.5 h-3.5 border-2 border-current border-t-transparent rounded-full animate-spin shrink-0" />
+                                <span>
+                                    {previewLoading
+                                        ? (isRTL ? 'جاري معاينة فواتير Phenix ERP ومطابقة الحسابات...' : 'Previewing Phenix ERP bills & matching organizations...')
+                                        : (isRTL ? 'جاري المزامنة الفورية مع Phenix ERP والناقلين — يرجى عدم إغلاق النافذة' : 'Phenix ERP ingestion & carrier sync in progress — please keep this window open')}
+                                </span>
+                            </div>
+                            <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-bold">
+                                {[
+                                    isRTL ? 'جلب فواتير ERP' : 'Pulling ERP bills',
+                                    isRTL ? 'مطابقة المنظمات' : 'Matching organizations',
+                                    ...(loading ? [isRTL ? 'مزامنة بوالص الناقلين' : 'Syncing carrier AWBs'] : []),
+                                ].map((stageLabel, idx, arr) => {
+                                    const isDone = syncStageIdx > idx;
+                                    const isActive = syncStageIdx === idx;
+                                    return (
+                                        <React.Fragment key={stageLabel}>
+                                            <span
+                                                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full ${
+                                                    isActive
+                                                        ? 'bg-primary text-white'
+                                                        : isDone
+                                                            ? 'bg-emerald-100 dark:bg-emerald-900/50 text-emerald-800 dark:text-emerald-200'
+                                                            : 'bg-slate-200/70 dark:bg-slate-800 text-slate-500 dark:text-slate-400'
+                                                }`}
+                                            >
+                                                {isDone && <span className="material-symbols-outlined text-[12px]">check</span>}
+                                                <span>{stageLabel}</span>
+                                            </span>
+                                            {idx < arr.length - 1 && (
+                                                <span className="text-slate-400" aria-hidden="true">
+                                                    {isRTL ? '←' : '→'}
+                                                </span>
+                                            )}
+                                        </React.Fragment>
+                                    );
+                                })}
+                            </div>
+                        </div>
+
+                        {/* Live Async Run Counters Strip (Polled every 2s via GET /api/integrations/phenix/runs/:runId) */}
+                        {loading && activeRun && (
+                            <div className="px-4 pb-2.5 pt-0.5 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                                <div className="inline-flex items-center gap-1.5 font-mono font-bold text-slate-600 dark:text-slate-300">
+                                    <span className="px-2 py-0.5 rounded-md bg-white/80 dark:bg-slate-900 border border-primary/20 text-primary dark:text-sky-300">
+                                        {String(activeRun.rawStatus || activeRun.status || 'RUNNING').toUpperCase()}
+                                    </span>
+                                    <span>Run #{String(activeRun.id || '').slice(0, 8)}</span>
+                                </div>
+                                <div className="flex flex-wrap items-center gap-2 font-mono font-bold">
+                                    <span className="px-2 py-0.5 rounded-md bg-white/80 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200">
+                                        {isRTL ? 'مجلوب:' : 'Fetched:'} {activeRun.totalFetched ?? 0}
+                                    </span>
+                                    <span className="px-2 py-0.5 rounded-md bg-white/80 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-primary dark:text-sky-400">
+                                        {isRTL ? 'جديد:' : 'Created:'} {activeRun.createdCount ?? 0}
+                                    </span>
+                                    <span className="px-2 py-0.5 rounded-md bg-white/80 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-emerald-700 dark:text-emerald-300">
+                                        {isRTL ? 'محدث:' : 'Updated:'} {activeRun.updatedCount ?? 0}
+                                    </span>
+                                    <span className="px-2 py-0.5 rounded-md bg-white/80 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300">
+                                        {isRTL ? 'متخطى:' : 'Skipped:'} {activeRun.skippedCount ?? 0}
+                                    </span>
+                                    {(activeRun.errorCount ?? 0) > 0 && (
+                                        <span className="px-2 py-0.5 rounded-md bg-rose-50 dark:bg-rose-950/60 border border-rose-200 dark:border-rose-800 text-rose-700 dark:text-rose-300">
+                                            {isRTL ? 'أخطاء:' : 'Errors:'} {activeRun.errorCount}
+                                        </span>
+                                    )}
+                                </div>
+                            </div>
+                        )}
+                    </div>
+                )}
 
                 {/* Body Content */}
                 <div className="py-4 space-y-4 overflow-y-auto flex-1 pe-1">
@@ -584,7 +828,8 @@ const PhenixSyncModal = ({ isOpen, onClose, onSyncSuccess }) => {
                         <button
                             type="button"
                             onClick={handleClose}
-                            className="inline-flex items-center justify-center rounded-xl px-3.5 py-2 text-xs font-bold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+                            disabled={isBusy}
+                            className="inline-flex items-center justify-center rounded-xl px-3.5 py-2 text-xs font-bold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
                         >
                             {syncResult ? 'Done' : 'Cancel'}
                         </button>

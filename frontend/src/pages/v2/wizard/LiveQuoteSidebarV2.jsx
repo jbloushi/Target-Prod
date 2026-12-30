@@ -25,6 +25,7 @@ export const LiveQuoteSidebarV2 = ({
     canViewRateBreakdown = false,
     isRateSuppressed = false,
     submitting = false,
+    savingDraft = false,
     agreedToPolicy = false,
     onNextStep,
     onPrevStep,
@@ -32,6 +33,7 @@ export const LiveQuoteSidebarV2 = ({
     onSubmitBooking
 }) => {
     const [detailsExpanded, setDetailsExpanded] = useState(false);
+    const isBusy = Boolean(submitting || savingDraft);
 
     const formatKWD = (val) =>
         `${Number(val || 0).toLocaleString('en-US', {
@@ -246,13 +248,20 @@ export const LiveQuoteSidebarV2 = ({
                                         </span>
                                     ) : (
                                         <>
-                                            <span
-                                                dir="ltr"
-                                                className="text-sm sm:text-base font-black font-mono tabular-nums text-primary dark:text-sky-400 whitespace-nowrap"
-                                            >
-                                                {loadingQuotes ? '...' : formatKWD(quoteBreakdown.finalCost)}
-                                            </span>
-                                            {canViewCostData && quoteBreakdown.wholesaleCost !== null && (
+                                            {loadingQuotes ? (
+                                                <span className="inline-flex items-center gap-1.5 text-xs font-extrabold text-primary dark:text-sky-400 whitespace-nowrap">
+                                                    <span className="loading loading-spinner loading-xs" aria-hidden="true" />
+                                                    <span>{isRTL ? 'جاري جلب الأسعار الحية...' : 'Fetching live rates...'}</span>
+                                                </span>
+                                            ) : (
+                                                <span
+                                                    dir="ltr"
+                                                    className="text-sm sm:text-base font-black font-mono tabular-nums text-primary dark:text-sky-400 whitespace-nowrap"
+                                                >
+                                                    {formatKWD(quoteBreakdown.finalCost)}
+                                                </span>
+                                            )}
+                                            {!loadingQuotes && canViewCostData && quoteBreakdown.wholesaleCost !== null && (
                                                 <span
                                                     dir="ltr"
                                                     className="hidden sm:inline-block text-[10.5px] font-mono font-bold text-indigo-600 dark:text-indigo-300 whitespace-nowrap"
@@ -283,7 +292,7 @@ export const LiveQuoteSidebarV2 = ({
                     <div className="flex flex-wrap items-center justify-between md:justify-end gap-2 min-w-0">
                         <button
                             type="button"
-                            disabled={step === 1 || submitting}
+                            disabled={step === 1 || isBusy}
                             onClick={onPrevStep}
                             className="px-2.5 sm:px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 hover:bg-slate-100 dark:bg-slate-800 dark:hover:bg-slate-700 text-xs font-bold text-slate-700 dark:text-slate-200 disabled:opacity-40 disabled:cursor-not-allowed transition-colors cursor-pointer flex items-center gap-1 shrink-0"
                         >
@@ -295,21 +304,30 @@ export const LiveQuoteSidebarV2 = ({
 
                         <button
                             type="button"
-                            disabled={submitting}
+                            disabled={isBusy}
                             onClick={onSaveDraft}
-                            className="px-2.5 sm:px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 hover:bg-slate-100 dark:bg-slate-800 dark:hover:bg-slate-700 text-xs font-bold text-slate-700 dark:text-slate-200 transition-colors cursor-pointer flex items-center gap-1 shrink-0"
+                            className="px-2.5 sm:px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 hover:bg-slate-100 dark:bg-slate-800 dark:hover:bg-slate-700 text-xs font-bold text-slate-700 dark:text-slate-200 disabled:opacity-50 disabled:cursor-not-allowed transition-colors cursor-pointer flex items-center gap-1.5 shrink-0"
                         >
-                            <span className="material-symbols-outlined text-sm leading-none" aria-hidden="true">
-                                save
+                            {savingDraft ? (
+                                <span className="loading loading-spinner loading-xs" aria-hidden="true" />
+                            ) : (
+                                <span className="material-symbols-outlined text-sm leading-none" aria-hidden="true">
+                                    save
+                                </span>
+                            )}
+                            <span className={savingDraft ? 'inline' : 'hidden sm:inline'}>
+                                {savingDraft
+                                    ? (isRTL ? 'جاري حفظ المسودة...' : 'Saving draft...')
+                                    : (isRTL ? 'حفظ مسودة' : 'Save Draft')}
                             </span>
-                            <span className="hidden sm:inline">{isRTL ? 'حفظ مسودة' : 'Save Draft'}</span>
                         </button>
 
                         {step < 6 ? (
                             <button
                                 type="button"
+                                disabled={isBusy}
                                 onClick={onNextStep}
-                                className="flex-1 sm:flex-initial min-w-0 px-3 sm:px-5 py-2 rounded-xl bg-primary hover:bg-primary/90 text-white text-xs font-extrabold shadow-xs flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                                className="flex-1 sm:flex-initial min-w-0 px-3 sm:px-5 py-2 rounded-xl bg-primary hover:bg-primary/90 text-white text-xs font-extrabold shadow-xs flex items-center justify-center gap-1.5 disabled:opacity-50 disabled:cursor-not-allowed transition-colors cursor-pointer"
                             >
                                 <span className="truncate">{stepCtaLabels[step]}</span>
                                 <span className="material-symbols-outlined text-sm leading-none shrink-0" aria-hidden="true">
@@ -319,10 +337,10 @@ export const LiveQuoteSidebarV2 = ({
                         ) : (
                             <button
                                 type="button"
-                                disabled={submitting || !agreedToPolicy}
+                                disabled={isBusy || !agreedToPolicy}
                                 onClick={onSubmitBooking}
                                 className={`flex-1 sm:flex-initial min-w-0 px-3 sm:px-5 py-2 rounded-xl text-xs font-extrabold flex items-center justify-center gap-1.5 transition-all ${
-                                    !agreedToPolicy || submitting
+                                    !agreedToPolicy || isBusy
                                         ? 'bg-slate-200 dark:bg-slate-800 text-slate-400 dark:text-slate-500 cursor-not-allowed'
                                         : 'bg-emerald-600 hover:bg-emerald-700 text-white shadow-xs cursor-pointer'
                                 }`}
@@ -334,7 +352,13 @@ export const LiveQuoteSidebarV2 = ({
                                         verified
                                     </span>
                                 )}
-                                <span>{stepCtaLabels[6]}</span>
+                                <span>
+                                    {submitting
+                                        ? (mode === 'edit'
+                                            ? (isRTL ? 'جاري حفظ التعديلات...' : 'Saving changes...')
+                                            : (isRTL ? 'جاري الحجز مع الناقل...' : 'Booking with carrier...'))
+                                        : stepCtaLabels[6]}
+                                </span>
                             </button>
                         )}
                     </div>

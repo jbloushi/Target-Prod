@@ -169,4 +169,30 @@ describe('Ticket 01 - Rate card schema conversion, validation, and quote parity'
         expect(sections[0].cells['1']['1']).toBe(5.75);
         expect(sections[0].cells['1.5']['1']).toBe(6.75);
     });
+
+    it('extrapolates weights above maxBracket in card weight steps using overMaxPerKg or last-two-row slope', () => {
+        const aramexCard = sectionToLegacyCard(
+            { code: 'TEST_OVERMAX_ARAMEX', name: 'Test Overmax Aramex', currency: 'KWD', pricingMode: 'SELLING_PRICE' },
+            validateSections([{
+                id: 'aramex',
+                carrierCode: 'ARAMEX',
+                title: 'Aramex GCC',
+                columns: [{ key: '1', label: 'GCC', countries: ['KW', 'SA', 'AE', 'BH', 'OM', 'QA'] }],
+                rows: [9.0, 9.5, 10.0],
+                cells: { '9': { '1': 21.75 }, '9.5': { '1': 22.75 }, '10': { '1': 23.75 } },
+                overMaxPerKg: {},
+            }])[0]
+        );
+        RateCardService.rateCards.set('TEST_OVERMAX_ARAMEX', aramexCard);
+        try {
+            const at10_5 = RateCardService.calculateRate({ rateCardId: 'TEST_OVERMAX_ARAMEX', carrierCode: 'ARAMEX', countryCode: 'AE', weight: 10.5 });
+            const at11_0 = RateCardService.calculateRate({ rateCardId: 'TEST_OVERMAX_ARAMEX', carrierCode: 'ARAMEX', countryCode: 'AE', weight: 11.0 });
+            const at12_3 = RateCardService.calculateRate({ rateCardId: 'TEST_OVERMAX_ARAMEX', carrierCode: 'ARAMEX', countryCode: 'AE', weight: 12.3 });
+            expect(at10_5.totalPrice).toBe(24.75);
+            expect(at11_0.totalPrice).toBe(25.75);
+            expect(at12_3.totalPrice).toBe(28.75);
+        } finally {
+            RateCardService.rateCards.delete('TEST_OVERMAX_ARAMEX');
+        }
+    });
 });

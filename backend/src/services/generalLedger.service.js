@@ -343,36 +343,45 @@ const reverseJournalEntry = async (journalEntryId, { reason, reversedBy }, txCli
 const getTrialBalance = async ({ asOfDate = new Date(), currency = BASE_CURRENCY }) => {
   const dateFilter = new Date(asOfDate);
 
-  const accounts = await prisma.account.findMany({
-    where: { isActive: true },
-    orderBy: { code: 'asc' },
-    include: {
-      journalLines: {
-        where: {
-          journalEntry: {
-            date: { lte: dateFilter },
-            status: 'POSTED'
-          }
-        },
-        select: {
-          baseDebit: true,
-          baseCredit: true
-        }
+  const [accounts, lineAggs] = await Promise.all([
+    prisma.account.findMany({
+      where: { isActive: true },
+      orderBy: { code: 'asc' },
+      select: {
+        id: true,
+        code: true,
+        name: true,
+        type: true,
+        subType: true,
+        currency: true
       }
-    }
-  });
+    }),
+    prisma.journalEntryLine.groupBy({
+      by: ['accountId'],
+      where: {
+        journalEntry: {
+          date: { lte: dateFilter },
+          status: 'POSTED'
+        }
+      },
+      _sum: {
+        baseDebit: true,
+        baseCredit: true
+      }
+    })
+  ]);
+
+  const totalsByAccountId = new Map(
+    lineAggs.map(row => [row.accountId, row._sum || {}])
+  );
 
   let totalDebits = new Decimal(0);
   let totalCredits = new Decimal(0);
 
   const rows = accounts.map(acc => {
-    let accDebits = new Decimal(0);
-    let accCredits = new Decimal(0);
-
-    acc.journalLines.forEach(l => {
-      accDebits = accDebits.plus(roundDec(l.baseDebit));
-      accCredits = accCredits.plus(roundDec(l.baseCredit));
-    });
+    const sums = totalsByAccountId.get(acc.id);
+    const accDebits = roundDec(sums?.baseDebit || 0);
+    const accCredits = roundDec(sums?.baseCredit || 0);
 
     totalDebits = totalDebits.plus(accDebits);
     totalCredits = totalCredits.plus(accCredits);
@@ -415,13 +424,14 @@ const getTrialBalance = async ({ asOfDate = new Date(), currency = BASE_CURRENCY
  * Generates the Balance Sheet (Assets = Liabilities + Equity).
  */
 const getBalanceSheet = async ({ asOfDate = new Date() }) => {
-  const tb = await getTrialBalance({ asOfDate });
-  
-  // Also calculate current period net income to roll into Equity
-  const incomeStmt = await getIncomeStatement({
-    fromDate: new Date(new Date(asOfDate).getFullYear(), 0, 1),
-    toDate: asOfDate
-  });
+  const asOf = new Date(asOfDate);
+  const [tb, incomeStmt] = await Promise.all([
+    getTrialBalance({ asOfDate: asOf }),
+    getIncomeStatement({
+      fromDate: new Date(asOf.getFullYear(), 0, 1),
+      toDate: asOf
+    })
+  ]);
 
   const assets = tb.accounts.filter(a => a.type === 'ASSET');
   const liabilities = tb.accounts.filter(a => a.type === 'LIABILITY');
@@ -477,26 +487,41 @@ const getIncomeStatement = async ({ fromDate = new Date(new Date().getFullYear()
   const from = new Date(fromDate);
   const to = new Date(toDate);
 
-  const accounts = await prisma.account.findMany({
-    where: {
-      type: { in: ['REVENUE', 'COGS', 'EXPENSE'] },
-      isActive: true
-    },
-    include: {
-      journalLines: {
-        where: {
-          journalEntry: {
-            date: { gte: from, lte: to },
-            status: 'POSTED'
-          }
-        },
-        select: {
-          baseDebit: true,
-          baseCredit: true
-        }
+  const [accounts, lineAggs] = await Promise.all([
+    prisma.account.findMany({
+      where: {
+        type: { in: ['REVENUE', 'COGS', 'EXPENSE'] },
+        isActive: true
+      },
+      select: {
+        id: true,
+        code: true,
+        name: true,
+        type: true
       }
-    }
-  });
+    }),
+    prisma.journalEntryLine.groupBy({
+      by: ['accountId'],
+      where: {
+        account: {
+          type: { in: ['REVENUE', 'COGS', 'EXPENSE'] },
+          isActive: true
+        },
+        journalEntry: {
+          date: { gte: from, lte: to },
+          status: 'POSTED'
+        }
+      },
+      _sum: {
+        baseDebit: true,
+        baseCredit: true
+      }
+    })
+  ]);
+
+  const totalsByAccountId = new Map(
+    lineAggs.map(row => [row.accountId, row._sum || {}])
+  );
 
   const revenues = [];
   const cogs = [];
@@ -507,13 +532,9 @@ const getIncomeStatement = async ({ fromDate = new Date(new Date().getFullYear()
   let totalExpenses = new Decimal(0);
 
   accounts.forEach(acc => {
-    let debits = new Decimal(0);
-    let credits = new Decimal(0);
-
-    acc.journalLines.forEach(l => {
-      debits = debits.plus(roundDec(l.baseDebit));
-      credits = credits.plus(roundDec(l.baseCredit));
-    });
+    const sums = totalsByAccountId.get(acc.id);
+    const debits = roundDec(sums?.baseDebit || 0);
+    const credits = roundDec(sums?.baseCredit || 0);
 
     let net = new Decimal(0);
     if (acc.type === 'REVENUE') {

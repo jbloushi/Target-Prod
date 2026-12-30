@@ -5,7 +5,6 @@ import { useAuth } from '../../context/AuthContext';
 import { useLanguage } from '../../context/LanguageContext';
 import { rateCardService, shipmentService } from '../../services/api';
 import { CAPABILITIES, hasCapability } from '../../utils/capabilities';
-import { exportRateCardPdf } from '../../utils/rateCardPdf';
 import RateCardGridEditor from './components/RateCardGridEditor';
 import RateCardAssignmentsDrawer from './components/RateCardAssignmentsDrawer';
 import ErrorBannerV2 from './components/ErrorBannerV2';
@@ -85,6 +84,10 @@ export const AdminRateCardEditorV2Page = () => {
     const [assignOpen, setAssignOpen] = useState(false);
     const [revisionsOpen, setRevisionsOpen] = useState(false);
     const [revisions, setRevisions] = useState([]);
+    const [loadingRevisions, setLoadingRevisions] = useState(false);
+    const [restoringRevId, setRestoringRevId] = useState(null);
+    const [exportingPdf, setExportingPdf] = useState(false);
+    const [archiving, setArchiving] = useState(false);
     const [addSectionOpen, setAddSectionOpen] = useState(false);
     const [availableCarriers, setAvailableCarriers] = useState([
         { code: 'DGR2', name: 'DHL' },
@@ -201,30 +204,50 @@ export const AdminRateCardEditorV2Page = () => {
         }
     };
 
+    const handleExportPdf = async () => {
+        if (!card || exportingPdf) return;
+        setExportingPdf(true);
+        try {
+            const { exportRateCardPdf } = await import('../../utils/rateCardPdf');
+            exportRateCardPdf(card);
+        } catch (err) {
+            enqueueSnackbar(err?.message || 'Failed to export PDF', { variant: 'error' });
+        } finally {
+            setExportingPdf(false);
+        }
+    };
+
     const handleArchive = async () => {
-        if (!card) return;
+        if (!card || archiving || saving) return;
+        setArchiving(true);
         try {
             await rateCardService.archive(card.id);
             enqueueSnackbar(lang === 'ar' ? 'تمت أرشفة البطاقة' : 'Rate card archived', { variant: 'success' });
             await loadCard();
         } catch (err) {
             enqueueSnackbar(err?.response?.data?.error || err?.message || 'Failed to archive', { variant: 'error' });
+        } finally {
+            setArchiving(false);
         }
     };
 
     const handleOpenRevisions = async () => {
-        if (!card) return;
+        if (!card || loadingRevisions) return;
         setRevisionsOpen(true);
+        setLoadingRevisions(true);
         try {
             const res = await rateCardService.listRevisions(card.id);
             setRevisions(res?.data || []);
         } catch (err) {
             enqueueSnackbar(err?.response?.data?.error || 'Failed to load revisions', { variant: 'error' });
+        } finally {
+            setLoadingRevisions(false);
         }
     };
 
     const handleRestoreRevision = async (revId, confirmPush = false) => {
-        if (!card) return;
+        if (!card || restoringRevId) return;
+        setRestoringRevId(revId);
         try {
             await rateCardService.restoreRevision(card.id, revId, confirmPush);
             setPushConfirm(null);
@@ -242,6 +265,8 @@ export const AdminRateCardEditorV2Page = () => {
             } else {
                 enqueueSnackbar(data?.error || 'Failed to restore revision', { variant: 'error' });
             }
+        } finally {
+            setRestoringRevId(null);
         }
     };
 
@@ -361,42 +386,70 @@ export const AdminRateCardEditorV2Page = () => {
 
                                     <button
                                         type="button"
+                                        disabled={loadingRevisions}
                                         onClick={handleOpenRevisions}
-                                        className="inline-flex items-center gap-1 px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
+                                        className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
                                     >
-                                        <span className="material-symbols-outlined text-base">history</span>
+                                        {loadingRevisions ? (
+                                            <span className="loading loading-spinner loading-xs" aria-hidden="true" />
+                                        ) : (
+                                            <span className="material-symbols-outlined text-base">history</span>
+                                        )}
                                         <span>{lang === 'ar' ? 'السجل' : 'History'}</span>
                                     </button>
 
                                     <button
                                         type="button"
-                                        onClick={() => exportRateCardPdf(card)}
-                                        className="inline-flex items-center gap-1 px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
+                                        disabled={exportingPdf}
+                                        onClick={handleExportPdf}
+                                        className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
                                     >
-                                        <span className="material-symbols-outlined text-base text-rose-600">picture_as_pdf</span>
-                                        <span>{lang === 'ar' ? 'تصدير PDF' : 'Export PDF'}</span>
+                                        {exportingPdf ? (
+                                            <span className="loading loading-spinner loading-xs text-rose-600" aria-hidden="true" />
+                                        ) : (
+                                            <span className="material-symbols-outlined text-base text-rose-600">picture_as_pdf</span>
+                                        )}
+                                        <span>
+                                            {exportingPdf
+                                                ? (lang === 'ar' ? 'جاري التصدير...' : 'Exporting PDF...')
+                                                : (lang === 'ar' ? 'تصدير PDF' : 'Export PDF')}
+                                        </span>
                                     </button>
 
                                     {!card.isSystem && card.status !== 'ARCHIVED' && (
                                         <button
                                             type="button"
+                                            disabled={archiving || saving}
                                             onClick={handleArchive}
-                                            className="px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-600 dark:text-slate-300 hover:bg-slate-100 cursor-pointer"
+                                            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-600 dark:text-slate-300 hover:bg-slate-100 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
                                         >
-                                            {lang === 'ar' ? 'أرشفة' : 'Archive'}
+                                            {archiving && (
+                                                <span className="loading loading-spinner loading-xs" aria-hidden="true" />
+                                            )}
+                                            <span>
+                                                {archiving
+                                                    ? (lang === 'ar' ? 'جاري الأرشفة...' : 'Archiving...')
+                                                    : (lang === 'ar' ? 'أرشفة' : 'Archive')}
+                                            </span>
                                         </button>
                                     )}
 
                                     <button
                                         type="button"
-                                        disabled={saving}
+                                        disabled={saving || archiving}
                                         onClick={() => handleSave(false)}
-                                        className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-primary hover:bg-primary/90 text-white text-xs font-bold shadow-xs cursor-pointer disabled:opacity-50"
+                                        className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-primary hover:bg-primary/90 text-white text-xs font-bold shadow-xs cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                                     >
-                                        <span className="material-symbols-outlined text-base">save</span>
+                                        {saving ? (
+                                            <span className="loading loading-spinner loading-xs" aria-hidden="true" />
+                                        ) : (
+                                            <span className="material-symbols-outlined text-base">save</span>
+                                        )}
                                         <span>
                                             {saving
-                                                ? '...'
+                                                ? (card.status === 'PUBLISHED'
+                                                    ? (lang === 'ar' ? 'جاري النشر...' : 'Pushing...')
+                                                    : (lang === 'ar' ? 'جاري الحفظ...' : 'Saving...'))
                                                 : card.status === 'PUBLISHED'
                                                     ? (lang === 'ar' ? 'نشر التغييرات' : 'Push Changes')
                                                     : (lang === 'ar' ? 'حفظ المسودة' : 'Save Draft')}
@@ -706,20 +759,32 @@ export const AdminRateCardEditorV2Page = () => {
                             </div>
                         )}
                         <div className="flex justify-end gap-2">
-                            <button type="button" onClick={() => setPushConfirm(null)} className="px-4 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-xs font-bold text-slate-700 dark:text-slate-200 cursor-pointer">
+                            <button
+                                type="button"
+                                disabled={saving || Boolean(restoringRevId)}
+                                onClick={() => setPushConfirm(null)}
+                                className="px-4 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-xs font-bold text-slate-700 dark:text-slate-200 disabled:opacity-50 cursor-pointer"
+                            >
                                 {lang === 'ar' ? 'إلغاء' : 'Cancel'}
                             </button>
                             <button
                                 type="button"
-                                disabled={saving}
+                                disabled={saving || Boolean(restoringRevId)}
                                 onClick={() =>
                                     pushConfirm.restoreRevisionId
                                         ? handleRestoreRevision(pushConfirm.restoreRevisionId, true)
                                         : handleSave(true)
                                 }
-                                className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold cursor-pointer"
+                                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
                             >
-                                {lang === 'ar' ? 'تأكيد ونشر فوراً' : 'Confirm & Push Live'}
+                                {(saving || Boolean(restoringRevId)) && (
+                                    <span className="loading loading-spinner loading-xs" aria-hidden="true" />
+                                )}
+                                <span>
+                                    {saving || Boolean(restoringRevId)
+                                        ? (lang === 'ar' ? 'جاري النشر...' : 'Pushing live...')
+                                        : (lang === 'ar' ? 'تأكيد ونشر فوراً' : 'Confirm & Push Live')}
+                                </span>
                             </button>
                         </div>
                     </div>
@@ -739,7 +804,14 @@ export const AdminRateCardEditorV2Page = () => {
                             </button>
                         </div>
                         <div className="max-h-72 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800">
-                            {revisions.length === 0 ? (
+                            {loadingRevisions ? (
+                                <div className="py-8 flex flex-col items-center justify-center gap-2">
+                                    <span className="loading loading-spinner loading-sm text-primary" aria-hidden="true" />
+                                    <span className="text-xs font-bold text-slate-500">
+                                        {lang === 'ar' ? 'جاري تحميل السجل...' : 'Loading revision history...'}
+                                    </span>
+                                </div>
+                            ) : revisions.length === 0 ? (
                                 <p className="py-6 text-center text-xs text-slate-500">No published revisions yet.</p>
                             ) : (
                                 revisions.map((rev) => (
@@ -754,10 +826,18 @@ export const AdminRateCardEditorV2Page = () => {
                                         </div>
                                         <button
                                             type="button"
+                                            disabled={Boolean(restoringRevId)}
                                             onClick={() => handleRestoreRevision(rev.id, false)}
-                                            className="px-3 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-primary/10 hover:text-primary text-xs font-bold cursor-pointer"
+                                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-primary/10 hover:text-primary text-xs font-bold disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
                                         >
-                                            {lang === 'ar' ? 'استعادة' : 'Restore'}
+                                            {restoringRevId === rev.id && (
+                                                <span className="loading loading-spinner loading-xs" aria-hidden="true" />
+                                            )}
+                                            <span>
+                                                {restoringRevId === rev.id
+                                                    ? (lang === 'ar' ? 'جاري الاستعادة...' : 'Restoring...')
+                                                    : (lang === 'ar' ? 'استعادة' : 'Restore')}
+                                            </span>
                                         </button>
                                     </div>
                                 ))

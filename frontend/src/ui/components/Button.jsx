@@ -1,6 +1,16 @@
 import React from 'react';
 
-const Button = ({ children, variant = 'primary', icon, fullWidth, className = '', ...props }) => {
+const Button = ({
+  children,
+  variant = 'primary',
+  icon,
+  fullWidth,
+  loading = false,
+  loadingText,
+  disabled = false,
+  className = '',
+  ...props
+}) => {
   const variantClass = variant === 'primary'
     ? 'btn-primary'
     : variant === 'secondary'
@@ -13,13 +23,21 @@ const Button = ({ children, variant = 'primary', icon, fullWidth, className = ''
             ? 'btn-square btn-ghost'
             : 'btn-neutral';
 
+  const isDisabled = Boolean(disabled || loading);
+
   return (
     <button
-      className={`btn ${variantClass} ${fullWidth ? 'w-full' : ''} font-bold text-xs gap-2 ${className}`}
+      disabled={isDisabled}
+      aria-busy={loading || undefined}
+      className={`btn ${variantClass} ${fullWidth ? 'w-full' : ''} font-bold text-xs gap-2 disabled:opacity-50 disabled:cursor-not-allowed ${className}`}
       {...props}
     >
-      {icon && <span className="btn-icon inline-flex items-center">{icon}</span>}
-      {children}
+      {loading ? (
+        <span className="loading loading-spinner loading-xs" aria-hidden="true" />
+      ) : (
+        icon && <span className="btn-icon inline-flex items-center">{icon}</span>
+      )}
+      {loading && loadingText ? loadingText : children}
     </button>
   );
 };

@@ -177,18 +177,42 @@ exports.requestOtp = async (req, res) => {
             return res.status(400).json({ success: false, error: 'Please enter a valid phone number' });
         }
 
-        // Look up registered user matching phone number
-        const users = await prisma.user.findMany({
-            where: {
-                phone: { not: null }
-            }
+        // Build normalized candidate phone formats to hit the indexed phone column
+        const rawTrimmed = String(rawPhone).trim();
+        const candidateSet = new Set([rawTrimmed, cleanDigits, `+${cleanDigits}`]);
+        if (cleanDigits.length === 8) {
+            candidateSet.add(`965${cleanDigits}`);
+            candidateSet.add(`+965${cleanDigits}`);
+        } else if (cleanDigits.startsWith('965') && cleanDigits.length === 11) {
+            const local8 = cleanDigits.slice(3);
+            candidateSet.add(local8);
+            candidateSet.add(`+${cleanDigits}`);
+        } else if (cleanDigits.startsWith('00')) {
+            const stripped = cleanDigits.slice(2);
+            candidateSet.add(stripped);
+            candidateSet.add(`+${stripped}`);
+        }
+
+        const phoneSelect = { id: true, name: true, email: true, phone: true };
+        let user = await prisma.user.findFirst({
+            where: { phone: { in: Array.from(candidateSet) } },
+            select: phoneSelect
         });
 
-        const user = users.find(u => {
-            if (!u.phone) return false;
-            const uDigits = String(u.phone).replace(/\D/g, '');
-            return uDigits === cleanDigits || cleanDigits.endsWith(uDigits) || uDigits.endsWith(cleanDigits);
-        });
+        // Narrow suffix fallback (e.g. formatting differences like spaces/dashes) without loading full table
+        if (!user && cleanDigits.length >= 7) {
+            const suffix = cleanDigits.slice(-8);
+            const candidates = await prisma.user.findMany({
+                where: { phone: { endsWith: suffix } },
+                select: phoneSelect,
+                take: 10
+            });
+            user = candidates.find(u => {
+                if (!u.phone) return false;
+                const uDigits = String(u.phone).replace(/\D/g, '');
+                return uDigits === cleanDigits || cleanDigits.endsWith(uDigits) || uDigits.endsWith(cleanDigits);
+            }) || null;
+        }
 
         if (!user) {
             logger.warn(`OTP request rejected: no registered account found for mobile ending ${cleanDigits.slice(-4)}`);
@@ -340,6 +364,23 @@ exports.verifyOtp = async (req, res) => {
     }
 };
 
+// Short-TTL in-memory cache for authenticated user context in protect middleware
+const AUTH_USER_CACHE_TTL_MS = 20 * 1000;
+const AUTH_USER_CACHE_MAX_SIZE = 2000;
+const authUserCache = new Map(); // userId -> { user, expiresAt }
+
+/**
+ * Invalidates cached auth user context (call on user/role/org updates).
+ * @param {string} [userId] - Omit to clear all entries.
+ */
+exports.invalidateAuthCache = (userId) => {
+    if (userId) {
+        authUserCache.delete(userId);
+    } else {
+        authUserCache.clear();
+    }
+};
+
 /**
  * Middleware: Protect routes and inject User Organization context
  */
@@ -362,32 +403,62 @@ exports.protect = async (req, res, next) => {
         // Verify token (Synchronous if callback is not passed)
         const decoded = jwt.verify(token, process.env.JWT_SECRET);
 
-        // Check if user still exists
-        const currentUser = await prisma.user.findUnique({
-            where: { id: decoded.id },
-            include: {
-                organization: {
-                    select: {
-                        id: true,
-                        name: true,
-                        type: true,
-                        allowedCarriers: true,
-                        markup: true
-                    }
-                },
-                accessScopes: {
-                    where: { active: true },
-                    select: {
-                        scopeType: true,
-                        organizationId: true,
-                        clientUserId: true,
-                        canCreateOnBehalf: true,
-                        canViewShipments: true,
-                        active: true
+        // Check short-TTL cache before querying DB
+        const now = Date.now();
+        const cached = authUserCache.get(decoded.id);
+        let currentUser = null;
+        if (cached && cached.expiresAt > now) {
+            currentUser = cached.user;
+        } else {
+            if (cached) authUserCache.delete(decoded.id);
+            currentUser = await prisma.user.findUnique({
+                where: { id: decoded.id },
+                select: {
+                    id: true,
+                    name: true,
+                    email: true,
+                    phone: true,
+                    role: true,
+                    active: true,
+                    organizationId: true,
+                    apiKeyLast4: true,
+                    markup: true,
+                    rateCardMarkup: true,
+                    carrierMarkup: true,
+                    optionalServiceMarkup: true,
+                    creditLimit: true,
+                    agentPolicy: true,
+                    carrierConfig: true,
+                    organization: {
+                        select: {
+                            id: true,
+                            name: true,
+                            type: true,
+                            allowedCarriers: true,
+                            markup: true
+                        }
+                    },
+                    accessScopes: {
+                        where: { active: true },
+                        select: {
+                            scopeType: true,
+                            organizationId: true,
+                            clientUserId: true,
+                            canCreateOnBehalf: true,
+                            canViewShipments: true,
+                            active: true
+                        }
                     }
                 }
+            });
+            if (currentUser && currentUser.active) {
+                if (authUserCache.size >= AUTH_USER_CACHE_MAX_SIZE) {
+                    const oldestKey = authUserCache.keys().next().value;
+                    if (oldestKey) authUserCache.delete(oldestKey);
+                }
+                authUserCache.set(decoded.id, { user: currentUser, expiresAt: now + AUTH_USER_CACHE_TTL_MS });
             }
-        });
+        }
         
         if (!currentUser) {
             if (req.authViaCookie) clearAuthCookie(res);

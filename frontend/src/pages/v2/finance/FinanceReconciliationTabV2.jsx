@@ -34,6 +34,7 @@ export const FinanceReconciliationTabV2 = ({
             .filter((r) => r.trackingNumber);
 
     const handleDryRun = async () => {
+        if (reconciling) return;
         const records = parseCsvRows(rawCsv);
         if (records.length === 0) {
             enqueueSnackbar(
@@ -81,6 +82,7 @@ export const FinanceReconciliationTabV2 = ({
         : [];
 
     const handlePostAdjustments = async () => {
+        if (posting) return;
         const adjustments = rows
             .filter((r) => r.shipmentId && selectedIds[r.shipmentId])
             .map((r) => ({
@@ -162,20 +164,34 @@ export const FinanceReconciliationTabV2 = ({
                 <div className="flex flex-wrap items-center justify-end gap-2">
                     <button
                         type="button"
-                        disabled={reconciling}
+                        disabled={reconciling || posting}
                         onClick={handleDryRun}
-                        className="px-4 py-2 rounded-xl bg-primary hover:bg-primary/90 text-white font-bold cursor-pointer disabled:opacity-50"
+                        className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-primary hover:bg-primary/90 text-white font-bold cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                     >
-                        {reconciling ? '...' : (isRTL ? 'فحص ومقارنة الفاتورة' : 'Analyze & Compare')}
+                        {reconciling ? (
+                            <>
+                                <span className="loading loading-spinner loading-xs" aria-hidden="true" />
+                                <span>{isRTL ? 'جاري تحليل الفاتورة...' : 'Analyzing invoice...'}</span>
+                            </>
+                        ) : (
+                            <span>{isRTL ? 'فحص ومقارنة الفاتورة' : 'Analyze & Compare'}</span>
+                        )}
                     </button>
                     {canManagePayments && rows.length > 0 && (
                         <button
                             type="button"
-                            disabled={posting}
+                            disabled={posting || reconciling}
                             onClick={handlePostAdjustments}
-                            className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold cursor-pointer disabled:opacity-50"
+                            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                         >
-                            {posting ? '...' : (isRTL ? 'اعتماد وترحيل التسويات' : 'Post Selected Adjustments')}
+                            {posting ? (
+                                <>
+                                    <span className="loading loading-spinner loading-xs" aria-hidden="true" />
+                                    <span>{isRTL ? 'جاري ترحيل التسويات...' : 'Posting adjustments...'}</span>
+                                </>
+                            ) : (
+                                <span>{isRTL ? 'اعتماد وترحيل التسويات' : 'Post Selected Adjustments'}</span>
+                            )}
                         </button>
                     )}
                 </div>

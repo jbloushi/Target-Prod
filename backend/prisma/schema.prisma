@@ -270,6 +270,12 @@ model Shipment {
   @@index([organizationId, paid, createdAt], map: "Shipment_org_paid_created_idx")
   @@index([assignedDriverId, status, createdAt], map: "Shipment_driver_status_created_idx")
   @@index([carrierCode, serviceCode], map: "Shipment_carrier_service_idx")
+  @@index([status, updatedAt], map: "Shipment_status_updated_idx")
+  @@index([dhlTrackingNumber], map: "Shipment_dhlTrackingNumber_idx")
+  @@index([carrierShipmentId], map: "Shipment_carrierShipmentId_idx")
+  @@index([costStatus], map: "Shipment_costStatus_idx")
+  @@index([codStatus], map: "Shipment_codStatus_idx")
+  @@index([assignedStaffId], map: "Shipment_assignedStaffId_idx")
   @@index([createdAt], map: "Shipment_createdAt_idx")
   @@index([updatedAt], map: "Shipment_updatedAt_idx")
 }
@@ -913,6 +919,7 @@ model BillLine {
 
   @@index([billId], map: "BillLine_bill_idx")
   @@index([shipmentId], map: "BillLine_shipment_idx")
+  @@index([trackingNumber], map: "BillLine_trackingNumber_idx")
 }
 
 model BillPayment {

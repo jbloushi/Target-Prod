@@ -28,7 +28,7 @@ backend/src/adapters/
   CarrierAdapter.js          — Base class / interface contract
   DgrAdapter.js              — DHL Express Account 1 (DGR) — ACTIVE
   LogesTechsAdapter.js       — OTE/LogesTechs — ACTIVE
-  AramexAdapter.js           — Aramex — MOCK ONLY, not production-ready
+  AramexAdapter.js           — Aramex ShippingAPI.V2 — ACTIVE (UAT/Live with DGR & add-ons)
   FedexAdapter.js            — FedEx — PLACEHOLDER, all methods throw "Not Implemented"
   DhlxAdapter.js             — DHL Express Account 2 (DHLX) — PENDING (copy of DgrAdapter with DHLX_ env vars)
 
@@ -99,11 +99,11 @@ CarrierFactory.getAdapter('UPS')         → throws "not yet implemented"
 | `DGR` | DHL Express (Account 1) | Yes | Existing account, code stays as DGR |
 | `DHLX` | DHL Express (Account 2) | **Pending** | New account — adapter not yet built |
 | `OTE` | OTE | Yes | |
-| `ARAMEX` | Aramex | Yes — **but is a mock** | Do not assign to real users |
+| `ARAMEX` | Aramex | Yes | ShippingAPI.V2 (`PPX`, `EPX`, `PDX`, `OND`) with DGR & optional services |
 | `FEDEX` | FedEx | **No** — disabled | Placeholder only |
 | `UPS` | UPS | **No** — not implemented | |
 
-> **Important:** `ARAMEX` shows as active in the factory but the adapter is a development mock with simulated delays and fake responses. FedEx is explicitly `active: false` and all adapter methods throw. Neither should be assigned to real users.
+> **Note:** FedEx is explicitly `active: false` and all adapter methods throw. It should not be assigned to real users.
 
 ---
 
@@ -309,9 +309,38 @@ Returns `[]` — OTE does not expose a rate quote API. Pricing is pre-negotiated
 ## Aramex Adapter
 
 **File:** `backend/src/adapters/AramexAdapter.js`  
-**Status:** Development mock — NOT production-ready
+**Carrier code:** `ARAMEX` (also accepts `ARM` as alias)  
+**Default service code:** `PPX` (`OND` for domestic, `PDX` for documents)  
+**Status:** Implemented via Aramex ShippingAPI.V2 (with dev/UAT fallback when credentials are absent)
 
-Contains `console.log()` statements, artificial `setTimeout` delays, and hardcoded fake responses. Should not be assigned to real users. Exists as a placeholder for when the real Aramex integration is built.
+### Environment Variables
+
+```
+ARAMEX_USERNAME / ARAMEX_TEST_USERNAME
+ARAMEX_PASSWORD / ARAMEX_TEST_PASSWORD
+ARAMEX_ACCOUNT_NUMBER / ARAMEX_TEST_ACCOUNT_NUMBER
+ARAMEX_ACCOUNT_PIN / ARAMEX_TEST_ACCOUNT_PIN
+ARAMEX_ACCOUNT_ENTITY / ARAMEX_TEST_ACCOUNT_ENTITY           — Default: KWI
+ARAMEX_ACCOUNT_COUNTRY_CODE / ARAMEX_TEST_ACCOUNT_COUNTRY_CODE — Default: KW
+ARAMEX_API_URL / ARAMEX_TEST_API_URL                         — Live: https://ws.aramex.net/ShippingAPI.V2 | UAT: https://ws.uat.aramex.net/ShippingAPI.V2
+```
+
+### API Endpoints
+
+| Method | Endpoint | Purpose |
+|---|---|---|
+| `POST` | `{BASE_URL}/RateCalculator/Service_1_0.svc/json/CalculateRate` | Get rate quotes |
+| `POST` | `{BASE_URL}/Shipping/Service_1_0.svc/json/CreateShipments` | Create/book shipment & AWB |
+| `POST` | `{BASE_URL}/Shipping/Service_1_0.svc/json/PrintLabel` | Retrieve AWB PDF label |
+| `POST` | `{BASE_URL}/Tracking/Service_1_0.svc/json/TrackShipments` | Track shipment events |
+
+### Dangerous Goods (DGR) & Additional Services
+
+`AramexAdapter` maps platform optional service codes and Dangerous Goods declarations to Aramex `Details.Services` / `ShipmentDetails.Services` and returns a standardized `optionalServices` catalog matching the V2 Shipment Wizard (`SIG` 1.500 KWD, `DDP` 5.000 KWD, `PRM` 3.000 KWD, `SA` 2.500 KWD, `AA` 4.500 KWD, `DGR` 8.500 KWD):
+
+- When `dangerousGoods.contains` is `true`, `DGR` is automatically appended to `Services` and `DescriptionOfGoods` is prefixed with `[DGR UN<code> <class> <properShippingName>]`.
+- `COD` / `CODS` sets `CashOnDeliveryAmount`, and `II` / `INS` / `INSR` sets `InsuranceAmount` when `insuredValue > 0`.
+- All API calls are logged to `CarrierLog` with `Password` and `AccountPin` redacted.
 
 ---
 

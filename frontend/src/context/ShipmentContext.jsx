@@ -1,4 +1,4 @@
-import React, { createContext, useState, useContext, useCallback } from 'react';
+import React, { createContext, useState, useContext, useCallback, useMemo } from 'react';
 import { shipmentService } from '../services/api';
 
 const ShipmentContext = createContext();
@@ -7,13 +7,15 @@ export const ShipmentProvider = ({ children }) => {
   const [trackingNumber, setTrackingNumber] = useState('');
   const [shipment, setShipment] = useState(null);
   const [shipments, setShipments] = useState([]);
-  const [loading, setLoading] = useState(false);
+  const [fetching, setFetching] = useState(false);
+  const [mutating, setMutating] = useState(false);
+  const loading = fetching || mutating;
   const [error, setError] = useState(null);
   const [routeDistance, setRouteDistance] = useState(null);
 
   const trackShipment = useCallback(async (number) => {
     try {
-      setLoading(true);
+      setFetching(true);
       setError(null);
       const data = await shipmentService.getShipment(number);
       setShipment(data);
@@ -22,13 +24,13 @@ export const ShipmentProvider = ({ children }) => {
       setError(err.message);
       setShipment(null);
     } finally {
-      setLoading(false);
+      setFetching(false);
     }
   }, []);
 
   const getShipment = useCallback(async (number) => {
     try {
-      setLoading(true);
+      setFetching(true);
       setError(null);
       const response = await shipmentService.getShipment(number);
 
@@ -53,13 +55,13 @@ export const ShipmentProvider = ({ children }) => {
       setShipment(null);
       throw err;
     } finally {
-      setLoading(false);
+      setFetching(false);
     }
   }, []);
 
   const updateShipmentLocation = useCallback(async (number, locationData) => {
     try {
-      setLoading(true);
+      setMutating(true);
       setError(null);
       const response = await shipmentService.updateLocation(number, locationData);
       return response;
@@ -67,13 +69,13 @@ export const ShipmentProvider = ({ children }) => {
       setError(err.message || 'Failed to update location');
       throw err;
     } finally {
-      setLoading(false);
+      setMutating(false);
     }
   }, []);
 
   const updateShipmentStatus = useCallback(async (number, statusData) => {
     try {
-      setLoading(true);
+      setMutating(true);
       setError(null);
       const response = await shipmentService.updateStatus(number, statusData);
       setShipment(response.data || response); // Update local state with new data
@@ -82,13 +84,13 @@ export const ShipmentProvider = ({ children }) => {
       setError(err.message || 'Failed to update status');
       throw err;
     } finally {
-      setLoading(false);
+      setMutating(false);
     }
   }, []);
 
   const getRouteDistance = useCallback(async (number) => {
     try {
-      setLoading(true);
+      setFetching(true);
       setError(null);
       const response = await shipmentService.getRouteDistance(number);
 
@@ -108,13 +110,13 @@ export const ShipmentProvider = ({ children }) => {
       setError(err.message || 'Failed to fetch route distance');
       throw err;
     } finally {
-      setLoading(false);
+      setFetching(false);
     }
   }, []);
 
   const updateLocationManually = useCallback(async (number, locationData) => {
     try {
-      setLoading(true);
+      setMutating(true);
       setError(null);
       const response = await shipmentService.updateLocationManually(number, locationData);
 
@@ -130,14 +132,14 @@ export const ShipmentProvider = ({ children }) => {
       setError(err.message || 'Failed to update location manually');
       throw err;
     } finally {
-      setLoading(false);
+      setMutating(false);
     }
   }, []);
 
   // Add a checkpoint to a shipment
   const addCheckpoint = useCallback(async (number, checkpointData) => {
     try {
-      setLoading(true);
+      setMutating(true);
       setError(null);
       const response = await shipmentService.addCheckpoint(number, checkpointData);
 
@@ -153,14 +155,14 @@ export const ShipmentProvider = ({ children }) => {
       setError(err.message || 'Failed to add checkpoint');
       throw err;
     } finally {
-      setLoading(false);
+      setMutating(false);
     }
   }, []);
 
   // Update a checkpoint
   const updateCheckpoint = useCallback(async (number, checkpointId, checkpointData) => {
     try {
-      setLoading(true);
+      setMutating(true);
       setError(null);
       const response = await shipmentService.updateCheckpoint(number, checkpointId, checkpointData);
 
@@ -176,14 +178,14 @@ export const ShipmentProvider = ({ children }) => {
       setError(err.message || 'Failed to update checkpoint');
       throw err;
     } finally {
-      setLoading(false);
+      setMutating(false);
     }
   }, []);
 
   // Delete a checkpoint
   const deleteCheckpoint = useCallback(async (number, checkpointId) => {
     try {
-      setLoading(true);
+      setMutating(true);
       setError(null);
       const response = await shipmentService.deleteCheckpoint(number, checkpointId);
 
@@ -199,14 +201,14 @@ export const ShipmentProvider = ({ children }) => {
       setError(err.message || 'Failed to delete checkpoint');
       throw err;
     } finally {
-      setLoading(false);
+      setMutating(false);
     }
   }, []);
 
   // Update public tracking settings
   const updatePublicSettings = useCallback(async (number, settings) => {
     try {
-      setLoading(true);
+      setMutating(true);
       setError(null);
       const response = await shipmentService.updatePublicSettings(number, settings);
 
@@ -221,14 +223,14 @@ export const ShipmentProvider = ({ children }) => {
       setError(err.message || 'Failed to update public settings');
       throw err;
     } finally {
-      setLoading(false);
+      setMutating(false);
     }
   }, []);
 
   // Delete shipment
   const deleteShipment = useCallback(async (number) => {
     try {
-      setLoading(true);
+      setMutating(true);
       setError(null);
       const response = await shipmentService.deleteShipment(number);
       return response;
@@ -236,14 +238,14 @@ export const ShipmentProvider = ({ children }) => {
       setError(err.message || 'Failed to delete shipment');
       throw err;
     } finally {
-      setLoading(false);
+      setMutating(false);
     }
   }, []);
 
   // Update shipment details (General)
   const updateShipmentDetails = useCallback(async (number, updates) => {
     try {
-      setLoading(true);
+      setMutating(true);
       setError(null);
       const response = await shipmentService.updateShipmentDetails(number, updates);
 
@@ -259,13 +261,13 @@ export const ShipmentProvider = ({ children }) => {
       setError(err.message || 'Failed to update shipment details');
       throw err;
     } finally {
-      setLoading(false);
+      setMutating(false);
     }
   }, []);
 
   const createShipment = useCallback(async (shipmentData) => {
     try {
-      setLoading(true);
+      setMutating(true);
       setError(null);
       const response = await shipmentService.createShipment(shipmentData);
 
@@ -294,7 +296,7 @@ export const ShipmentProvider = ({ children }) => {
       setError(err.message || 'Failed to create shipment');
       throw err;
     } finally {
-      setLoading(false);
+      setMutating(false);
     }
   }, []);
 
@@ -307,7 +309,7 @@ export const ShipmentProvider = ({ children }) => {
 
   const fetchAllShipments = useCallback(async (filters = {}) => {
     try {
-      setLoading(true);
+      setFetching(true);
       setError(null);
       const response = await shipmentService.getAllShipments(filters);
       // Handle different response formats
@@ -328,36 +330,63 @@ export const ShipmentProvider = ({ children }) => {
       setShipments([]);
       return [];
     } finally {
-      setLoading(false);
+      setFetching(false);
     }
   }, []);
 
-  return (
-    <ShipmentContext.Provider value={{
-      trackingNumber,
-      setTrackingNumber,
-      shipment,
-      shipments,
-      loading,
-      error,
-      routeDistance,
-      trackShipment,
-      getShipment,
-      fetchAllShipments,
-      updateShipmentLocation,
-      updateShipmentStatus,
-      getRouteDistance,
-      updateLocationManually,
-      addCheckpoint,
-      updateCheckpoint,
-      deleteCheckpoint,
+  const value = useMemo(() => ({
+    trackingNumber,
+    setTrackingNumber,
+    shipment,
+    shipments,
+    loading,
+    fetching,
+    mutating,
+    error,
+    routeDistance,
+    trackShipment,
+    getShipment,
+    fetchAllShipments,
+    updateShipmentLocation,
+    updateShipmentStatus,
+    getRouteDistance,
+    updateLocationManually,
+    addCheckpoint,
+    updateCheckpoint,
+    deleteCheckpoint,
+    updatePublicSettings,
+    deleteShipment,
+    updateShipmentDetails,
+    createShipment,
+    clearShipment
+  }), [
+    trackingNumber,
+    shipment,
+    shipments,
+    loading,
+    fetching,
+    mutating,
+    error,
+    routeDistance,
+    trackShipment,
+    getShipment,
+    fetchAllShipments,
+    updateShipmentLocation,
+    updateShipmentStatus,
+    getRouteDistance,
+    updateLocationManually,
+    addCheckpoint,
+    updateCheckpoint,
+    deleteCheckpoint,
+    updatePublicSettings,
+    deleteShipment,
+    updateShipmentDetails,
+    createShipment,
+    clearShipment
+  ]);
 
-      updatePublicSettings,
-      deleteShipment,
-      updateShipmentDetails,
-      createShipment,
-      clearShipment
-    }}>
+  return (
+    <ShipmentContext.Provider value={value}>
       {children}
     </ShipmentContext.Provider>
   );

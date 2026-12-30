@@ -1,5 +1,6 @@
-import React from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { format } from 'date-fns';
+import { useSnackbar } from 'notistack';
 
 const ExportButton = ({
     data,
@@ -9,6 +10,23 @@ const ExportButton = ({
     className = '',
     size = 'sm'
 }) => {
+    const snackbar = useSnackbar();
+    const enqueueSnackbar = snackbar?.enqueueSnackbar;
+    const [feedbackState, setFeedbackState] = useState(null); // 'empty' | 'done' | null
+    const timerRef = useRef(null);
+
+    useEffect(() => {
+        return () => {
+            if (timerRef.current) clearTimeout(timerRef.current);
+        };
+    }, []);
+
+    const showFeedback = (next) => {
+        setFeedbackState(next);
+        if (timerRef.current) clearTimeout(timerRef.current);
+        timerRef.current = setTimeout(() => setFeedbackState(null), 2200);
+    };
+
     const flattenValue = (value) => {
         if (value === null || value === undefined) return '';
         if (value instanceof Date) return value.toISOString();
@@ -24,9 +42,13 @@ const ExportButton = ({
         return text;
     };
 
+    const hasData = Array.isArray(data) && data.length > 0;
+
     const handleExport = () => {
-        if (!data || data.length === 0) {
+        if (!hasData) {
             console.warn('No data to export');
+            showFeedback('empty');
+            enqueueSnackbar?.('No data available to export', { variant: 'warning' });
             return;
         }
 
@@ -51,6 +73,8 @@ const ExportButton = ({
         document.body.removeChild(link);
 
         URL.revokeObjectURL(url);
+        showFeedback('done');
+        enqueueSnackbar?.(`Exported ${data.length} row(s) to CSV`, { variant: 'success' });
     };
 
     const variantClass = variant === 'primary' 
@@ -64,11 +88,23 @@ const ExportButton = ({
     return (
         <button
             type="button"
-            className={`btn ${sizeClass} ${variantClass} gap-1.5 font-bold shadow-xs ${className}`}
+            aria-disabled={!hasData}
+            title={!hasData ? 'No data available to export' : `Export ${data.length} row(s) to CSV`}
+            className={`btn ${sizeClass} ${variantClass} gap-1.5 font-bold shadow-xs ${
+                !hasData ? 'opacity-50 cursor-not-allowed' : ''
+            } ${className}`}
             onClick={handleExport}
         >
-            <span className="material-symbols-outlined text-sm">download</span>
-            Export CSV
+            <span className="material-symbols-outlined text-sm" aria-hidden="true">
+                {feedbackState === 'done' ? 'check_circle' : feedbackState === 'empty' ? 'info' : 'download'}
+            </span>
+            <span>
+                {feedbackState === 'done'
+                    ? 'Exported CSV'
+                    : feedbackState === 'empty'
+                        ? 'No Data to Export'
+                        : 'Export CSV'}
+            </span>
         </button>
     );
 };

@@ -133,7 +133,19 @@ class ShipmentDraftService {
         // 3. Rate Shopping & Pricing Snapshot
         const serviceCode = isInternalShipment ? null : (cleanData.serviceCode || defaultServiceCodeForCarrier(carrierCode));
         logger.debug(`ShipmentDraftService: Creating draft for user ${targetUserId}, service ${serviceCode}`);
-        const selectedOptionalCodes = new Set((cleanData.optionalServiceCodes || []).map(code => String(code).toUpperCase()));
+        const rawOptionalCodes = carrierCode === 'ARAMEX'
+            ? (cleanData.optionalServiceCodes || cleanData.valueAddedServices || cleanData.origin?.optionalServiceCodes || [])
+            : (cleanData.optionalServiceCodes || []);
+        const normalizedOptionalCodes = Array.isArray(rawOptionalCodes)
+            ? rawOptionalCodes.map(code => String(code).trim().toUpperCase()).filter(Boolean)
+            : [];
+        if (carrierCode === 'ARAMEX' && cleanData.dangerousGoods?.contains && !normalizedOptionalCodes.includes('DGR')) {
+            normalizedOptionalCodes.push('DGR');
+        }
+        if (carrierCode === 'ARAMEX') {
+            cleanData.optionalServiceCodes = normalizedOptionalCodes;
+        }
+        const selectedOptionalCodes = new Set(normalizedOptionalCodes);
         if (selectedOptionalCodes.has('II') && Number(cleanData.insuredValue || 0) <= 0) {
             throw new Error('Insurance service (II) requires insuredValue > 0.');
         }
@@ -268,6 +280,7 @@ class ShipmentDraftService {
                     gstPaid: cleanData.gstPaid || false,
                     palletCount: cleanData.palletCount || 0,
                     packageMarks: cleanData.packageMarks || '',
+                    ...(carrierCode === 'ARAMEX' ? { optionalServiceCodes: normalizedOptionalCodes } : {}),
                     dangerousGoods: cleanData.dangerousGoods ? {
                         ...cleanData.dangerousGoods,
                         contains: Boolean(cleanData.dangerousGoods.contains && (cleanData.dangerousGoods.code || cleanData.dangerousGoods.unCode))
@@ -367,14 +380,17 @@ class ShipmentDraftService {
                         weight: data.weight,
                         packages: data.packages
                     });
+                    const aramexOptionalServices = carrierCode === 'ARAMEX'
+                        ? CarrierFactory.getAdapter('ARAMEX').getOptionalServicesCatalog(rateCardResult.currency || 'KWD')
+                        : [];
                     quote = {
                         serviceName: (carrierCode === 'DGR' || carrierCode === 'DGR2') ? 'Express Worldwide' : 'Express Service',
-                        serviceCode: serviceCode || 'P',
+                        serviceCode: serviceCode || (carrierCode === 'ARAMEX' ? 'PPX' : 'P'),
                         carrierCode,
                         totalPrice: rateCardResult.totalPrice,
                         currency: rateCardResult.currency || 'KWD',
                         deliveryDate: new Date(Date.now() + 3 * 24 * 60 * 60 * 1000).toISOString(),
-                        optionalServices: []
+                        optionalServices: aramexOptionalServices
                     };
                 }
             } catch (err) {
@@ -422,11 +438,17 @@ class ShipmentDraftService {
 
         const resolvedPolicy = PricingService.resolveCarrierPricingPolicy(user, carrierCode, quote.currency || data.currency || 'KWD');
         const quoteCurrency = resolvedPolicy.currency || quote.currency || 'KWD';
+        const rawOptionalInput = carrierCode === 'ARAMEX'
+            ? (data.optionalServiceCodes || data.valueAddedServices || data.origin?.optionalServiceCodes || [])
+            : (data.optionalServiceCodes || []);
         const selectedOptionalCodes = new Set(
-            (data.optionalServiceCodes || [])
-                .map(code => String(code))
+            (Array.isArray(rawOptionalInput) ? rawOptionalInput : [])
+                .map(code => String(code).trim().toUpperCase())
                 .filter(Boolean)
         );
+        if (carrierCode === 'ARAMEX' && data.dangerousGoods?.contains) {
+            selectedOptionalCodes.add('DGR');
+        }
 
         const optionalServices = (quote.optionalServices || [])
             .filter(service => selectedOptionalCodes.has(service.serviceCode))

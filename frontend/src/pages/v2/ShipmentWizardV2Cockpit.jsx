@@ -3,7 +3,7 @@ import { useNavigate, useParams, Link } from 'react-router-dom';
 import { useSnackbar } from 'notistack';
 import { useAuth } from '../../context/AuthContext';
 import { useLanguage } from '../../context/LanguageContext';
-import { shipmentService, userService, organizationService } from '../../services/api';
+import api, { shipmentService, userService, organizationService } from '../../services/api';
 import { CAPABILITIES, hasCapability, isPlatformRole, isUserRateSuppressed } from '../../utils/capabilities';
 import {
     canViewCarrier,
@@ -128,6 +128,8 @@ export const ShipmentWizardV2Cockpit = () => {
     const [step, setStep] = useState(1);
     const [maxUnlockedStep, setMaxUnlockedStep] = useState(1);
     const [submitting, setSubmitting] = useState(false);
+    const [savingDraft, setSavingDraft] = useState(false);
+    const [bookingStage, setBookingStage] = useState(null); // 'validating' | 'booking' | 'label' | null
     const [errors, setErrors] = useState({});
     const [apiError, setApiError] = useState(null);
     const [loadingExisting, setLoadingExisting] = useState(Boolean(trackingNumber));
@@ -515,11 +517,30 @@ export const ShipmentWizardV2Cockpit = () => {
         }
     }, [weightMetrics.totalDeclaredValue, sender.country]);
 
-    // Live Quote Fetching using TRUE Chargeable Weight
+    // Avoid re-quoting non-Aramex carriers when Aramex-only fields change
+    const isAramexCarrierSelected = String(service.carrierCode || '').toUpperCase() === 'ARAMEX';
+    const aramexQuoteDepsKey = isAramexCarrierSelected
+        ? JSON.stringify({
+              shipmentType: pkg.shipmentType === 'documents' ? 'documents' : 'package',
+              optionalServiceCodes: (service.selectedAddons || []).map((a) => a.serviceCode),
+              dangerousGoods: pkg.dangerousGoods
+                  ? {
+                        unCode: (pkg.unCode || '').trim(),
+                        dgClass: pkg.dgClass || 'Class 3',
+                        properShippingName: pkg.properShippingName || 'Dangerous Goods',
+                        packingGroup: pkg.packingGroup || 'PG II'
+                    }
+                  : null
+          })
+        : '';
+
+    // Live Quote Fetching using TRUE Chargeable Weight + AbortController cancellation
     useEffect(() => {
         let isCancelled = false;
         if (isRateSuppressed) return undefined;
         if (!receiver.countryCode && !receiver.country) return undefined;
+
+        const abortController = new AbortController();
 
         const timer = setTimeout(async () => {
             try {
@@ -535,13 +556,35 @@ export const ShipmentWizardV2Cockpit = () => {
                     }
                 }));
 
-                const quoteRes = await shipmentService.getQuotes({
+                const aramexOpts = isAramexCarrierSelected && aramexQuoteDepsKey
+                    ? JSON.parse(aramexQuoteDepsKey)
+                    : null;
+                const cleanUn = aramexOpts?.dangerousGoods?.unCode || '';
+                const quotePayload = {
                     userId: selectedClientId || undefined,
                     carrierCode: service.carrierCode || 'DGR',
                     serviceCode: service.serviceCode || 'P',
                     currency: service.currency || 'KWD',
                     weight: weightMetrics.chargeableWeight,
                     packages: packagesPayload,
+                    ...(isAramexCarrierSelected && aramexOpts
+                        ? {
+                              shipmentType: aramexOpts.shipmentType,
+                              optionalServiceCodes: aramexOpts.optionalServiceCodes,
+                              ...(aramexOpts.dangerousGoods
+                                  ? {
+                                        dangerousGoods: {
+                                            contains: true,
+                                            code: cleanUn.replace(/^UN|^ID/i, '').trim(),
+                                            unCode: cleanUn,
+                                            class: aramexOpts.dangerousGoods.dgClass,
+                                            properShippingName: aramexOpts.dangerousGoods.properShippingName,
+                                            packingGroup: aramexOpts.dangerousGoods.packingGroup
+                                        }
+                                    }
+                                  : {})
+                          }
+                        : {}),
                     isTest: sandboxSafeMode,
                     environment: sandboxSafeMode ? 'test' : 'production',
                     sender: {
@@ -555,9 +598,13 @@ export const ShipmentWizardV2Cockpit = () => {
                         country: receiver.country || 'United Arab Emirates',
                         postalCode: receiver.zip || '00000'
                     }
-                });
+                };
 
-                if (isCancelled) return;
+                const quoteRes = typeof api?.post === 'function'
+                    ? (await api.post('shipments/quote', quotePayload, { signal: abortController.signal })).data
+                    : await shipmentService.getQuotes(quotePayload);
+
+                if (isCancelled || abortController.signal.aborted) return;
                 const list = Array.isArray(quoteRes?.data)
                     ? quoteRes.data
                     : Array.isArray(quoteRes)
@@ -565,19 +612,30 @@ export const ShipmentWizardV2Cockpit = () => {
                     : [];
                 setQuoteRates(list);
             } catch (err) {
-                if (!isCancelled) {
-                    setQuoteFetchError(err?.message || null);
+                if (
+                    isCancelled ||
+                    abortController.signal.aborted ||
+                    err?.code === 'ERR_CANCELED' ||
+                    err?.name === 'CanceledError' ||
+                    err?.name === 'AbortError'
+                ) {
+                    return;
                 }
+                setQuoteFetchError(err?.message || null);
             } finally {
-                if (!isCancelled) setLoadingQuotes(false);
+                if (!isCancelled && !abortController.signal.aborted) {
+                    setLoadingQuotes(false);
+                }
             }
         }, 280);
 
         return () => {
             isCancelled = true;
             clearTimeout(timer);
+            abortController.abort();
         };
     }, [
+        isRateSuppressed,
         selectedClientId,
         service.carrierCode,
         service.serviceCode,
@@ -591,6 +649,8 @@ export const ShipmentWizardV2Cockpit = () => {
         receiver.zip,
         weightMetrics.chargeableWeight,
         pkg.packagesList,
+        isAramexCarrierSelected,
+        aramexQuoteDepsKey,
         sandboxSafeMode
     ]);
 
@@ -645,16 +705,30 @@ export const ShipmentWizardV2Cockpit = () => {
 
     const carrierRateMatrix = useMemo(() => {
         const chgWt = Math.max(0.5, weightMetrics.chargeableWeight || 1);
-        const addonsTotal = (service.selectedAddons || []).reduce(
-            (sum, a) => sum + (Number(a.rate) || 0),
-            0
-        );
-        const dgrFee = pkg.dangerousGoods ? 8.5 : 0;
 
         return effectiveCarrierCatalog.map((c) => {
             const matchedLive = quoteRates.find(
                 (q) => String(q.carrierCode || '').toUpperCase() === c.code
             );
+            const isAramexRow = c.code === 'ARAMEX';
+            const liveOptionalByCode = isAramexRow
+                ? new Map(
+                      (Array.isArray(matchedLive?.optionalServices) ? matchedLive.optionalServices : [])
+                          .map((s) => [String(s.serviceCode || '').toUpperCase(), Number(s.totalPrice ?? s.price ?? 0)])
+                  )
+                : new Map();
+            const addonsTotal = (service.selectedAddons || []).reduce((sum, a) => {
+                if (isAramexRow) {
+                    const code = String(a.serviceCode || '').toUpperCase();
+                    const liveFee = liveOptionalByCode.has(code) ? liveOptionalByCode.get(code) : null;
+                    if (liveFee !== null && Number.isFinite(liveFee)) return sum + liveFee;
+                }
+                return sum + (Number(a.rate) || 0);
+            }, 0);
+            const liveDgrFee = isAramexRow && liveOptionalByCode.has('DGR') ? liveOptionalByCode.get('DGR') : null;
+            const dgrFee = pkg.dangerousGoods
+                ? (liveDgrFee !== null && Number.isFinite(liveDgrFee) ? liveDgrFee : 8.5)
+                : 0;
             const liveTotal = Number(
                 matchedLive?.totalPrice ?? matchedLive?.estimatedShipmentCost ?? 0
             );
@@ -1186,6 +1260,7 @@ export const ShipmentWizardV2Cockpit = () => {
 
     // Final Booking / Draft Submission (Sandbox-Safe)
     const handleSubmitConsignment = async (isDraft = false) => {
+        if (submitting || savingDraft) return;
         if (!isDraft) {
             const validation = validateAllCockpitSteps(
                 { sender, receiver, pkg, customs, service, agreedToPolicy },
@@ -1211,8 +1286,14 @@ export const ShipmentWizardV2Cockpit = () => {
             }
         }
 
+        let stageTimer = null;
         try {
-            setSubmitting(true);
+            if (isDraft) {
+                setSavingDraft(true);
+            } else {
+                setSubmitting(true);
+                setBookingStage('validating');
+            }
             setApiError(null);
 
             const safeSenderPhone = sandboxSafeMode
@@ -1330,6 +1411,9 @@ export const ShipmentWizardV2Cockpit = () => {
                     contentId: isDgActive ? pkg.dgContentId || '910' : '',
                     customDescription: isDgActive ? pkg.dgMarks || pkg.properShippingName || '' : ''
                 },
+                ...(String(service.carrierCode || '').toUpperCase() === 'ARAMEX'
+                    ? { optionalServiceCodes: (service.selectedAddons || []).map((a) => a.serviceCode) }
+                    : {}),
                 valueAddedServices: (service.selectedAddons || []).map((a) => a.serviceCode),
                 hsCodeType: 'both',
                 hsCode: customs.hsCode || '8517.12.00',
@@ -1350,11 +1434,23 @@ export const ShipmentWizardV2Cockpit = () => {
                 ...(isDraft ? { status: 'draft', isDraft: true } : {})
             };
 
+            if (!isDraft) {
+                setBookingStage('booking');
+                stageTimer = setTimeout(() => {
+                    setBookingStage('label');
+                }, 2200);
+            }
+
             let res;
             if (mode === 'edit' && trackingNumber) {
                 res = await shipmentService.updateShipmentDetails(trackingNumber, payload);
             } else {
                 res = await shipmentService.createShipment(payload);
+            }
+
+            if (stageTimer) clearTimeout(stageTimer);
+            if (!isDraft) {
+                setBookingStage('label');
             }
 
             const createdObj = res?.data || res?.shipment || res || {};
@@ -1496,7 +1592,10 @@ export const ShipmentWizardV2Cockpit = () => {
                 }
             }
         } finally {
+            if (stageTimer) clearTimeout(stageTimer);
+            setBookingStage(null);
             setSubmitting(false);
+            setSavingDraft(false);
         }
     };
 
@@ -3318,11 +3417,23 @@ export const ShipmentWizardV2Cockpit = () => {
                                                                 : `Rated for ${weightMetrics.chargeableWeight.toFixed(2)} kg chargeable weight (${sender.countryCode} → ${receiver.countryCode})`}
                                                         </p>
                                                     </div>
-                                                    {quoteFetchError && (
-                                                        <span className="text-[11px] font-semibold text-amber-700 dark:text-amber-300">
-                                                            {isRTL ? 'تعرفة قياسية (Sandbox)' : 'Sandbox Contract Tariff'}
-                                                        </span>
-                                                    )}
+                                                    <div className="flex items-center gap-2">
+                                                        {loadingQuotes && (
+                                                            <span
+                                                                role="status"
+                                                                aria-live="polite"
+                                                                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-primary/10 dark:bg-sky-500/20 text-primary dark:text-sky-300 text-[11px] font-extrabold"
+                                                            >
+                                                                <span className="loading loading-spinner loading-xs" aria-hidden="true" />
+                                                                <span>{isRTL ? 'جاري جلب الأسعار الحية...' : 'Fetching live rates...'}</span>
+                                                            </span>
+                                                        )}
+                                                        {!loadingQuotes && quoteFetchError && (
+                                                            <span className="text-[11px] font-semibold text-amber-700 dark:text-amber-300">
+                                                                {isRTL ? 'تعرفة قياسية (Sandbox)' : 'Sandbox Contract Tariff'}
+                                                            </span>
+                                                        )}
+                                                    </div>
                                                 </div>
 
                                                 <div className="space-y-3">
@@ -3405,17 +3516,29 @@ export const ShipmentWizardV2Cockpit = () => {
 
                                                                 {!isRateSuppressed && (
                                                                     <div className="flex sm:flex-col items-center sm:items-end justify-between gap-1 shrink-0 pt-2 sm:pt-0 border-t sm:border-t-0 border-slate-200/70 dark:border-slate-700/70">
-                                                                        <div dir="ltr" className="text-sm sm:text-base font-black font-mono tabular-nums text-primary dark:text-sky-400 whitespace-nowrap">
-                                                                            {c.finalCost.toFixed(3)} KWD
-                                                                        </div>
-                                                                        {canViewCostData && c.wholesaleCost !== null ? (
-                                                                            <div dir="ltr" className="text-[10.5px] font-mono font-bold text-indigo-600 dark:text-indigo-300 whitespace-nowrap">
-                                                                                Cost: {c.wholesaleCost.toFixed(3)} • Margin: +{c.grossMargin.toFixed(3)} ({c.marginPct}%)
+                                                                        {loadingQuotes ? (
+                                                                            <div className="flex flex-col items-end gap-1">
+                                                                                <div className="h-5 w-24 rounded-md bg-slate-200/90 dark:bg-slate-700 animate-pulse" />
+                                                                                <span className="text-[10px] font-bold text-primary dark:text-sky-400 inline-flex items-center gap-1">
+                                                                                    <span className="loading loading-spinner loading-xs" aria-hidden="true" />
+                                                                                    <span>{isRTL ? 'جاري التحديث...' : 'Refreshing rate...'}</span>
+                                                                                </span>
                                                                             </div>
                                                                         ) : (
-                                                                            <div className="text-[10px] font-semibold text-slate-500 dark:text-slate-400">
-                                                                                {isRTL ? 'شامل رسوم الوقود' : 'Incl. fuel & surcharges'}
-                                                                            </div>
+                                                                            <>
+                                                                                <div dir="ltr" className="text-sm sm:text-base font-black font-mono tabular-nums text-primary dark:text-sky-400 whitespace-nowrap">
+                                                                                    {c.finalCost.toFixed(3)} KWD
+                                                                                </div>
+                                                                                {canViewCostData && c.wholesaleCost !== null ? (
+                                                                                    <div dir="ltr" className="text-[10.5px] font-mono font-bold text-indigo-600 dark:text-indigo-300 whitespace-nowrap">
+                                                                                        Cost: {c.wholesaleCost.toFixed(3)} • Margin: +{c.grossMargin.toFixed(3)} ({c.marginPct}%)
+                                                                                    </div>
+                                                                                ) : (
+                                                                                    <div className="text-[10px] font-semibold text-slate-500 dark:text-slate-400">
+                                                                                        {isRTL ? 'شامل رسوم الوقود' : 'Incl. fuel & surcharges'}
+                                                                                    </div>
+                                                                                )}
+                                                                            </>
                                                                         )}
                                                                     </div>
                                                                 )}
@@ -3900,6 +4023,97 @@ export const ShipmentWizardV2Cockpit = () => {
                                 </>
                             )}
 
+                            {/* ── NON-DISMISSIBLE BOOKING STAGE PROGRESS BANNER / OVERLAY ── */}
+                            {submitting && (
+                                <div
+                                    role="dialog"
+                                    aria-modal="true"
+                                    aria-live="assertive"
+                                    aria-label={isRTL ? 'جاري إصدار البوليصة والحجز مع الناقل' : 'Carrier booking in progress'}
+                                    className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/60 backdrop-blur-xs"
+                                >
+                                    <div className="w-full max-w-md rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-2xl p-6 space-y-4">
+                                        <div className="flex items-center gap-3">
+                                            <div className="w-10 h-10 rounded-xl bg-primary/10 dark:bg-sky-500/20 text-primary dark:text-sky-400 flex items-center justify-center shrink-0">
+                                                <span className="loading loading-spinner loading-md" aria-hidden="true" />
+                                            </div>
+                                            <div className="min-w-0">
+                                                <h3 className="text-sm sm:text-base font-black text-slate-900 dark:text-white">
+                                                    {mode === 'edit'
+                                                        ? (isRTL ? 'جاري تحديث الشحنة...' : 'Updating Consignment...')
+                                                        : (isRTL ? 'جاري الحجز مع الناقل وإصدار البوليصة...' : 'Booking with Carrier...')}
+                                                </h3>
+                                                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                                                    {isRTL
+                                                        ? 'يرجى الانتظار وعدم إغلاق الصفحة حتى اكتمال إصدار البوليصة.'
+                                                        : 'Please wait while we confirm carrier AWB & generate waybill label.'}
+                                                </p>
+                                            </div>
+                                        </div>
+
+                                        {/* Indeterminate Linear Progress */}
+                                        <div className="relative w-full h-1.5 rounded-full overflow-hidden bg-slate-100 dark:bg-slate-800">
+                                            <div
+                                                className="absolute inset-y-0 w-2/5 rounded-full bg-gradient-to-r from-primary to-emerald-500"
+                                                style={{ animation: 'wizardBookSlide 1.2s cubic-bezier(0.4, 0, 0.2, 1) infinite' }}
+                                            />
+                                            <style>{`
+                                                @keyframes wizardBookSlide {
+                                                    0% { transform: translateX(-120%); }
+                                                    100% { transform: translateX(350%); }
+                                                }
+                                            `}</style>
+                                        </div>
+
+                                        {/* 3-Stage Stepper: Validating -> Booking Carrier AWB -> Generating Label */}
+                                        <div className="space-y-2 pt-1">
+                                            {[
+                                                { id: 'validating', label: isRTL ? 'التحقق من البيانات والامتثال' : 'Validating' },
+                                                { id: 'booking', label: isRTL ? 'حجز رقم البوليصة لدى الناقل (AWB)' : 'Booking Carrier AWB' },
+                                                { id: 'label', label: isRTL ? 'توليد ملصق الشحن والمستندات' : 'Generating Label' }
+                                            ].map((st, idx) => {
+                                                const order = ['validating', 'booking', 'label'];
+                                                const activeIdx = Math.max(0, order.indexOf(bookingStage || 'validating'));
+                                                const isDone = activeIdx > idx;
+                                                const isCurrent = activeIdx === idx;
+                                                return (
+                                                    <div
+                                                        key={st.id}
+                                                        className={`flex items-center justify-between px-3 py-2 rounded-xl border text-xs font-bold transition-colors ${
+                                                            isCurrent
+                                                                ? 'border-primary/40 bg-primary/5 dark:border-sky-400/40 dark:bg-sky-500/10 text-primary dark:text-sky-300'
+                                                                : isDone
+                                                                    ? 'border-emerald-200 dark:border-emerald-800/60 bg-emerald-50/70 dark:bg-emerald-950/30 text-emerald-700 dark:text-emerald-300'
+                                                                    : 'border-slate-200/70 dark:border-slate-800 text-slate-400 dark:text-slate-500'
+                                                        }`}
+                                                    >
+                                                        <span className="flex items-center gap-2">
+                                                            {isDone ? (
+                                                                <span className="material-symbols-outlined text-sm text-emerald-600 dark:text-emerald-400" aria-hidden="true">
+                                                                    check_circle
+                                                                </span>
+                                                            ) : isCurrent ? (
+                                                                <span className="loading loading-spinner loading-xs" aria-hidden="true" />
+                                                            ) : (
+                                                                <span className="w-3.5 h-3.5 rounded-full border border-current inline-block opacity-50" />
+                                                            )}
+                                                            <span>{st.label}</span>
+                                                        </span>
+                                                        <span className="text-[10px] uppercase tracking-wider">
+                                                            {isDone
+                                                                ? (isRTL ? 'مكتمل' : 'Done')
+                                                                : isCurrent
+                                                                    ? (isRTL ? 'قيد التنفيذ' : 'Active')
+                                                                    : (isRTL ? 'انتظار' : 'Queued')}
+                                                        </span>
+                                                    </div>
+                                                );
+                                            })}
+                                        </div>
+                                    </div>
+                                </div>
+                            )}
+
                             {/* ── VERTICAL INLINE LIVE QUOTE & ACTION FOOTER (All Viewports) ── */}
                             <LiveQuoteSidebarV2
                                 step={step}
@@ -3917,6 +4131,7 @@ export const ShipmentWizardV2Cockpit = () => {
                                 canViewRateBreakdown={isPlatformOperator}
                                 isRateSuppressed={isRateSuppressed}
                                 submitting={submitting}
+                                savingDraft={savingDraft}
                                 agreedToPolicy={agreedToPolicy}
                                 onNextStep={handleNextStep}
                                 onPrevStep={handlePrevStep}

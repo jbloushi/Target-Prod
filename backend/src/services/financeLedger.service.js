@@ -482,13 +482,17 @@ const getOrganizationOverview = async (organizationId, creditLimit = 0, currency
     const baseCurrency = normalizeCurrencyCode(
         organizationId === 'all' ? (currency || BASE_CURRENCY) : (currency || await getOrganizationCurrency(organizationId))
     );
-    const [balance, balancesByCurrency, unappliedCash, unappliedCashByCurrency, aging] = await Promise.all([
+    const [balance, balancesByCurrency, unappliedCashByCurrency, aging] = await Promise.all([
         getOrganizationBalance(organizationId, baseCurrency, dateRange),
         getOrganizationBalancesByCurrency(organizationId, dateRange),
-        getUnappliedCash(organizationId, baseCurrency, dateRange),
         getUnappliedCashByCurrency(organizationId, dateRange),
         getAgingReport(organizationId, baseCurrency, dateRange)
     ]);
+    const unappliedCash = toApiAmount(
+        unappliedCashByCurrency?.[baseCurrency] !== undefined
+            ? unappliedCashByCurrency[baseCurrency]
+            : Object.values(unappliedCashByCurrency || {}).reduce((sum, v) => sum + normalizeAmount(v), 0)
+    );
 
     const limit = normalizeAmount(creditLimit);
     const bal = normalizeAmount(balance);

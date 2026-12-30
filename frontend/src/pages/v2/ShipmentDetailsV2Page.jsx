@@ -11,7 +11,6 @@ import { canDeleteShipmentStatus, getShipmentDeleteErrorMessage } from '../../ut
 import { getCarrierDisplayName } from '../../utils/shipmentDisplay';
 import { canViewCarrier, sanitizeCarrierTextForRole } from '../../utils/carrierVisibility';
 import { extractGpsPin, buildGoogleMapsPinUrl, formatGpsCoords } from '../../utils/gpsCoordinates';
-import { generateWaybillPDF } from '../../utils/pdfGenerator';
 import { normalizeStatus, getStepIndex, isNegativeOrExceptionPhrase } from '../../constants/statusConfig';
 import StatusBadge from '../../components/common/StatusBadge';
 import TradeRouteDisplay from '../../components/common/TradeRouteDisplay';
@@ -56,6 +55,8 @@ export const ShipmentDetailsV2Page = () => {
     const [isGeneratingDocs, setIsGeneratingDocs] = useState(false);
     const [isGeneratingTargetReceipt, setIsGeneratingTargetReceipt] = useState(false);
     const [isGeneratingInternalReceipt, setIsGeneratingInternalReceipt] = useState(false);
+    const [isGeneratingWaybill, setIsGeneratingWaybill] = useState(false);
+    const [loadingConversionTargets, setLoadingConversionTargets] = useState(false);
     const [isUploadModalOpen, setIsUploadModalOpen] = useState(false);
     const [uploadDocType, setUploadDocType] = useState('awb');
     const [uploadFile, setUploadFile] = useState(null);
@@ -128,6 +129,8 @@ export const ShipmentDetailsV2Page = () => {
         }, 120000);
         const onVisible = () => {
             if (document.visibilityState === 'visible') {
+                const st = shipment?.status?.toLowerCase();
+                if (st && TERMINAL.includes(st)) return;
                 getShipment(trackingNumber).catch(() => {});
             }
         };
@@ -210,18 +213,23 @@ export const ShipmentDetailsV2Page = () => {
     };
 
     const handleGenerateInvoiceQR = async () => {
-        if (!shipment) return;
+        if (!shipment || isGeneratingWaybill) return;
+        setIsGeneratingWaybill(true);
         try {
+            const { generateWaybillPDF } = await import('../../utils/pdfGenerator');
             await generateWaybillPDF(shipment);
             enqueueSnackbar(isRTL ? 'تم إصدار بوليصة المستودع بنجاح' : 'Target Hub Waybill PDF generated', { variant: 'success' });
         } catch {
             enqueueSnackbar(isRTL ? 'تعذر إصدار المستند' : 'Failed to generate PDF', { variant: 'error' });
+        } finally {
+            setIsGeneratingWaybill(false);
         }
     };
 
     const handleOpenConversion = async () => {
         if (!isPlatformOps || !canBookCarriers || !shipment?.trackingNumber) return;
         setConversionDrawerOpen(true);
+        setLoadingConversionTargets(true);
         try {
             const targetsRes = await shipmentService.getInternalShipmentConversionTargets(shipment.trackingNumber);
             const carriers = targetsRes?.data || [];
@@ -232,6 +240,8 @@ export const ShipmentDetailsV2Page = () => {
             }
         } catch {
             // fallback to default carrier options
+        } finally {
+            setLoadingConversionTargets(false);
         }
     };
 
@@ -802,11 +812,20 @@ export const ShipmentDetailsV2Page = () => {
 
                                     <button
                                         type="button"
+                                        disabled={isGeneratingWaybill}
                                         onClick={handleGenerateInvoiceQR}
-                                        className="min-h-[38px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-bold inline-flex items-center gap-1 cursor-pointer"
+                                        className="min-h-[38px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-bold inline-flex items-center gap-1.5 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
                                     >
-                                        <span className="material-symbols-outlined text-sm" aria-hidden="true">qr_code_2</span>
-                                        <span>{isRTL ? 'بوليصة QR' : 'Waybill / QR'}</span>
+                                        {isGeneratingWaybill ? (
+                                            <span className="loading loading-spinner loading-xs" aria-hidden="true" />
+                                        ) : (
+                                            <span className="material-symbols-outlined text-sm" aria-hidden="true">qr_code_2</span>
+                                        )}
+                                        <span>
+                                            {isGeneratingWaybill
+                                                ? (isRTL ? 'جارٍ التوليد...' : 'Generating...')
+                                                : (isRTL ? 'بوليصة QR' : 'Waybill / QR')}
+                                        </span>
                                     </button>
 
                                     {isPlatformOps && (
@@ -1363,8 +1382,20 @@ export const ShipmentDetailsV2Page = () => {
                                                 <div className="text-xs font-bold text-slate-900 dark:text-white">{isRTL ? 'بوليصة المستودع QR' : 'Target Hub QR'}</div>
                                                 <div className="text-[11px] text-slate-500 dark:text-slate-400">{isRTL ? 'مستند النظام' : 'System Waybill'}</div>
                                             </div>
-                                            <button type="button" onClick={handleGenerateInvoiceQR} className="min-h-[36px] rounded-lg border border-slate-300 dark:border-slate-600 text-xs font-bold cursor-pointer">
-                                                {isRTL ? 'طباعة QR' : 'Print Hub QR'}
+                                            <button
+                                                type="button"
+                                                disabled={isGeneratingWaybill}
+                                                onClick={handleGenerateInvoiceQR}
+                                                className="min-h-[36px] rounded-lg border border-slate-300 dark:border-slate-600 text-xs font-bold inline-flex items-center justify-center gap-1.5 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
+                                            >
+                                                {isGeneratingWaybill && (
+                                                    <span className="loading loading-spinner loading-xs" aria-hidden="true" />
+                                                )}
+                                                <span>
+                                                    {isGeneratingWaybill
+                                                        ? (isRTL ? 'جارٍ التوليد...' : 'Generating...')
+                                                        : (isRTL ? 'طباعة QR' : 'Print Hub QR')}
+                                                </span>
                                             </button>
                                         </div>
                                     </div>
@@ -1441,9 +1472,24 @@ export const ShipmentDetailsV2Page = () => {
                             </button>
                         </div>
                         <div className="flex-1 overflow-y-auto space-y-3 text-xs">
+                            {loadingConversionTargets && (
+                                <div
+                                    role="status"
+                                    aria-live="polite"
+                                    className="p-3 rounded-xl bg-primary/5 dark:bg-sky-950/40 border border-primary/20 dark:border-sky-800/60 flex items-center gap-2 text-primary dark:text-sky-300 font-bold"
+                                >
+                                    <span className="loading loading-spinner loading-xs" aria-hidden="true" />
+                                    <span>
+                                        {isRTL
+                                            ? 'جاري تحميل الناقلين المتاحين ومستويات الخدمة...'
+                                            : 'Loading eligible carriers & service levels...'}
+                                    </span>
+                                </div>
+                            )}
                             <div>
                                 <label className="block font-bold mb-1">{isRTL ? 'شركة الشحن' : 'Target Carrier'}</label>
                                 <select
+                                    disabled={loadingConversionTargets || isProcessing}
                                     value={conversionCarrierCode}
                                     onChange={(e) => {
                                         setConversionCarrierCode(e.target.value);
@@ -1473,6 +1519,7 @@ export const ShipmentDetailsV2Page = () => {
                             <div>
                                 <label className="block font-bold mb-1">{isRTL ? 'مستوى الخدمة' : 'Service Level'}</label>
                                 <select
+                                    disabled={loadingConversionTargets || isProcessing}
                                     value={conversionServiceCode}
                                     onChange={(e) => setConversionServiceCode(e.target.value)}
                                     className="w-full min-h-[42px] px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
@@ -1496,11 +1543,26 @@ export const ShipmentDetailsV2Page = () => {
                             </div>
                         </div>
                         <div className="flex gap-2 pt-3 border-t border-slate-100 dark:border-slate-800">
-                            <button type="button" onClick={() => setConversionDrawerOpen(false)} className="flex-1 min-h-[42px] rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-bold cursor-pointer">
+                            <button
+                                type="button"
+                                disabled={isProcessing}
+                                onClick={() => setConversionDrawerOpen(false)}
+                                className="flex-1 min-h-[42px] rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-bold disabled:opacity-50 cursor-pointer"
+                            >
                                 {isRTL ? 'إلغاء' : 'Cancel'}
                             </button>
-                            <button type="button" disabled={isProcessing} onClick={handleConvertAndBook} className="flex-1 min-h-[42px] rounded-xl bg-primary text-white text-xs font-bold cursor-pointer disabled:opacity-50">
-                                {isProcessing ? (isRTL ? 'جاري الحجز...' : 'Booking...') : (isRTL ? 'تحويل وحجز' : 'Convert & Book')}
+                            <button
+                                type="button"
+                                disabled={isProcessing || loadingConversionTargets}
+                                onClick={handleConvertAndBook}
+                                className="flex-1 min-h-[42px] rounded-xl bg-primary text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                            >
+                                {isProcessing && (
+                                    <span className="loading loading-spinner loading-xs" aria-hidden="true" />
+                                )}
+                                <span>
+                                    {isProcessing ? (isRTL ? 'جاري الحجز...' : 'Booking...') : (isRTL ? 'تحويل وحجز' : 'Convert & Book')}
+                                </span>
                             </button>
                         </div>
                     </div>

@@ -26,6 +26,8 @@ describe('statusConfig', () => {
       'in_transit',
       'out_for_delivery',
       'delivered',
+      'rto_in_transit',
+      'returned',
       'exception',
       'cancelled',
     ]);

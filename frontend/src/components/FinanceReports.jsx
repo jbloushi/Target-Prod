@@ -2,7 +2,6 @@ import React, { useState, useEffect, useCallback } from 'react';
 import ExportButton from '../components/ExportButton';
 import { financeService, whatsappService } from '../services/api';
 import { WhatsAppConfirmSendModal, maskPhoneForDisplay } from './whatsapp/operator';
-import { generateAccountStatementPDF } from '../utils/pdfGenerator';
 import { format } from 'date-fns';
 import { useLanguage } from '../context/LanguageContext';
 
@@ -749,6 +748,7 @@ const FinanceReports = ({ ledger = [], shipments = [], organizations = [], onOpe
             setDownloadingOrgId(orgId);
             const res = await financeService.getOrganizationStatement(orgId);
             if (res?.data) {
+                const { generateAccountStatementPDF } = await import('../utils/pdfGenerator');
                 await generateAccountStatementPDF(res.data);
             }
         } catch (err) {

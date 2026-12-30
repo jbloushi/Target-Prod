@@ -29,7 +29,11 @@ const SERVICE_LABELS = {
         DOM: 'Target Express (Domestic Delivery)'
     },
     ARAMEX: {
-        P: 'Aramex Priority'
+        P: 'Aramex Priority',
+        PPX: 'Aramex Priority Parcel Express',
+        EPX: 'Aramex Value Express',
+        PDX: 'Aramex Priority Document Express',
+        OND: 'Aramex Domestic Express'
     },
     SMSA: {
         DLV: 'SMSA Express Door-to-Door Delivery',

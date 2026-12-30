@@ -1,6 +1,6 @@
 const logger = require('../utils/logger');
 const { prisma } = require('../config/database');
-const { syncCarrierTrackingHistory, buildTrackingSyncDocuments, resolveCarrierTrackingNumber, autoHealAllResolvedExceptions } = require('../controllers/shipment.helpers');
+const { syncCarrierTrackingHistory, buildTrackingSyncDocuments, resolveCarrierTrackingNumber, autoSyncAllExceptions } = require('../controllers/shipment.helpers');
 const { markTrackingSynced } = require('./queue/trackingCache');
 const chatwootNotificationService = require('./chatwootNotificationService');
 
@@ -88,15 +88,15 @@ class CarrierSyncCronService {
                 return summary;
             }
 
-            // 1. Auto-heal any stale exception consignments whose carrier movement has resumed
+            // 1. Auto-sync and heal exception consignments whose carrier movement has resumed or flagged holds
             try {
-                const healedCount = await autoHealAllResolvedExceptions(prisma);
-                if (healedCount > 0) {
-                    summary.healed = healedCount;
-                    logger.info(`[CarrierSyncCron] Auto-healed ${healedCount} shipments with resolved exceptions`);
+                const syncedExceptionCount = await autoSyncAllExceptions(prisma);
+                if (syncedExceptionCount > 0) {
+                    summary.healed = syncedExceptionCount;
+                    logger.info(`[CarrierSyncCron] Auto-synced ${syncedExceptionCount} shipments for exception state`);
                 }
             } catch (healErr) {
-                logger.warn(`[CarrierSyncCron] Error during auto-heal pass: ${healErr.message}`);
+                logger.warn(`[CarrierSyncCron] Error during exception auto-sync pass: ${healErr.message}`);
             }
 
             const activeStatuses = [

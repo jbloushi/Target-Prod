@@ -3,6 +3,7 @@ import { useSnackbar } from 'notistack';
 import { useAuth } from '../../../context/AuthContext';
 import { useLanguage } from '../../../context/LanguageContext';
 import { whatsappService } from '../../../services/api';
+import { useDebouncedValue } from '../../../hooks/useDebouncedValue';
 import { CAPABILITIES } from '../../../utils/capabilities';
 import { canUserBypassQuietHours } from '../../../utils/kuwaitQuietHours';
 import NativeChatDrawer from '../../support/NativeChatDrawer';
@@ -103,7 +104,29 @@ export const WhatsAppLogsDashboard = ({ variant = 'v1' }) => {
     const [pendingFallbacksCount, setPendingFallbacksCount] = useState(null);
     const [openAlertsCount, setOpenAlertsCount] = useState(null);
 
-    const activeQueryParams = useMemo(() => buildQueryParams(filters), [filters]);
+    const textFilters = useMemo(() => ({
+        search: filters.search,
+        shipment: filters.shipment,
+        bill: filters.bill,
+        recipientSuffix: filters.recipientSuffix,
+        providerMessageId: filters.providerMessageId,
+        chatwootMessageId: filters.chatwootMessageId,
+        sender: filters.sender
+    }), [
+        filters.search,
+        filters.shipment,
+        filters.bill,
+        filters.recipientSuffix,
+        filters.providerMessageId,
+        filters.chatwootMessageId,
+        filters.sender
+    ]);
+    const debouncedTextFilters = useDebouncedValue(textFilters, 300);
+
+    const activeQueryParams = useMemo(
+        () => buildQueryParams({ ...filters, ...debouncedTextFilters }),
+        [filters, debouncedTextFilters]
+    );
 
     const fetchLogsAndSummary = useCallback(async (page = 1) => {
         if (!hasPageAccess) return;

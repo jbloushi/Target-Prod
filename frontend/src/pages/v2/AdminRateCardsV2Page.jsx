@@ -5,7 +5,6 @@ import { useAuth } from '../../context/AuthContext';
 import { useLanguage } from '../../context/LanguageContext';
 import { rateCardService, settingsService, shipmentService } from '../../services/api';
 import { CAPABILITIES, hasCapability } from '../../utils/capabilities';
-import { exportRateCardPdf } from '../../utils/rateCardPdf';
 import RateCardAssignmentsDrawer from './components/RateCardAssignmentsDrawer';
 import ErrorBannerV2 from './components/ErrorBannerV2';
 import EmptyStateV2 from './components/EmptyStateV2';
@@ -45,6 +44,8 @@ export const AdminRateCardsV2Page = () => {
 
     // Assignments Drawer
     const [assignCard, setAssignCard] = useState(null);
+    const [downloadingSample, setDownloadingSample] = useState(false);
+    const [busyCardAction, setBusyCardAction] = useState(null); // { id, type: 'assign' | 'pdf' | 'archive' } | null
 
     // Delete Modal
     const [deleteTarget, setDeleteTarget] = useState(null); // { id, code, name, forceRequired? }
@@ -100,11 +101,15 @@ export const AdminRateCardsV2Page = () => {
     }, [rateCards, canViewCostData, searchQuery]);
 
     const handleDownloadSample = async () => {
+        if (downloadingSample) return;
         try {
+            setDownloadingSample(true);
             await settingsService.downloadRateCardSample();
             enqueueSnackbar(lang === 'ar' ? 'تم تحميل نموذج بطاقة الأسعار' : 'Sample rate card template downloaded', { variant: 'success' });
         } catch (err) {
             enqueueSnackbar(err?.message || 'Failed to download sample template', { variant: 'error' });
+        } finally {
+            setDownloadingSample(false);
         }
     };
 
@@ -177,30 +182,45 @@ export const AdminRateCardsV2Page = () => {
     };
 
     const handleOpenAssign = async (card) => {
+        if (busyCardAction) return;
         try {
+            setBusyCardAction({ id: card.id, type: 'assign' });
             const res = await rateCardService.get(card.id);
             setAssignCard(res?.data || card);
         } catch (err) {
             enqueueSnackbar(err?.response?.data?.error || 'Failed to load card assignments', { variant: 'error' });
+        } finally {
+            setBusyCardAction(null);
         }
     };
 
     const handleExportPdf = async (card) => {
+        if (busyCardAction) return;
         try {
-            const res = await rateCardService.get(card.id);
+            setBusyCardAction({ id: card.id, type: 'pdf' });
+            const [{ exportRateCardPdf }, res] = await Promise.all([
+                import('../../utils/rateCardPdf'),
+                rateCardService.get(card.id)
+            ]);
             if (res?.data) exportRateCardPdf(res.data);
         } catch (err) {
             enqueueSnackbar(err?.response?.data?.error || 'Failed to export PDF', { variant: 'error' });
+        } finally {
+            setBusyCardAction(null);
         }
     };
 
     const handleArchive = async (card) => {
+        if (busyCardAction) return;
         try {
+            setBusyCardAction({ id: card.id, type: 'archive' });
             await rateCardService.archive(card.id);
             enqueueSnackbar(lang === 'ar' ? 'تمت الأرشفة' : 'Rate card archived', { variant: 'success' });
             fetchRateCards();
         } catch (err) {
             enqueueSnackbar(err?.response?.data?.error || 'Failed to archive', { variant: 'error' });
+        } finally {
+            setBusyCardAction(null);
         }
     };
 
@@ -260,9 +280,22 @@ export const AdminRateCardsV2Page = () => {
                             <span className="material-symbols-outlined text-base text-primary">shield</span>
                             <span>{lang === 'ar' ? 'تسعير الطوارئ' : 'Fallback Pricing'}</span>
                         </Link>
-                        <button type="button" onClick={handleDownloadSample} className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-bold text-slate-700 dark:text-slate-200 cursor-pointer">
-                            <span className="material-symbols-outlined text-base text-emerald-600">download</span>
-                            <span>{lang === 'ar' ? 'نموذج Excel' : 'Sample (.xlsx)'}</span>
+                        <button
+                            type="button"
+                            disabled={downloadingSample}
+                            onClick={handleDownloadSample}
+                            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-bold text-slate-700 dark:text-slate-200 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
+                        >
+                            {downloadingSample ? (
+                                <span className="loading loading-spinner loading-xs text-emerald-600" aria-hidden="true" />
+                            ) : (
+                                <span className="material-symbols-outlined text-base text-emerald-600">download</span>
+                            )}
+                            <span>
+                                {downloadingSample
+                                    ? (lang === 'ar' ? 'جاري التحميل...' : 'Downloading...')
+                                    : (lang === 'ar' ? 'نموذج Excel' : 'Sample (.xlsx)')}
+                            </span>
                         </button>
                         <button
                             type="button"
@@ -358,9 +391,13 @@ export const AdminRateCardsV2Page = () => {
                                             <td className="px-4 py-3">
                                                 <button
                                                     type="button"
+                                                    disabled={busyCardAction?.id === card.id}
                                                     onClick={() => handleOpenAssign(card)}
-                                                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 hover:border-primary text-[11px] font-bold text-slate-700 dark:text-slate-200 cursor-pointer"
+                                                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 hover:border-primary text-[11px] font-bold text-slate-700 dark:text-slate-200 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
                                                 >
+                                                    {busyCardAction?.id === card.id && busyCardAction?.type === 'assign' && (
+                                                        <span className="loading loading-spinner loading-xs" aria-hidden="true" />
+                                                    )}
                                                     <span>{card.orgCount || 0} orgs • {card.userCount || 0} users</span>
                                                 </button>
                                             </td>
@@ -384,12 +421,32 @@ export const AdminRateCardsV2Page = () => {
                                                         <span className="material-symbols-outlined text-sm">grid_on</span>
                                                         <span>{lang === 'ar' ? 'تعديل' : 'Edit'}</span>
                                                     </Link>
-                                                    <button type="button" onClick={() => handleExportPdf(card)} className="p-1.5 rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer" title="Export PDF">
-                                                        <span className="material-symbols-outlined text-base">picture_as_pdf</span>
+                                                    <button
+                                                        type="button"
+                                                        disabled={busyCardAction?.id === card.id}
+                                                        onClick={() => handleExportPdf(card)}
+                                                        className="p-1.5 rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
+                                                        title="Export PDF"
+                                                    >
+                                                        {busyCardAction?.id === card.id && busyCardAction?.type === 'pdf' ? (
+                                                            <span className="loading loading-spinner loading-xs" aria-hidden="true" />
+                                                        ) : (
+                                                            <span className="material-symbols-outlined text-base">picture_as_pdf</span>
+                                                        )}
                                                     </button>
                                                     {!card.isSystem && card.status !== 'ARCHIVED' && (
-                                                        <button type="button" onClick={() => handleArchive(card)} className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer" title="Archive">
-                                                            <span className="material-symbols-outlined text-base">archive</span>
+                                                        <button
+                                                            type="button"
+                                                            disabled={busyCardAction?.id === card.id}
+                                                            onClick={() => handleArchive(card)}
+                                                            className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
+                                                            title="Archive"
+                                                        >
+                                                            {busyCardAction?.id === card.id && busyCardAction?.type === 'archive' ? (
+                                                                <span className="loading loading-spinner loading-xs" aria-hidden="true" />
+                                                            ) : (
+                                                                <span className="material-symbols-outlined text-base">archive</span>
+                                                            )}
                                                         </button>
                                                     )}
                                                     {!card.isSystem && canDeleteRateCards && (
@@ -416,10 +473,44 @@ export const AdminRateCardsV2Page = () => {
                             <h2 className="text-lg font-black text-slate-900 dark:text-slate-100">
                                 {lang === 'ar' ? 'بطاقة أسعار جديدة' : 'New Rate Card'}
                             </h2>
-                            <button type="button" onClick={() => setCreateModalOpen(false)} className="p-1 text-slate-500 cursor-pointer">
+                            <button
+                                type="button"
+                                disabled={creating}
+                                onClick={() => setCreateModalOpen(false)}
+                                className="p-1 text-slate-500 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                            >
                                 <span className="material-symbols-outlined text-lg">close</span>
                             </button>
                         </div>
+
+                        {creating && createMode === 'import' && (
+                            <div
+                                role="status"
+                                aria-live="polite"
+                                className="rounded-xl border border-primary/30 bg-primary/5 dark:bg-sky-950/40 p-3 space-y-2"
+                            >
+                                <div className="flex items-center gap-2 text-xs font-bold text-primary dark:text-sky-300">
+                                    <span className="loading loading-spinner loading-xs" aria-hidden="true" />
+                                    <span>
+                                        {lang === 'ar'
+                                            ? 'جاري رفع وتحليل مصنف Excel وبناء شبكة الأسعار...'
+                                            : 'Uploading & parsing Excel workbook...'}
+                                    </span>
+                                </div>
+                                <div className="relative w-full h-1.5 rounded-full overflow-hidden bg-primary/15 dark:bg-sky-500/20">
+                                    <div
+                                        className="absolute inset-y-0 w-2/5 rounded-full bg-primary"
+                                        style={{ animation: 'rateCardImportSlide 1.15s cubic-bezier(0.4, 0, 0.2, 1) infinite' }}
+                                    />
+                                    <style>{`
+                                        @keyframes rateCardImportSlide {
+                                            0% { transform: translateX(-120%); }
+                                            100% { transform: translateX(350%); }
+                                        }
+                                    `}</style>
+                                </div>
+                            </div>
+                        )}
 
                         <div className="grid grid-cols-3 gap-2">
                             {[
@@ -548,11 +639,29 @@ export const AdminRateCardsV2Page = () => {
                         )}
 
                         <div className="flex justify-end gap-2 pt-2 border-t border-slate-200 dark:border-slate-800">
-                            <button type="button" onClick={() => setCreateModalOpen(false)} className="px-4 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-xs font-bold cursor-pointer">
+                            <button
+                                type="button"
+                                disabled={creating}
+                                onClick={() => setCreateModalOpen(false)}
+                                className="px-4 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-xs font-bold disabled:opacity-50 cursor-pointer"
+                            >
                                 {lang === 'ar' ? 'إلغاء' : 'Cancel'}
                             </button>
-                            <button type="submit" disabled={creating} className="px-4 py-2 rounded-xl bg-primary text-white text-xs font-bold cursor-pointer disabled:opacity-50">
-                                {creating ? '...' : (lang === 'ar' ? 'إنشاء وفتح المحرر' : 'Create & Open Editor')}
+                            <button
+                                type="submit"
+                                disabled={creating}
+                                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-primary text-white text-xs font-bold cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                            >
+                                {creating && (
+                                    <span className="loading loading-spinner loading-xs" aria-hidden="true" />
+                                )}
+                                <span>
+                                    {creating
+                                        ? createMode === 'import'
+                                            ? (lang === 'ar' ? 'جاري الاستيراد...' : 'Importing workbook...')
+                                            : (lang === 'ar' ? 'جاري الإنشاء...' : 'Creating...')
+                                        : (lang === 'ar' ? 'إنشاء وفتح المحرر' : 'Create & Open Editor')}
+                                </span>
                             </button>
                         </div>
                     </form>
@@ -572,16 +681,26 @@ export const AdminRateCardsV2Page = () => {
                                 : `Are you sure you want to delete "${deleteTarget.name}" (${deleteTarget.code})?`}
                         </p>
                         <div className="flex justify-end gap-2">
-                            <button type="button" onClick={() => setDeleteTarget(null)} className="px-3 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-xs font-bold cursor-pointer">
+                            <button
+                                type="button"
+                                disabled={deleting}
+                                onClick={() => setDeleteTarget(null)}
+                                className="px-3 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-xs font-bold disabled:opacity-50 cursor-pointer"
+                            >
                                 Cancel
                             </button>
                             <button
                                 type="button"
                                 disabled={deleting}
                                 onClick={() => handleDelete(Boolean(deleteTarget.forceRequired))}
-                                className="px-3 py-1.5 rounded-xl bg-rose-600 text-white text-xs font-bold cursor-pointer disabled:opacity-50"
+                                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-rose-600 text-white text-xs font-bold cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                             >
-                                {deleting ? '...' : (deleteTarget.forceRequired ? 'Unassign & Delete' : 'Delete')}
+                                {deleting && (
+                                    <span className="loading loading-spinner loading-xs" aria-hidden="true" />
+                                )}
+                                <span>
+                                    {deleting ? 'Deleting...' : (deleteTarget.forceRequired ? 'Unassign & Delete' : 'Delete')}
+                                </span>
                             </button>
                         </div>
                     </div>

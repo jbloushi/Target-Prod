@@ -726,37 +726,117 @@ exports.previewPhenixShipments = async (req, res) => {
 };
 
 /**
- * Trigger manual or scheduled pull of shipments from Phenix ERP
- * POST /api/v1/integrations/phenix/sync
+ * Normalizes PhenixImportRun status for API polling clients
+ */
+function normalizePhenixRunStatus(rawStatus) {
+    const s = String(rawStatus || '').toUpperCase();
+    if (s === 'RUNNING' || s === 'PENDING' || s === 'QUEUED') return 'running';
+    if (s === 'SUCCESS' || s === 'COMPLETED' || s === 'PARTIAL') return 'completed';
+    if (s === 'FAILED' || s === 'TIMED_OUT' || s === 'ERROR') return 'failed';
+    return s.toLowerCase() || 'running';
+}
+
+/**
+ * Trigger manual pull of shipments from Phenix ERP asynchronously
+ * POST /api/integrations/phenix/sync
+ * Returns 202 Accepted immediately with runId for polling via GET /api/integrations/phenix/runs/:runId
  */
 exports.syncPhenixShipments = async (req, res) => {
     try {
         const phenixSyncService = require('../services/phenixSync.service');
+        const phenixImportRunService = require('../services/phenixImportRun.service');
         const { carrier = 'DHL', daysBack = 3, sendWhatsApp = false, onlyComplete = true } = req.body || {};
 
+        const parsedDaysBack = parseInt(daysBack, 10) || 3;
         const userId = req.user?.id || null;
         const organizationId = req.user?.organizationId || null;
+        const triggeredBy = req.user?.email || 'manual';
 
-        const result = await phenixSyncService.syncPhenixShipments({
-            carrier,
-            daysBack: parseInt(daysBack, 10) || 3,
-            sendWhatsApp: Boolean(sendWhatsApp),
-            onlyComplete: onlyComplete !== false,
-            triggeredBy: req.user?.email || 'manual',
-            userId,
-            organizationId
+        const now = new Date();
+        const fromDate = new Date(now.getTime() - parsedDaysBack * 24 * 60 * 60 * 1000);
+        const toDatePart = (d) => ({
+            year: d.getUTCFullYear(),
+            month: d.getUTCMonth() + 1,
+            day: d.getUTCDate()
         });
 
-        res.status(200).json({
+        const importRun = await phenixImportRunService.createRun({
+            from: toDatePart(fromDate),
+            to: toDatePart(now),
+            carrierFilter: String(carrier || 'ALL').toUpperCase(),
+            triggeredBy
+        });
+        const runId = importRun?.id || null;
+
+        setImmediate(() => {
+            phenixSyncService.syncPhenixShipments({
+                carrier,
+                daysBack: parsedDaysBack,
+                sendWhatsApp: Boolean(sendWhatsApp),
+                onlyComplete: onlyComplete !== false,
+                triggeredBy,
+                userId,
+                organizationId,
+                existingRunId: runId
+            }).catch(async (syncErr) => {
+                logger.error(`[integration] async syncPhenixShipments failed for run ${runId}:`, syncErr);
+                if (runId) {
+                    try {
+                        await phenixImportRunService.finishRun(runId, {}, 'FAILED', syncErr?.message || 'Phenix sync failed');
+                    } catch (finishErr) {
+                        logger.warn(`[integration] failed to mark PhenixImportRun ${runId} as FAILED: ${finishErr.message}`);
+                    }
+                }
+            });
+        });
+
+        return res.status(202).json({
             success: true,
-            message: `Successfully synchronized ${result.matchedCount} shipments (${result.createdCount} created, ${result.updatedCount} updated, ${result.carrierSyncedCount} carrier synced)`,
-            data: result
+            async: true,
+            runId,
+            status: 'running',
+            message: 'Phenix sync started'
         });
     } catch (error) {
         logger.error('[integration] syncPhenixShipments error:', error);
-        res.status(500).json({
+        return res.status(500).json({
             success: false,
             error: error.message || 'Failed to synchronize shipments from Phenix ERP'
+        });
+    }
+};
+
+/**
+ * Poll status and progress of an async Phenix ERP sync run
+ * GET /api/integrations/phenix/runs/:runId
+ */
+exports.getPhenixSyncRun = async (req, res) => {
+    try {
+        const { runId } = req.params;
+        if (!runId) {
+            return res.status(400).json({ success: false, error: 'runId is required' });
+        }
+
+        const row = await prisma.phenixImportRun.findUnique({
+            where: { id: runId }
+        });
+        if (!row) {
+            return res.status(404).json({ success: false, error: 'Phenix sync run not found' });
+        }
+
+        return res.status(200).json({
+            success: true,
+            run: {
+                ...row,
+                rawStatus: row.status,
+                status: normalizePhenixRunStatus(row.status)
+            }
+        });
+    } catch (error) {
+        logger.error('[integration] getPhenixSyncRun error:', error);
+        return res.status(500).json({
+            success: false,
+            error: error.message || 'Failed to load Phenix sync run status'
         });
     }
 };

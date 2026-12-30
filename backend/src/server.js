@@ -100,7 +100,7 @@ app.use(compression());
 
 // Security middleware
 app.use(helmet({ crossOriginResourcePolicy: false }));
-app.use('/uploads', express.static(require('path').join(__dirname, '../uploads')));
+app.use('/uploads', express.static(require('path').join(__dirname, '../uploads'), { maxAge: '7d' }));
 
 // Prevent browser and proxy caching of API responses — tracking data must always be fresh
 app.use('/api', (req, res, next) => {
@@ -169,7 +169,15 @@ if (rateLimitEnabled) {
 
 
 // Body parser middleware
-app.use(express.json({ limit: '1mb', verify: (req, _res, buf) => { req.rawBody = buf; } }));
+app.use(express.json({
+  limit: '1mb',
+  verify: (req, _res, buf) => {
+    const reqUrl = req.originalUrl || req.url || '';
+    if (/\/(webhooks?|callback)(\/|\?|$)/i.test(reqUrl)) {
+      req.rawBody = buf;
+    }
+  }
+}));
 app.use(express.urlencoded({ extended: true, limit: '1mb' }));
 
 // Logging middleware (verbose logs in production can noticeably impact throughput)

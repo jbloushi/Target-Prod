@@ -88,7 +88,7 @@ A shipment that has already been created or booked with an external carrier. Its
 
 ## Tracking-only carrier path
 
-A carrier path that can retrieve carrier-supplied shipment tracking history but cannot be used by Target to rate or book shipments. Current FedEx and Aramex paths are tracking-only until official booking adapters are implemented and verified. Target does not create manually-authored tracking events for these paths.
+A carrier path that can retrieve carrier-supplied shipment tracking history but cannot be used by Target to rate or book shipments. Current FedEx paths are tracking-only until official booking adapters are implemented and verified (Aramex Shipping API V2 rating and booking are active). Target does not create manually-authored tracking events for tracking-only paths.
 
 ## Exception
 

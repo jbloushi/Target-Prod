@@ -1,9 +1,25 @@
-import React, { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react';
+import React, { createContext, useContext, useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import PropTypes from 'prop-types';
 import { useAuth } from './AuthContext';
 import supportChatService from '../services/supportChatService';
 
 const SupportChatContext = createContext(null);
+export const SupportUnreadContext = createContext(null);
+
+export const useSupportUnread = () => {
+    const context = useContext(SupportUnreadContext);
+    const chatContext = useContext(SupportChatContext);
+    if (context) {
+        return context;
+    }
+    if (chatContext) {
+        return {
+            unreadCount: chatContext.unreadCount || 0,
+            refreshUnreadCount: chatContext.refreshUnreadCount
+        };
+    }
+    return { unreadCount: 0, refreshUnreadCount: async () => {} };
+};
 
 const messageIdentityValues = (message) => {
     const values = [];
@@ -210,7 +226,7 @@ export const SupportChatProvider = ({ children }) => {
         } finally {
             setLoadingConversations(false);
         }
-    }, [user]);
+    }, [user, isSupportStaff]);
 
     /**
      * Load messages and 24h window for an active conversation
@@ -533,6 +549,27 @@ export const SupportChatProvider = ({ children }) => {
 
         setSendingMessage(true);
         const clientMessageId = globalThis.crypto?.randomUUID?.() || `client-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+        const optimisticId = `pending-${clientMessageId}`;
+        const optimisticConvId = activeId || `draft-${draft.trackingNumber}`;
+        const optimisticMsg = {
+            id: optimisticId,
+            clientMessageId,
+            conversationId: optimisticConvId,
+            content: content || `[Template: ${templateName}]`,
+            messageType: isPrivate ? 'note' : 'outgoing',
+            private: Boolean(isPrivate),
+            isTemplate: Boolean(isTemplate || templateName),
+            templateName,
+            templateParams,
+            sender: { id: user?.id, name: user?.name, type: 'user' },
+            createdAt: new Date().toISOString(),
+            status: 'sending'
+        };
+
+        if (activeId) {
+            setMessages(prev => normalizeMessages([...prev, optimisticMsg], activeId));
+        }
+
         try {
             let result;
             let targetConvId = activeId;
@@ -586,30 +623,25 @@ export const SupportChatProvider = ({ children }) => {
                 }
             }
 
-            // Optimistically append new message to thread
-            const newMsg = {
-                id: result?.message?.id ?? `pending-${clientMessageId}`,
-                clientMessageId,
+            // Reconcile optimistic message with server response
+            const reconciledMsg = {
+                ...optimisticMsg,
+                id: result?.message?.id ?? optimisticId,
                 conversationId: targetConvId,
-                content: content || `[Template: ${templateName}]`,
-                messageType: isPrivate ? 'note' : 'outgoing',
-                private: Boolean(isPrivate),
-                isTemplate: Boolean(isTemplate || templateName),
-                templateName,
-                templateParams,
-                sender: { id: user?.id, name: user?.name, type: 'user' },
-                createdAt: new Date().toISOString(),
-                status: 'delivered'
+                status: result?.message?.status || 'delivered'
             };
 
-            setMessages(prev => normalizeMessages([...prev, newMsg], targetConvId));
+            setMessages(prev => {
+                const withoutPending = prev.filter(m => m.clientMessageId !== clientMessageId);
+                return normalizeMessages([...withoutPending, reconciledMsg], targetConvId);
+            });
 
             // Update conversation card preview
             setConversations(prev => prev.map(c => {
                 if (c.id === targetConvId) {
                     return {
                         ...c,
-                        lastMessage: newMsg,
+                        lastMessage: reconciledMsg,
                         updatedAt: new Date().toISOString()
                     };
                 }
@@ -617,6 +649,16 @@ export const SupportChatProvider = ({ children }) => {
             }));
 
             return result;
+        } catch (err) {
+            if (activeId) {
+                const errorText = err?.response?.data?.error || err?.message || 'Failed to send';
+                setMessages(prev => prev.map(m => (
+                    m.clientMessageId === clientMessageId
+                        ? { ...m, status: 'failed', error: errorText }
+                        : m
+                )));
+            }
+            throw err;
         } finally {
             setSendingMessage(false);
         }
@@ -785,16 +827,28 @@ export const SupportChatProvider = ({ children }) => {
             console.debug('[SupportChatContext] SSE unavailable:', sseErr);
         }
 
-        // 3. Tab visibility smart polling fallback
+        // 3. Tab visibility smart polling fallback (only when SSE is not OPEN)
+        const isEventSourceOpen = () => {
+            if (!eventSource) return false;
+            const openState = typeof EventSource !== 'undefined' ? EventSource.OPEN : 1;
+            return eventSource.readyState === openState;
+        };
+
         const unreadInterval = setInterval(() => {
-            if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+            if (typeof document !== 'undefined' && document.visibilityState === 'visible' && !isEventSourceOpen()) {
                 refreshUnreadCount();
             }
-        }, 15000); // Poll unread every 15s
+        }, 15000); // Poll unread every 15s when SSE is not OPEN
 
         const activeMsgInterval = setInterval(() => {
-            if (typeof document !== 'undefined' && document.visibilityState === 'visible' && activeConvRef.current?.id) {
-                // Poll active conversation messages silently every 4s
+            if (
+                typeof document !== 'undefined' &&
+                document.visibilityState === 'visible' &&
+                activeConvRef.current?.id &&
+                !isEventSourceOpen() &&
+                (typeof window === 'undefined' || window.location.pathname === '/' || window.location.pathname.startsWith('/support'))
+            ) {
+                // Poll active conversation messages silently every 4s when SSE is not OPEN
                 loadConversationMessages(activeConvRef.current.id, { silent: true });
             }
         }, 4000);
@@ -825,8 +879,9 @@ export const SupportChatProvider = ({ children }) => {
         };
     }, [user, isSupportStaff, refreshUnreadCount, loadInboxes, loadConversationMessages]);
 
-    // Live countdown timer for 24h window
-    const hasRemainingWindowSeconds = windowStatus.inside24hWindow && windowStatus.remainingSeconds > 0;
+    // Live countdown timer for 24h window (only when a conversation is active)
+    const hasActiveConversation = Boolean(activeConversation?.id);
+    const hasRemainingWindowSeconds = hasActiveConversation && windowStatus.inside24hWindow && windowStatus.remainingSeconds > 0;
     useEffect(() => {
         if (!hasRemainingWindowSeconds) return;
 
@@ -850,7 +905,12 @@ export const SupportChatProvider = ({ children }) => {
         return () => clearInterval(timer);
     }, [hasRemainingWindowSeconds]);
 
-    const value = {
+    const unreadValue = useMemo(() => ({
+        unreadCount,
+        refreshUnreadCount
+    }), [unreadCount, refreshUnreadCount]);
+
+    const value = useMemo(() => ({
         inboxes,
         loadingInboxes,
         loadInboxes,
@@ -882,12 +942,45 @@ export const SupportChatProvider = ({ children }) => {
         updateConversationLabels,
         sendLocationRequest,
         refreshUnreadCount
-    };
+    }), [
+        inboxes,
+        loadingInboxes,
+        loadInboxes,
+        conversations,
+        activeConversation,
+        messages,
+        unreadCount,
+        windowStatus,
+        logisticsContext,
+        activePartyRole,
+        shipmentParties,
+        pendingDraftConversation,
+        conversationError,
+        messagesError,
+        filters,
+        loadingConversations,
+        loadingMessages,
+        loadingContext,
+        sendingMessage,
+        loadConversations,
+        clearActiveConversation,
+        selectConversation,
+        loadShipmentConversations,
+        loadConversationByPhone,
+        loadConversationByTrackingNumber,
+        sendMessage,
+        toggleConversationStatus,
+        updateConversationLabels,
+        sendLocationRequest,
+        refreshUnreadCount
+    ]);
 
     return (
-        <SupportChatContext.Provider value={value}>
-            {children}
-        </SupportChatContext.Provider>
+        <SupportUnreadContext.Provider value={unreadValue}>
+            <SupportChatContext.Provider value={value}>
+                {children}
+            </SupportChatContext.Provider>
+        </SupportUnreadContext.Provider>
     );
 };
 

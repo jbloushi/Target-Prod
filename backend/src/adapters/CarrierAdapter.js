@@ -51,6 +51,15 @@ class CarrierAdapter {
     async getTracking(trackingNumber) {
         throw new Error('getTracking() must be implemented');
     }
+
+    /**
+     * Optional value-added services catalog for rate-card quotes
+     * @param {string} [currency='KWD']
+     * @returns {Array<Object>}
+     */
+    getOptionalServicesCatalog(currency = 'KWD') {
+        return [];
+    }
 }
 
 module.exports = CarrierAdapter;

@@ -125,57 +125,88 @@ function ensureDataDir() {
     }
 }
 
+let settingsCache = null;
+let settingsCacheMtimeMs = null;
+
+function mergeWithDefaults(parsed = {}) {
+    return {
+        ...DEFAULT_SETTINGS,
+        ...parsed,
+        carrierBranding: {
+            ...DEFAULT_SETTINGS.carrierBranding,
+            ...(parsed.carrierBranding || {})
+        },
+        weightDiscrepancy: {
+            ...DEFAULT_SETTINGS.weightDiscrepancy,
+            ...(parsed.weightDiscrepancy || {})
+        },
+        carrierEnvironments: {
+            ...DEFAULT_SETTINGS.carrierEnvironments,
+            ...(parsed.carrierEnvironments || {})
+        },
+        whatsapp: {
+            ...DEFAULT_SETTINGS.whatsapp,
+            ...Object.fromEntries(
+                Object.entries(parsed.whatsapp || {}).filter(([, val]) => val !== '' && val !== null && val !== undefined)
+            )
+        },
+        phenixSync: {
+            ...DEFAULT_SETTINGS.phenixSync,
+            ...(parsed.phenixSync || {})
+        },
+        ottu: {
+            ...DEFAULT_SETTINGS.ottu,
+            ...(parsed.ottu || {})
+        },
+        fleet: {
+            ...DEFAULT_SETTINGS.fleet,
+            ...(parsed.fleet || {})
+        },
+        fallbackPricing: {
+            ...DEFAULT_SETTINGS.fallbackPricing,
+            ...(parsed.fallbackPricing || {})
+        }
+    };
+}
+
 function getSystemSettings() {
     try {
+        if (settingsCache && settingsCacheMtimeMs !== null) {
+            try {
+                const stat = fs.statSync(SETTINGS_FILE_PATH);
+                if (stat.mtimeMs === settingsCacheMtimeMs) {
+                    return settingsCache;
+                }
+            } catch (statErr) {
+                if (statErr.code !== 'ENOENT') throw statErr;
+                settingsCache = null;
+                settingsCacheMtimeMs = null;
+            }
+        }
         ensureDataDir();
         if (!fs.existsSync(SETTINGS_FILE_PATH)) {
             fs.writeFileSync(SETTINGS_FILE_PATH, JSON.stringify(DEFAULT_SETTINGS, null, 2), 'utf8');
+            const stat = fs.statSync(SETTINGS_FILE_PATH);
+            settingsCache = DEFAULT_SETTINGS;
+            settingsCacheMtimeMs = stat.mtimeMs;
             return DEFAULT_SETTINGS;
         }
+        const stat = fs.statSync(SETTINGS_FILE_PATH);
         const data = fs.readFileSync(SETTINGS_FILE_PATH, 'utf8');
         const parsed = JSON.parse(data);
-        return {
-            ...DEFAULT_SETTINGS,
-            ...parsed,
-            carrierBranding: {
-                ...DEFAULT_SETTINGS.carrierBranding,
-                ...(parsed.carrierBranding || {})
-            },
-            weightDiscrepancy: {
-                ...DEFAULT_SETTINGS.weightDiscrepancy,
-                ...(parsed.weightDiscrepancy || {})
-            },
-            carrierEnvironments: {
-                ...DEFAULT_SETTINGS.carrierEnvironments,
-                ...(parsed.carrierEnvironments || {})
-            },
-            whatsapp: {
-                ...DEFAULT_SETTINGS.whatsapp,
-                ...Object.fromEntries(
-                    Object.entries(parsed.whatsapp || {}).filter(([, val]) => val !== '' && val !== null && val !== undefined)
-                )
-            },
-            phenixSync: {
-                ...DEFAULT_SETTINGS.phenixSync,
-                ...(parsed.phenixSync || {})
-            },
-            ottu: {
-                ...DEFAULT_SETTINGS.ottu,
-                ...(parsed.ottu || {})
-            },
-            fleet: {
-                ...DEFAULT_SETTINGS.fleet,
-                ...(parsed.fleet || {})
-            },
-            fallbackPricing: {
-                ...DEFAULT_SETTINGS.fallbackPricing,
-                ...(parsed.fallbackPricing || {})
-            }
-        };
+        const merged = mergeWithDefaults(parsed);
+        settingsCache = merged;
+        settingsCacheMtimeMs = stat.mtimeMs;
+        return merged;
     } catch (err) {
         logger.error('Error reading system settings file, using defaults:', err);
         return DEFAULT_SETTINGS;
     }
+}
+
+function invalidateSystemSettingsCache() {
+    settingsCache = null;
+    settingsCacheMtimeMs = null;
 }
 
 function updateSystemSettings(updates) {
@@ -219,6 +250,13 @@ function updateSystemSettings(updates) {
             }
         };
         fs.writeFileSync(SETTINGS_FILE_PATH, JSON.stringify(next, null, 2), 'utf8');
+        try {
+            const stat = fs.statSync(SETTINGS_FILE_PATH);
+            settingsCache = mergeWithDefaults(next);
+            settingsCacheMtimeMs = stat.mtimeMs;
+        } catch (_) {
+            invalidateSystemSettingsCache();
+        }
         logger.info('System settings successfully updated');
         return next;
     } catch (err) {
@@ -230,5 +268,6 @@ function updateSystemSettings(updates) {
 module.exports = {
     DEFAULT_SETTINGS,
     getSystemSettings,
-    updateSystemSettings
+    updateSystemSettings,
+    invalidateSystemSettingsCache
 };

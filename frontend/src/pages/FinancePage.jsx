@@ -7,7 +7,6 @@ import { useAuth } from '../context/AuthContext';
 import { useLanguage } from '../context/LanguageContext';
 import ExportButton from '../components/ExportButton';
 import FinanceReports from '../components/FinanceReports';
-import { generateInvoicePDF } from '../utils/pdfGenerator';
 import CashFlowDualBarChart from '../components/charts/CashFlowDualBarChart';
 import ShareOfWalletBar from '../components/charts/ShareOfWalletBar';
 import FinancialStatementsTab from '../components/accounting/FinancialStatementsTab';
@@ -600,6 +599,7 @@ const FinancePage = () => {
                 const res = await financeService.getInvoice(invoice.id);
                 if (res?.data) fullInvoice = res.data;
             }
+            const { generateInvoicePDF } = await import('../utils/pdfGenerator');
             await generateInvoicePDF(fullInvoice);
             enqueueSnackbar(lang === 'ar' ? 'تم تنزيل الفاتورة بنجاح' : 'Invoice PDF downloaded successfully', { variant: 'success' });
         } catch (error) {

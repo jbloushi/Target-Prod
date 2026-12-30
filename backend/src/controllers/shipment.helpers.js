@@ -526,7 +526,7 @@ const persistTrackingEvents = async (arg1, arg2, arg3, arg4) => {
  * Fetches latest tracking from carrier and returns updated history/status.
  * Note: Persistence (Prisma update) must be handled by the caller.
  */
-const syncCarrierTrackingHistory = async (shipment) => {
+const syncCarrierTrackingHistory = async (shipment, options = {}) => {
     const originalHistory = Array.isArray(shipment.history) ? shipment.history : [];
     const compactedOriginalHistory = compactHistory(originalHistory);
     const trackingNumber = resolveCarrierTrackingNumber(shipment);
@@ -577,7 +577,7 @@ const syncCarrierTrackingHistory = async (shipment) => {
             }
         }
 
-        if ((!tracking || !Array.isArray(tracking.events) || tracking.events.length === 0) && process.env.JEST_WORKER_ID === undefined) {
+        if (!options.skipHeadless && (!tracking || !Array.isArray(tracking.events) || tracking.events.length === 0) && process.env.JEST_WORKER_ID === undefined) {
             const cleanDigits = String(trackingNumber || '').replace(/^(?:TRK|ARM|DHL2|DHL|DGR2|DGR|FED|FDX|OTE|SMSA)-/i, '').trim();
             const universalTracking = require('../services/UniversalTrackingService');
             if (/^[345]\d{10}$/.test(cleanDigits)) {

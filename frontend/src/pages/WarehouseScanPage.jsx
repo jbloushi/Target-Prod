@@ -6,7 +6,6 @@ import StatusBadge from '../components/common/StatusBadge';
 import TradeRouteDisplay from '../components/common/TradeRouteDisplay';
 import ShipmentInspectorDrawer from '../components/common/ShipmentInspectorDrawer';
 import WarehouseIntakeModal from '../components/warehouse/WarehouseIntakeModal';
-import { generateCarrierManifestPDF } from '../utils/pdfGenerator';
 
 const QrScanner = lazy(() => import('react-qr-scanner'));
 
@@ -157,6 +156,7 @@ const WarehouseScanPage = () => {
             setManifestLoading(true);
             const res = await shipmentService.generateCarrierManifest({ carrier });
             if (res?.data) {
+                const { generateCarrierManifestPDF } = await import('../utils/pdfGenerator');
                 await generateCarrierManifestPDF(res.data);
             }
         } catch (err) {

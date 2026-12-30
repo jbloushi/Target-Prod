@@ -2062,6 +2062,18 @@ export const phenixService = {
       console.error('Error synchronizing Phenix ERP shipments:', error);
       throw error;
     }
+  },
+
+  getPhenixSyncRun: async (runId) => {
+    try {
+      const response = await api.get(`integrations/phenix/runs/${encodeURIComponent(runId)}`, {
+        timeout: 15000
+      });
+      return response.data;
+    } catch (error) {
+      console.error('Error fetching Phenix ERP sync run status:', error);
+      throw error;
+    }
   }
 };
 

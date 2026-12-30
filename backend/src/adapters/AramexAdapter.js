@@ -29,19 +29,20 @@ class AramexAdapter {
         this.name = 'Aramex';
         this.code = 'ARAMEX';
 
-        this.username = config.username || (isTest ? aramexTestUsername : aramexUsername) || process.env.ARAMEX_USERNAME;
-        this.password = config.password || (isTest ? aramexTestPassword : aramexPassword) || process.env.ARAMEX_PASSWORD;
-        this.accountNumber = config.accountNumber || (isTest ? aramexTestAccountNumber : aramexAccountNumber) || process.env.ARAMEX_ACCOUNT_NUMBER;
-        this.accountPin = config.accountPin || (isTest ? aramexTestAccountPin : aramexAccountPin) || process.env.ARAMEX_ACCOUNT_PIN;
-        this.accountEntity = config.accountEntity || (isTest ? aramexTestAccountEntity : aramexAccountEntity) || process.env.ARAMEX_ACCOUNT_ENTITY || 'KWI';
-        this.accountCountryCode = config.accountCountryCode || (isTest ? aramexTestAccountCountryCode : aramexAccountCountryCode) || process.env.ARAMEX_ACCOUNT_COUNTRY_CODE || 'KW';
+        const pick = (cfgVal, envVal, fallback = '') => (cfgVal !== undefined ? cfgVal : (envVal || fallback));
+        this.username = pick(config.username, isTest ? aramexTestUsername : aramexUsername, process.env.ARAMEX_USERNAME || '');
+        this.password = pick(config.password, isTest ? aramexTestPassword : aramexPassword, process.env.ARAMEX_PASSWORD || '');
+        this.accountNumber = pick(config.accountNumber, isTest ? aramexTestAccountNumber : aramexAccountNumber, process.env.ARAMEX_ACCOUNT_NUMBER || '');
+        this.accountPin = pick(config.accountPin, isTest ? aramexTestAccountPin : aramexAccountPin, process.env.ARAMEX_ACCOUNT_PIN || '');
+        this.accountEntity = pick(config.accountEntity, isTest ? aramexTestAccountEntity : aramexAccountEntity, process.env.ARAMEX_ACCOUNT_ENTITY || 'KWI');
+        this.accountCountryCode = pick(config.accountCountryCode, isTest ? aramexTestAccountCountryCode : aramexAccountCountryCode, process.env.ARAMEX_ACCOUNT_COUNTRY_CODE || 'KW');
         this.baseUrl = String(
             config.baseUrl || (isTest ? (aramexTestApiUrl || DEFAULT_UAT_URL) : (aramexApiUrl || DEFAULT_LIVE_URL))
         ).replace(/\/+$/, '');
     }
 
     hasOfficialCredentials() {
-        return Boolean(this.username && this.password);
+        return Boolean(this.username && this.password && this.accountNumber && this.accountPin);
     }
 
     _buildClientInfo() {
@@ -77,18 +78,24 @@ class AramexAdapter {
 
         const out = {
             Reference1: party.reference || '',
+            Reference2: '',
+            AccountNumber: fallbackAccountNumber || '',
             PartyAddress: this._toAramexAddress(party),
             Contact: {
+                Department: '',
                 PersonName: contactName,
+                Title: '',
                 CompanyName: companyName,
                 PhoneNumber1: phone,
+                PhoneNumber1Ext: '',
+                PhoneNumber2: '',
+                PhoneNumber2Ext: '',
+                FaxNumber: '',
                 CellPhone: phone,
-                EmailAddress: email
+                EmailAddress: email,
+                Type: ''
             }
         };
-        if (fallbackAccountNumber) {
-            out.AccountNumber = fallbackAccountNumber;
-        }
         return out;
     }
 
@@ -161,20 +168,181 @@ class AramexAdapter {
         }
     }
 
+    _resolveProductGroupAndType(origin = {}, destination = {}, payload = {}, serviceCode = null) {
+        const isDomestic = Boolean(
+            origin.CountryCode &&
+            destination.CountryCode &&
+            origin.CountryCode === destination.CountryCode
+        );
+        const isDocuments = payload.shipmentType === 'documents' || payload.isDocument === true;
+        const requested = String(serviceCode || payload.serviceCode || '').trim().toUpperCase();
+        const productGroup = isDomestic ? 'DOM' : 'EXP';
+
+        let productType;
+        if (isDomestic) {
+            productType = 'OND';
+        } else if (['PPX', 'EPX', 'PDX', 'PLX', 'GDX'].includes(requested)) {
+            productType = requested;
+        } else if (requested === 'P') {
+            productType = isDocuments ? 'PDX' : 'PPX';
+        } else {
+            productType = isDocuments ? 'PDX' : 'PPX';
+        }
+
+        return { isDomestic, productGroup, productType };
+    }
+
+    _extractDangerousGoods(payload = {}) {
+        const dg = payload.dangerousGoods || payload.origin?.dangerousGoods || {};
+        const contains = Boolean(dg?.contains && (dg.code || dg.unCode || dg.properShippingName));
+        if (!contains) {
+            return { contains: false };
+        }
+        const rawCode = String(dg.code || dg.unCode || '').replace(/^UN|^ID/i, '').trim();
+        return {
+            contains: true,
+            code: rawCode,
+            unCode: rawCode ? `UN${rawCode}` : '',
+            dgClass: String(dg.class || dg.dgClass || '').trim(),
+            properShippingName: String(dg.properShippingName || dg.name || 'Dangerous Goods').trim(),
+            packingGroup: String(dg.packingGroup || '').trim(),
+            customDescription: String(dg.customDescription || dg.marks || '').trim()
+        };
+    }
+
+    _extractAramexServices(payload = {}, dg = null) {
+        const rawList = [
+            ...(Array.isArray(payload.optionalServiceCodes) ? payload.optionalServiceCodes : []),
+            ...(Array.isArray(payload.optionalServices) ? payload.optionalServices : []),
+            ...(Array.isArray(payload.valueAddedServices) ? payload.valueAddedServices : []),
+            ...(Array.isArray(payload.origin?.optionalServiceCodes) ? payload.origin.optionalServiceCodes : [])
+        ];
+
+        const SERVICE_CODE_MAP = {
+            SIG: 'SIG',
+            SD: 'SIG',
+            DDP: 'DDP',
+            DD: 'DDP',
+            PRM: 'PRM',
+            PRIO_AM: 'PRM',
+            SA: 'SA',
+            AA: 'AA',
+            COD: 'CODS',
+            CODS: 'CODS',
+            II: 'INSR',
+            INS: 'INSR',
+            INSR: 'INSR',
+            DGR: 'DGR',
+            DG: 'DGR',
+            DG_SUR: 'DGR'
+        };
+
+        const resolved = new Set();
+        rawList.forEach((entry) => {
+            const code = typeof entry === 'string'
+                ? entry
+                : (entry?.serviceCode || entry?.code || '');
+            const normalized = String(code).trim().toUpperCase();
+            if (!normalized) return;
+            resolved.add(SERVICE_CODE_MAP[normalized] || normalized);
+        });
+
+        const effectiveDg = dg || this._extractDangerousGoods(payload);
+        if (effectiveDg.contains) {
+            resolved.add('DGR');
+        }
+        if (Number(payload.codAmount || 0) > 0) {
+            resolved.add('CODS');
+        }
+        if (Number(payload.insuredValue || 0) > 0) {
+            resolved.add('INSR');
+        }
+
+        return Array.from(resolved);
+    }
+
+    _formatGoodsDescription(baseDescription, dg = null) {
+        const cleanBase = String(baseDescription || 'Commercial Merchandise').trim();
+        if (!dg?.contains) return cleanBase;
+        const parts = ['DGR', dg.unCode, dg.dgClass, dg.properShippingName].filter(Boolean);
+        return `[${parts.join(' ')}] ${cleanBase}`.slice(0, 255);
+    }
+
+    getOptionalServicesCatalog(currency = 'KWD') {
+        return [
+            { serviceCode: 'SIG', serviceName: 'Direct Signature Required', totalPrice: 1.5, currency },
+            { serviceCode: 'DDP', serviceName: 'Delivered Duty Paid (DDP)', totalPrice: 5.0, currency },
+            { serviceCode: 'PRM', serviceName: 'Priority Morning Delivery (10:30 AM)', totalPrice: 3.0, currency },
+            { serviceCode: 'SA', serviceName: 'Government ID Verification', totalPrice: 2.5, currency },
+            { serviceCode: 'AA', serviceName: 'Saturday / Weekend Priority Delivery', totalPrice: 4.5, currency },
+            { serviceCode: 'DGR', serviceName: 'IATA Dangerous Goods Handling (DGR)', totalPrice: 8.5, currency }
+        ];
+    }
+
+    _buildOptionalServicesCatalog(currency = 'KWD') {
+        return this.getOptionalServicesCatalog(currency);
+    }
+
+    _buildShipmentDetails({ payload = {}, weight, pieces, description, productGroup, productType, originCountryCode, currency, dg, aramexServices, declaredValue = 0, includeCustoms = false }) {
+        const details = {
+            Dimensions: {
+                Length: Number(payload.length || 10),
+                Width: Number(payload.width || 10),
+                Height: Number(payload.height || 10),
+                Unit: 'CM'
+            },
+            ActualWeight: { Unit: 'KG', Value: weight },
+            ChargeableWeight: { Unit: 'KG', Value: weight },
+            NumberOfPieces: pieces,
+            ProductGroup: productGroup,
+            ProductType: productType,
+            PaymentType: 'P',
+            PaymentOptions: '',
+            DescriptionOfGoods: this._formatGoodsDescription(description, dg),
+            GoodsOriginCountry: originCountryCode || 'KW'
+        };
+        if (includeCustoms) {
+            details.CustomsValueAmount = {
+                CurrencyCode: currency,
+                Value: declaredValue > 0 ? declaredValue : 10
+            };
+        }
+        if (aramexServices.length > 0) {
+            details.Services = aramexServices.join(',');
+        }
+        if (Number(payload.codAmount || 0) > 0) {
+            details.CashOnDeliveryAmount = {
+                CurrencyCode: payload.codCurrency || currency,
+                Value: Number(payload.codAmount)
+            };
+        }
+        if (Number(payload.insuredValue || 0) > 0) {
+            details.InsuranceAmount = {
+                CurrencyCode: currency,
+                Value: Number(payload.insuredValue)
+            };
+        }
+        return details;
+    }
+
     /**
      * Calculate shipping rates via Aramex RateCalculator API (falls back to estimate in dev when credentials are absent)
      */
     async getRates(payload = {}) {
         const origin = this._toAramexAddress(payload.sender || payload.origin || {});
         const destination = this._toAramexAddress(payload.receiver || payload.destination || {});
-        const { weight, pieces } = this._extractWeightAndPieces(payload);
+        const { weight, pieces, description } = this._extractWeightAndPieces(payload);
         const currency = payload?.currency || 'KWD';
+        const dg = this._extractDangerousGoods(payload);
+        const aramexServices = this._extractAramexServices(payload, dg);
+        const { isDomestic, productGroup, productType } = this._resolveProductGroupAndType(origin, destination, payload);
 
         if (!this.hasOfficialCredentials()) {
             if (process.env.NODE_ENV === 'production' && !this.config.isTest) {
                 throw new Error('Aramex API credentials (ARAMEX_USERNAME / ARAMEX_PASSWORD) are not configured.');
             }
             const baseRate = Number((11.000 + weight * 2.2).toFixed(3));
+            const optionalServices = this._buildOptionalServicesCatalog(currency);
             return [
                 {
                     serviceName: 'Aramex Priority Parcel Express (PPX)',
@@ -183,7 +351,7 @@ class AramexAdapter {
                     totalPrice: baseRate,
                     currency,
                     deliveryDate: new Date(Date.now() + 2 * 24 * 60 * 60 * 1000).toISOString(),
-                    optionalServices: []
+                    optionalServices
                 },
                 {
                     serviceName: 'Aramex Value Express (EPX)',
@@ -192,36 +360,29 @@ class AramexAdapter {
                     totalPrice: Number((baseRate * 0.70).toFixed(3)),
                     currency,
                     deliveryDate: new Date(Date.now() + 5 * 24 * 60 * 60 * 1000).toISOString(),
-                    optionalServices: []
+                    optionalServices
                 }
             ];
         }
 
-        const isDomestic = origin.CountryCode && destination.CountryCode && origin.CountryCode === destination.CountryCode;
-        const productGroup = isDomestic ? 'DOM' : 'EXP';
-        const productType = isDomestic ? 'OND' : (payload.serviceCode === 'EPX' ? 'EPX' : 'PPX');
+        const shipmentDetails = this._buildShipmentDetails({
+            payload,
+            weight,
+            pieces,
+            description,
+            productGroup,
+            productType,
+            originCountryCode: origin.CountryCode,
+            currency,
+            dg,
+            aramexServices
+        });
 
         const requestBody = {
             ClientInfo: this._buildClientInfo(),
             OriginAddress: origin,
             DestinationAddress: destination,
-            ShipmentDetails: {
-                Dimensions: {
-                    Length: Number(payload.length || 10),
-                    Width: Number(payload.width || 10),
-                    Height: Number(payload.height || 10),
-                    Unit: 'CM'
-                },
-                ActualWeight: { Unit: 'KG', Value: weight },
-                ChargeableWeight: { Unit: 'KG', Value: weight },
-                NumberOfPieces: pieces,
-                ProductGroup: productGroup,
-                ProductType: productType,
-                PaymentType: 'P',
-                PaymentOptions: '',
-                DescriptionOfGoods: payload.description || 'General Cargo',
-                GoodsOriginCountry: origin.CountryCode || 'KW'
-            },
+            ShipmentDetails: shipmentDetails,
             PreferredCurrencyCode: currency
         };
 
@@ -231,7 +392,7 @@ class AramexAdapter {
             headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
             timeout: 15000
         });
-        await this._logToCarrier('CalculateRate', requestBody, res.data, res.status, Date.now() - startTime);
+        this._logToCarrier('CalculateRate', requestBody, res.data, res.status, Date.now() - startTime).catch(() => {});
 
         if (res.data?.HasErrors) {
             throw new Error(`Aramex RateCalculator error: ${this._extractAramexErrors(res.data)}`);
@@ -241,13 +402,17 @@ class AramexAdapter {
         const resCurrency = res.data?.TotalAmount?.CurrencyCode || currency;
         return [
             {
-                serviceName: productType === 'EPX' ? 'Aramex Value Express (EPX)' : (isDomestic ? 'Aramex Domestic Express (OND)' : 'Aramex Priority Parcel Express (PPX)'),
+                serviceName: productType === 'EPX'
+                    ? 'Aramex Value Express (EPX)'
+                    : productType === 'PDX'
+                    ? 'Aramex Priority Document Express (PDX)'
+                    : (isDomestic ? 'Aramex Domestic Express (OND)' : 'Aramex Priority Parcel Express (PPX)'),
                 serviceCode: productType,
                 carrierCode: 'ARAMEX',
                 totalPrice: Number(amount.toFixed(3)),
                 currency: resCurrency,
                 deliveryDate: new Date(Date.now() + (isDomestic ? 1 : 3) * 24 * 60 * 60 * 1000).toISOString(),
-                optionalServices: []
+                optionalServices: this._buildOptionalServicesCatalog(resCurrency)
             }
         ];
     }
@@ -281,55 +446,59 @@ class AramexAdapter {
         const receiver = payload.receiver || payload.destination || {};
         const shipper = this._toAramexParty(sender, this.accountNumber);
         const consignee = this._toAramexParty(receiver);
-        const isDomestic = shipper.PartyAddress.CountryCode === consignee.PartyAddress.CountryCode;
         const { weight, pieces, description, declaredValue } = this._extractWeightAndPieces(payload);
-
-        const resolvedService = String(serviceCode || payload.serviceCode || '').trim().toUpperCase();
-        const productGroup = isDomestic ? 'DOM' : 'EXP';
-        const productType = isDomestic
-            ? 'OND'
-            : (['PPX', 'EPX', 'PDX', 'PLX', 'GDX'].includes(resolvedService) ? resolvedService : 'PPX');
+        const dg = this._extractDangerousGoods(payload);
+        const aramexServices = this._extractAramexServices(payload, dg);
+        const { productGroup, productType } = this._resolveProductGroupAndType(
+            shipper.PartyAddress,
+            consignee.PartyAddress,
+            payload,
+            serviceCode
+        );
 
         const nowMs = Date.now();
         const dueMs = nowMs + 3 * 24 * 60 * 60 * 1000;
         const currency = payload.currency || 'KWD';
+
+        const details = this._buildShipmentDetails({
+            payload,
+            weight,
+            pieces,
+            description,
+            productGroup,
+            productType,
+            originCountryCode: shipper.PartyAddress.CountryCode,
+            currency,
+            dg,
+            aramexServices,
+            declaredValue,
+            includeCustoms: true
+        });
 
         const requestBody = {
             ClientInfo: this._buildClientInfo(),
             Shipments: [
                 {
                     Reference1: payload.trackingNumber || payload.reference || `TRG-${nowMs}`,
+                    Reference2: '',
+                    Reference3: '',
                     Shipper: shipper,
                     Consignee: consignee,
                     ShippingDateTime: `/Date(${nowMs})/`,
                     DueDate: `/Date(${dueMs})/`,
                     Comments: payload.specialInstructions || payload.instructions || '',
                     PickupLocation: 'Reception',
-                    Details: {
-                        Dimensions: {
-                            Length: Number(payload.length || 10),
-                            Width: Number(payload.width || 10),
-                            Height: Number(payload.height || 10),
-                            Unit: 'CM'
-                        },
-                        ActualWeight: { Unit: 'KG', Value: weight },
-                        ChargeableWeight: { Unit: 'KG', Value: weight },
-                        ProductGroup: productGroup,
-                        ProductType: productType,
-                        PaymentType: 'P',
-                        PaymentOptions: '',
-                        NumberOfPieces: pieces,
-                        DescriptionOfGoods: description,
-                        GoodsOriginCountry: shipper.PartyAddress.CountryCode,
-                        CustomsValueAmount: {
-                            CurrencyCode: currency,
-                            Value: declaredValue > 0 ? declaredValue : 10
-                        }
-                    }
+                    OperationsInstructions: '',
+                    AccountingInstrcutions: '', // Intentional Aramex ShippingAPI.V2 schema spelling
+                    Details: { Services: '', Items: [], ...details }
                 }
             ],
             Transaction: {
-                Reference1: payload.trackingNumber || `TX-${nowMs}`
+                Reference1: payload.trackingNumber || `TX-${nowMs}`,
+                Reference2: '',
+                Reference3: '',
+                Reference4: '',
+                Reference5: ''
             },
             LabelInfo: {
                 ReportID: 9201,
@@ -339,25 +508,32 @@ class AramexAdapter {
 
         const startTime = Date.now();
         const url = `${this.baseUrl}/Shipping/Service_1_0.svc/json/CreateShipments`;
-        const res = await axios.post(url, requestBody, {
-            headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-            timeout: 20000
-        });
+        let res;
+        try {
+            res = await axios.post(url, requestBody, {
+                headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+                timeout: 45000
+            });
+        } catch (httpErr) {
+            this._logToCarrier(
+                'CreateShipments',
+                requestBody,
+                httpErr.response?.data || { error: httpErr.message, code: httpErr.code || null, endpointUrl: url, isTest: this.config.isTest },
+                httpErr.response?.status || 504,
+                Date.now() - startTime,
+                null
+            ).catch(() => {});
+            throw httpErr;
+        }
         const created = Array.isArray(res.data?.Shipments) ? res.data.Shipments[0] : null;
-        await this._logToCarrier('CreateShipments', requestBody, res.data, res.status, Date.now() - startTime, created?.ID || null);
+        this._logToCarrier('CreateShipments', requestBody, res.data, res.status, Date.now() - startTime, created?.ID || null).catch(() => {});
 
         if (res.data?.HasErrors || created?.HasErrors || !created?.ID) {
             throw new Error(`Aramex CreateShipments error: ${this._extractAramexErrors(res.data)}`);
         }
 
         const awb = String(created.ID).trim();
-        let labelUrl = null;
-        if (created.ShipmentLabel?.LabelFileContents) {
-            const rawB64 = String(created.ShipmentLabel.LabelFileContents).trim();
-            labelUrl = rawB64.startsWith('data:') ? rawB64 : `data:application/pdf;base64,${rawB64}`;
-        } else if (created.ShipmentLabel?.LabelURL) {
-            labelUrl = created.ShipmentLabel.LabelURL;
-        }
+        let labelUrl = await this._resolveLabelUrl(created.ShipmentLabel, awb);
 
         if (!labelUrl) {
             try {
@@ -385,6 +561,35 @@ class AramexAdapter {
         };
     }
 
+    async _resolveLabelUrl(shipmentLabel, awb = '') {
+        if (!shipmentLabel) return null;
+        const rawContents = shipmentLabel.LabelFileContents;
+        if (Array.isArray(rawContents) && rawContents.length > 0) {
+            return `data:application/pdf;base64,${Buffer.from(rawContents).toString('base64')}`;
+        }
+        if (typeof rawContents === 'string' && rawContents.trim().length > 0) {
+            const rawB64 = rawContents.trim();
+            return rawB64.startsWith('data:') ? rawB64 : `data:application/pdf;base64,${rawB64}`;
+        }
+        if (shipmentLabel.LabelURL) {
+            const rawUrl = String(shipmentLabel.LabelURL).trim();
+            try {
+                const pdfRes = await axios.get(rawUrl, {
+                    responseType: 'arraybuffer',
+                    timeout: 15000
+                });
+                const buf = Buffer.from(pdfRes.data || '');
+                if (buf.length > 100 && buf.subarray(0, 4).toString('ascii') === '%PDF') {
+                    return `data:application/pdf;base64,${buf.toString('base64')}`;
+                }
+            } catch (dlErr) {
+                logger.warn(`[AramexAdapter] LabelURL download fallback for ${awb || 'shipment'}: ${dlErr.message}`);
+            }
+            return rawUrl;
+        }
+        return null;
+    }
+
     async book(payload) {
         return this.createShipment(payload);
     }
@@ -406,29 +611,36 @@ class AramexAdapter {
             OriginEntity: this.accountEntity || 'KWI',
             LabelInfo: {
                 ReportID: 9201,
-                ReportType: 'RPT'
+                ReportType: 'URL'
             }
         };
 
         const startTime = Date.now();
         const url = `${this.baseUrl}/Shipping/Service_1_0.svc/json/PrintLabel`;
-        const res = await axios.post(url, requestBody, {
-            headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-            timeout: 15000
-        });
-        await this._logToCarrier('PrintLabel', requestBody, res.data, res.status, Date.now() - startTime, cleanAwb);
+        let res;
+        try {
+            res = await axios.post(url, requestBody, {
+                headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+                timeout: 30000
+            });
+        } catch (httpErr) {
+            this._logToCarrier(
+                'PrintLabel',
+                requestBody,
+                httpErr.response?.data || { error: httpErr.message, code: httpErr.code || null },
+                httpErr.response?.status || 504,
+                Date.now() - startTime,
+                cleanAwb
+            ).catch(() => {});
+            throw httpErr;
+        }
+        this._logToCarrier('PrintLabel', requestBody, res.data, res.status, Date.now() - startTime, cleanAwb).catch(() => {});
 
         if (res.data?.HasErrors) {
             throw new Error(`Aramex PrintLabel error: ${this._extractAramexErrors(res.data)}`);
         }
 
-        let labelUrl = null;
-        if (res.data?.ShipmentLabel?.LabelFileContents) {
-            const rawB64 = String(res.data.ShipmentLabel.LabelFileContents).trim();
-            labelUrl = rawB64.startsWith('data:') ? rawB64 : `data:application/pdf;base64,${rawB64}`;
-        } else if (res.data?.ShipmentLabel?.LabelURL) {
-            labelUrl = res.data.ShipmentLabel.LabelURL;
-        }
+        const labelUrl = await this._resolveLabelUrl(res.data?.ShipmentLabel, cleanAwb);
 
         return {
             labelUrl,

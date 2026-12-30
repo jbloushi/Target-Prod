@@ -3,7 +3,7 @@ import { useNavigate, useLocation, Link } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import { useThemeMode } from '../../context/ThemeContext';
 import { useLanguage } from '../../context/LanguageContext';
-import SupportChatContext from '../../context/SupportChatContext';
+import SupportChatContext, { SupportUnreadContext } from '../../context/SupportChatContext';
 import { financeService } from '../../services/api';
 import { getRoleLabel } from '../../utils/roleLabels';
 import { CAPABILITIES, hasCapability, isUserRateSuppressed } from '../../utils/capabilities';
@@ -48,6 +48,18 @@ const V2_TO_V1_ROUTES = Object.entries(V1_TO_V2_ROUTES).reduce((acc, [v1, v2]) =
     if (!acc[v2]) acc[v2] = v1;
     return acc;
 }, {});
+
+const SupportUnreadBadge = React.memo(({ className, testId }) => {
+    const unreadCtx = useContext(SupportUnreadContext);
+    const chatCtx = useContext(SupportChatContext);
+    const count = unreadCtx ? unreadCtx.unreadCount : (chatCtx?.unreadCount || 0);
+    if (!count || count <= 0) return null;
+    return (
+        <span data-testid={testId} className={className}>
+            {count > 99 ? '99+' : count}
+        </span>
+    );
+});
 
 /**
  * Target Logistics Global — Master Top Navigation Bar
@@ -212,9 +224,6 @@ const Header = () => {
         navigate(getPreviewLandingPath('admin', location.pathname));
     };
 
-    const supportChat = useContext(SupportChatContext);
-    const unreadSupportCount = supportChat?.unreadCount || 0;
-
     // Check if route is active
     const isActive = (path) => {
         if (path === '/dashboard') return location.pathname === '/dashboard' || location.pathname === '/dashboard-v2';
@@ -307,14 +316,10 @@ const Header = () => {
                                 >
                                     <span className="material-symbols-outlined text-[16px]">support_agent</span>
                                     <span>{isRTL ? 'مركز الدعم' : 'Support'}</span>
-                                    {unreadSupportCount > 0 && (
-                                        <span
-                                            data-testid="header-support-unread-badge"
-                                            className="badge badge-primary badge-xs font-mono font-bold px-1.5 min-w-[18px] h-4"
-                                        >
-                                            {unreadSupportCount > 99 ? '99+' : unreadSupportCount}
-                                        </span>
-                                    )}
+                                    <SupportUnreadBadge
+                                        testId="header-support-unread-badge"
+                                        className="badge badge-primary badge-xs font-mono font-bold px-1.5 min-w-[18px] h-4"
+                                    />
                                 </Link>
                             )}
 
@@ -871,11 +876,10 @@ const Header = () => {
                                     <span className="material-symbols-outlined text-lg">support_agent</span>
                                     <span>{isRTL ? 'مركز الدعم' : 'Support'}</span>
                                 </div>
-                                {unreadSupportCount > 0 && (
-                                    <span className="badge badge-primary badge-xs font-mono font-bold" data-testid="mobile-support-unread-badge">
-                                        {unreadSupportCount > 99 ? '99+' : unreadSupportCount}
-                                    </span>
-                                )}
+                                <SupportUnreadBadge
+                                    testId="mobile-support-unread-badge"
+                                    className="badge badge-primary badge-xs font-mono font-bold"
+                                />
                             </Link>
                         )}
                     </div>

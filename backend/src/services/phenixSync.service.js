@@ -1024,13 +1024,25 @@ class PhenixSyncService {
             results: []
         };
 
-        const importRun = await phenixImportRunService.createRun({
-            from,
-            to,
-            carrierFilter: targetCarrier,
-            triggeredBy: opts.triggeredBy || 'system'
-        });
-        const importRunId = importRun?.id || null;
+        let importRunId = opts.existingRunId || null;
+        if (!importRunId) {
+            const importRun = await phenixImportRunService.createRun({
+                from,
+                to,
+                carrierFilter: targetCarrier,
+                triggeredBy: opts.triggeredBy || 'system'
+            });
+            importRunId = importRun?.id || null;
+        } else if (prisma.phenixImportRun?.update) {
+            await prisma.phenixImportRun.update({
+                where: { id: importRunId },
+                data: {
+                    windowFrom: new Date(Date.UTC(from.year, from.month - 1, from.day)),
+                    windowTo: new Date(Date.UTC(to.year, to.month - 1, to.day)),
+                    totalFetched: rows.length
+                }
+            }).catch(() => {});
+        }
 
         const orgCache = new Map();
         const shipmentsToSyncCarrier = [];

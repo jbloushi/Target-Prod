@@ -37,14 +37,16 @@ export const useShipmentStats = (organizationIdOrParams = null, options = {}) =>
     const queryString = searchParams.toString();
     const url = queryString ? `/api/shipments/stats?${queryString}` : '/api/shipments/stats';
 
-    const { data, error, isLoading } = useSWR(url, fetcher, {
+    const { data, error, isLoading, isValidating } = useSWR(url, fetcher, {
         refreshInterval: 60000, // Refresh every minute
         revalidateOnFocus: false,
+        keepPreviousData: true,
     });
 
     return {
         stats: data || { total: 0, pending: 0, pickedUp: 0, inTransit: 0, outForDelivery: 0, delivered: 0, exceptions: 0 },
         loading: isLoading,
+        isValidating,
         error
     };
 };

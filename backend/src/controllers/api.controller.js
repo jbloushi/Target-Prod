@@ -1047,32 +1047,19 @@ exports.getQuotation = async (req, res) => {
             }
         }
 
-        // Apply fallback pricing if no rates returned or carrier returned zero price (e.g. unpriced contract carrier)
-        if (rawRates.length === 0 || rawRates.every(r => Number(r.totalPrice || 0) <= 0)) {
-            const fallbackQuote = typeof PricingService.getFallbackRate === 'function' ? PricingService.getFallbackRate({
-                carrierCode: resolvedCarrierCode,
-                serviceCode: resolvedServiceCode,
-                destinationCountry: normalized.receiver?.countryCode || normalized.receiver?.country,
-                weight: normalized.weight,
-                packages: normalized.packages
-            }) : null;
-
-            if (fallbackQuote) {
-                rawRates = [fallbackQuote];
-            } else if (rawRates.length === 0) {
-                const weight = Array.isArray(normalized.packages) && normalized.packages.length > 0
-                    ? normalized.packages.reduce((sum, p) => sum + (Number(p.weight?.value || p.weight || 0) || 0), 0)
-                    : 1.0;
-                const estPrice = Number((10.000 + weight * 2.5).toFixed(3));
-                rawRates = [{
-                    serviceName: 'DHL Express Worldwide (Standard Rate)',
-                    serviceCode: resolvedServiceCode || 'P',
-                    carrier: resolvedCarrierCode,
-                    totalPrice: estPrice,
-                    currency: req.body.currency || 'KWD',
-                    estimatedDelivery: new Date(Date.now() + 3 * 24 * 60 * 60 * 1000).toISOString()
-                }];
-            }
+        if (rawRates.length === 0) {
+            const weight = Array.isArray(normalized.packages) && normalized.packages.length > 0
+                ? normalized.packages.reduce((sum, p) => sum + (Number(p.weight?.value || p.weight || 0) || 0), 0)
+                : 1.0;
+            const estPrice = Number((10.000 + weight * 2.5).toFixed(3));
+            rawRates = [{
+                serviceName: 'DHL Express Worldwide (Standard Rate)',
+                serviceCode: resolvedServiceCode || 'P',
+                carrier: resolvedCarrierCode,
+                totalPrice: estPrice,
+                currency: req.body.currency || 'KWD',
+                estimatedDelivery: new Date(Date.now() + 3 * 24 * 60 * 60 * 1000).toISOString()
+            }];
         }
 
         let visibleRates = resolvedServiceCode

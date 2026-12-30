@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useEffect } from 'react';
+import React, { createContext, useContext, useState, useEffect, useCallback, useMemo } from 'react';
 
 const LanguageContext = createContext();
 
@@ -1299,55 +1299,57 @@ export const LanguageProvider = ({ children }) => {
     }
   }, [lang]);
 
-  const toggleLanguage = () => {
+  const toggleLanguage = useCallback(() => {
     setLang(prev => (prev === 'en' ? 'ar' : 'en'));
-  };
+  }, []);
 
-  const setLanguage = (newLang) => {
+  const setLanguage = useCallback((newLang) => {
     if (newLang === 'en' || newLang === 'ar') {
       setLang(newLang);
     }
-  };
+  }, []);
 
-  const t = (key, fallback) => {
+  const t = useCallback((key, fallback) => {
     const currentDict = translations[lang] || translations.en;
     if (currentDict && currentDict[key] !== undefined) return currentDict[key];
     if (translations.en && translations.en[key] !== undefined) return translations.en[key];
     return fallback !== undefined ? fallback : key;
-  };
+  }, [lang]);
 
-  const getCountryName = (codeOrName) => {
+  const getCountryName = useCallback((codeOrName) => {
     if (!codeOrName) return '';
     const dict = countryNames[lang] || countryNames.en;
     return dict[codeOrName] || codeOrName;
-  };
+  }, [lang]);
 
-  const getCityName = (city) => {
+  const getCityName = useCallback((city) => {
     if (!city) return '';
     const dict = cityNames[lang] || cityNames.en;
     return dict[city] || city;
-  };
+  }, [lang]);
 
-  const formatRoute = (origin, destination) => {
+  const formatRoute = useCallback((origin, destination) => {
     const oCity = typeof origin === 'string' ? origin : origin?.city || origin?.countryCode || 'Kuwait';
     const dCity = typeof destination === 'string' ? destination : destination?.city || destination?.countryCode || 'Riyadh';
     const o = getCityName(oCity) || getCountryName(oCity) || oCity;
     const d = getCityName(dCity) || getCountryName(dCity) || dCity;
     const arrow = lang === 'ar' ? '←' : '→';
     return `${o} ${arrow} ${d}`;
-  };
+  }, [lang, getCityName, getCountryName]);
+
+  const value = useMemo(() => ({
+    lang,
+    isRTL: lang === 'ar',
+    toggleLanguage,
+    setLanguage,
+    t,
+    getCountryName,
+    getCityName,
+    formatRoute
+  }), [lang, toggleLanguage, setLanguage, t, getCountryName, getCityName, formatRoute]);
 
   return (
-    <LanguageContext.Provider value={{
-      lang,
-      isRTL: lang === 'ar',
-      toggleLanguage,
-      setLanguage,
-      t,
-      getCountryName,
-      getCityName,
-      formatRoute
-    }}>
+    <LanguageContext.Provider value={value}>
       {children}
     </LanguageContext.Provider>
   );

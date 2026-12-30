@@ -52,6 +52,7 @@ export const AdminOrganizationsV2Page = () => {
 
     const [selectedMemberToAdd, setSelectedMemberToAdd] = useState('');
     const [memberLoading, setMemberLoading] = useState(false);
+    const [removingMemberId, setRemovingMemberId] = useState(null);
 
     const [formData, setFormData] = useState({
         name: '',
@@ -243,7 +244,8 @@ export const AdminOrganizationsV2Page = () => {
     };
 
     const handleRemoveMember = async (memberId) => {
-        if (!editingOrg) return;
+        if (!editingOrg || removingMemberId) return;
+        setRemovingMemberId(memberId);
         try {
             await organizationService.removeMember(editingOrg.id, memberId);
             enqueueSnackbar(lang === 'ar' ? 'تمت إزالة العضو' : 'Member unassigned', { variant: 'success' });
@@ -254,6 +256,8 @@ export const AdminOrganizationsV2Page = () => {
             fetchOrgs();
         } catch (err) {
             enqueueSnackbar(err?.response?.data?.error || (lang === 'ar' ? 'فشل إزالة العضو' : 'Failed to remove member'), { variant: 'error' });
+        } finally {
+            setRemovingMemberId(null);
         }
     };
 
@@ -797,8 +801,20 @@ export const AdminOrganizationsV2Page = () => {
                                     <option key={u.id} value={u.id}>{u.name} ({u.email})</option>
                                 ))}
                             </select>
-                            <button type="button" disabled={!selectedMemberToAdd || memberLoading} onClick={handleAddMember} className="px-3.5 py-2 rounded-xl bg-primary text-white text-xs font-bold shrink-0 cursor-pointer disabled:opacity-50">
-                                {lang === 'ar' ? 'إضافة' : 'Assign'}
+                            <button
+                                type="button"
+                                disabled={!selectedMemberToAdd || memberLoading}
+                                onClick={handleAddMember}
+                                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-primary text-white text-xs font-bold shrink-0 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                            >
+                                {memberLoading && (
+                                    <span className="loading loading-spinner loading-xs" aria-hidden="true" />
+                                )}
+                                <span>
+                                    {memberLoading
+                                        ? (lang === 'ar' ? 'جاري الإضافة...' : 'Assigning...')
+                                        : (lang === 'ar' ? 'إضافة' : 'Assign')}
+                                </span>
                             </button>
                         </div>
 
@@ -821,8 +837,20 @@ export const AdminOrganizationsV2Page = () => {
                                             </div>
                                             <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate" dir="ltr">{m.email}</div>
                                         </div>
-                                        <button type="button" onClick={() => handleRemoveMember(m.id)} className="px-2.5 py-1 rounded-lg bg-rose-50 dark:bg-rose-950/40 text-rose-700 dark:text-rose-300 text-xs font-bold shrink-0 cursor-pointer">
-                                            {lang === 'ar' ? 'إزالة' : 'Remove'}
+                                        <button
+                                            type="button"
+                                            disabled={removingMemberId === m.id}
+                                            onClick={() => handleRemoveMember(m.id)}
+                                            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-rose-50 dark:bg-rose-950/40 text-rose-700 dark:text-rose-300 text-xs font-bold shrink-0 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
+                                        >
+                                            {removingMemberId === m.id && (
+                                                <span className="loading loading-spinner loading-xs" aria-hidden="true" />
+                                            )}
+                                            <span>
+                                                {removingMemberId === m.id
+                                                    ? (lang === 'ar' ? 'جاري الإزالة...' : 'Removing...')
+                                                    : (lang === 'ar' ? 'إزالة' : 'Remove')}
+                                            </span>
                                         </button>
                                     </div>
                                 ))

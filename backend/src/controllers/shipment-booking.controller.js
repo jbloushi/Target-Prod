@@ -98,14 +98,17 @@ exports.getQuotes = async (req, res) => {
                         weight: req.body.weight,
                         packages: req.body.packages
                     });
+                    const aramexOptionalServices = carrierCode === 'ARAMEX'
+                        ? CarrierFactory.getAdapter('ARAMEX').getOptionalServicesCatalog(rateCardResult.currency || 'KWD')
+                        : [];
                     rawQuotes = [{
                         serviceName: (carrierCode === 'DGR' || carrierCode === 'DGR2') ? 'Express Worldwide' : 'Express Service',
-                        serviceCode: serviceCode || (carrierCode === 'SMSA' ? 'EDDL' : 'P'),
+                        serviceCode: serviceCode || (carrierCode === 'SMSA' ? 'EDDL' : (carrierCode === 'ARAMEX' ? 'PPX' : 'P')),
                         carrierCode,
                         totalPrice: rateCardResult.totalPrice,
                         currency: rateCardResult.currency || 'KWD',
                         deliveryDate: new Date(Date.now() + 3 * 24 * 60 * 60 * 1000).toISOString(),
-                        optionalServices: [],
+                        optionalServices: aramexOptionalServices,
                         rateCardResult
                     }];
                 }
@@ -119,21 +122,14 @@ exports.getQuotes = async (req, res) => {
             rawQuotes = await carrier.getRates({ ...req.body, carrierCode, serviceCode, isTest, environment });
         }
 
-        if (rawQuotes.length === 0 || rawQuotes.every(q => Number(q.totalPrice || 0) <= 0)) {
-            const fallbackQuote = typeof PricingService.getFallbackRate === 'function' ? PricingService.getFallbackRate({
-                carrierCode,
-                serviceCode,
-                destinationCountry: req.body.receiver?.countryCode || req.body.receiver?.country,
-                weight: req.body.weight,
-                packages: req.body.packages
-            }) : null;
-            if (fallbackQuote) {
-                rawQuotes = [fallbackQuote];
-            }
-        }
-
         const visibleQuotes = serviceCode
-            ? rawQuotes.filter(quote => String(quote.serviceCode || '').toUpperCase() === String(serviceCode).toUpperCase())
+            ? rawQuotes.filter(quote => {
+                const qCode = String(quote.serviceCode || '').toUpperCase();
+                const reqCode = String(serviceCode).toUpperCase();
+                if (qCode === reqCode) return true;
+                if (carrierCode === 'ARAMEX' && reqCode === 'P' && (qCode === 'PPX' || qCode === 'OND')) return true;
+                return false;
+            })
             : rawQuotes;
 
         if (serviceCode && visibleQuotes.length === 0) {

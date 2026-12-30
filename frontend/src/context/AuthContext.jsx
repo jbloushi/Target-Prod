@@ -1,4 +1,4 @@
-import React, { createContext, useState, useContext, useEffect, useCallback, useMemo } from 'react';
+import React, { createContext, useState, useContext, useEffect, useCallback, useMemo, useRef } from 'react';
 import api from '../services/api';
 
 import { getCapabilitiesForRole, isPlatformRole, isOrgRole } from '../utils/capabilities';
@@ -15,6 +15,7 @@ export const useAuth = () => useContext(AuthContext);
 
 const IDLE_TIMEOUT_MS = 30 * 60 * 1000; // 30 minutes
 const LAST_ACTIVITY_KEY = 'lastActivityAt';
+const ACTIVITY_FLUSH_INTERVAL_MS = 20 * 1000; // Flush activity to localStorage at most every 20s
 
 export const AuthProvider = ({ children }) => {
     const [realUser, setRealUser] = useState(null);
@@ -73,14 +74,20 @@ export const AuthProvider = ({ children }) => {
         [capabilities]
     );
 
-    const login = async (email, password) => {
+    const lastActivityRef = useRef(0);
+    const lastFlushedActivityRef = useRef(0);
+
+    const login = useCallback(async (email, password) => {
         try {
             setLoading(true);
             setError(null);
             const res = await api.post('/auth/login', { email, password });
 
             const { data } = res.data;
-            localStorage.setItem(LAST_ACTIVITY_KEY, String(Date.now()));
+            const now = Date.now();
+            lastActivityRef.current = now;
+            lastFlushedActivityRef.current = now;
+            localStorage.setItem(LAST_ACTIVITY_KEY, String(now));
             clearStoredPreviewRole();
             setPreviewRoleState(null);
             setRealUser(data.user);
@@ -97,9 +104,9 @@ export const AuthProvider = ({ children }) => {
         } finally {
             setLoading(false);
         }
-    };
+    }, []);
 
-    const requestOtp = async (phone) => {
+    const requestOtp = useCallback(async (phone) => {
         try {
             setError(null);
             const res = await api.post('/auth/request-otp', { phone });
@@ -112,16 +119,19 @@ export const AuthProvider = ({ children }) => {
             setError(typeof message === 'string' ? message : 'Failed to send OTP');
             throw err;
         }
-    };
+    }, []);
 
-    const loginWithOtp = async (phone, otp) => {
+    const loginWithOtp = useCallback(async (phone, otp) => {
         try {
             setLoading(true);
             setError(null);
             const res = await api.post('/auth/verify-otp', { phone, otp });
 
             const { data } = res.data;
-            localStorage.setItem(LAST_ACTIVITY_KEY, String(Date.now()));
+            const now = Date.now();
+            lastActivityRef.current = now;
+            lastFlushedActivityRef.current = now;
+            localStorage.setItem(LAST_ACTIVITY_KEY, String(now));
             clearStoredPreviewRole();
             setPreviewRoleState(null);
             setRealUser(data.user);
@@ -136,16 +146,19 @@ export const AuthProvider = ({ children }) => {
         } finally {
             setLoading(false);
         }
-    };
+    }, []);
 
-    const signup = async (userData) => {
+    const signup = useCallback(async (userData) => {
         try {
             setLoading(true);
             setError(null);
             const res = await api.post('/auth/signup', userData);
 
             const { data } = res.data;
-            localStorage.setItem(LAST_ACTIVITY_KEY, String(Date.now()));
+            const now = Date.now();
+            lastActivityRef.current = now;
+            lastFlushedActivityRef.current = now;
+            localStorage.setItem(LAST_ACTIVITY_KEY, String(now));
             clearStoredPreviewRole();
             setPreviewRoleState(null);
             setRealUser(data.user);
@@ -157,7 +170,7 @@ export const AuthProvider = ({ children }) => {
         } finally {
             setLoading(false);
         }
-    };
+    }, []);
 
     const logout = useCallback(() => {
         void api.post('/auth/logout').catch(() => {});
@@ -203,14 +216,28 @@ export const AuthProvider = ({ children }) => {
         if (!realUser) return;
 
         const touchActivity = () => {
-            localStorage.setItem(LAST_ACTIVITY_KEY, String(Date.now()));
+            const now = Date.now();
+            lastActivityRef.current = now;
+            if (now - lastFlushedActivityRef.current >= ACTIVITY_FLUSH_INTERVAL_MS) {
+                lastFlushedActivityRef.current = now;
+                localStorage.setItem(LAST_ACTIVITY_KEY, String(now));
+            }
         };
 
         const enforceIdleTimeout = () => {
-            const lastActivityAt = Number(localStorage.getItem(LAST_ACTIVITY_KEY) || 0);
+            const storedActivityAt = Number(localStorage.getItem(LAST_ACTIVITY_KEY) || 0);
+            const lastActivityAt = Math.max(lastActivityRef.current, storedActivityAt);
             if (!lastActivityAt) {
-                touchActivity();
+                const now = Date.now();
+                lastActivityRef.current = now;
+                lastFlushedActivityRef.current = now;
+                localStorage.setItem(LAST_ACTIVITY_KEY, String(now));
                 return;
+            }
+
+            if (lastActivityRef.current > storedActivityAt) {
+                lastFlushedActivityRef.current = lastActivityRef.current;
+                localStorage.setItem(LAST_ACTIVITY_KEY, String(lastActivityRef.current));
             }
 
             if (Date.now() - lastActivityAt >= IDLE_TIMEOUT_MS) {
@@ -218,7 +245,11 @@ export const AuthProvider = ({ children }) => {
             }
         };
 
-        touchActivity();
+        const now = Date.now();
+        lastActivityRef.current = now;
+        lastFlushedActivityRef.current = now;
+        localStorage.setItem(LAST_ACTIVITY_KEY, String(now));
+
         const activityEvents = ['click', 'keydown', 'mousemove', 'scroll', 'touchstart'];
         activityEvents.forEach((eventName) => window.addEventListener(eventName, touchActivity, { passive: true }));
 
@@ -230,35 +261,54 @@ export const AuthProvider = ({ children }) => {
         };
     }, [realUser, logout]);
 
+    const contextValue = useMemo(() => ({
+        user: effectiveUser,
+        realUser,
+        isRealAdmin,
+        previewRole,
+        isPreviewingRole,
+        setPreviewRole,
+        clearPreviewRole,
+        loading,
+        error,
+        login,
+        loginWithOtp,
+        requestOtp,
+        signup,
+        register: signup,
+        logout,
+        refreshUser: loadUser,
+        isAuthenticated: !!effectiveUser,
+        isPlatform: isPlatformRole(effectiveUser?.role),
+        isPlatformRole: isPlatformRole(effectiveUser?.role),
+        isOrgRole: isOrgRole(effectiveUser?.role),
+        isStaff: ['staff', 'admin', 'manager', 'accounting', 'driver'].includes(effectiveUser?.role),
+        isAdmin: effectiveUser?.role === 'admin',
+        isManager: effectiveUser?.role === 'manager',
+        isAccounting: effectiveUser?.role === 'accounting',
+        isAccountant: effectiveUser?.role === 'accounting' || effectiveUser?.role === 'admin',
+        can,
+    }), [
+        effectiveUser,
+        realUser,
+        isRealAdmin,
+        previewRole,
+        isPreviewingRole,
+        setPreviewRole,
+        clearPreviewRole,
+        loading,
+        error,
+        login,
+        loginWithOtp,
+        requestOtp,
+        signup,
+        logout,
+        loadUser,
+        can,
+    ]);
+
     return (
-        <AuthContext.Provider value={{
-            user: effectiveUser,
-            realUser,
-            isRealAdmin,
-            previewRole,
-            isPreviewingRole,
-            setPreviewRole,
-            clearPreviewRole,
-            loading,
-            error,
-            login,
-            loginWithOtp,
-            requestOtp,
-            signup,
-            register: signup,
-            logout,
-            refreshUser: loadUser,
-            isAuthenticated: !!effectiveUser,
-            isPlatform: isPlatformRole(effectiveUser?.role),
-            isPlatformRole: isPlatformRole(effectiveUser?.role),
-            isOrgRole: isOrgRole(effectiveUser?.role),
-            isStaff: ['staff', 'admin', 'manager', 'accounting', 'driver'].includes(effectiveUser?.role),
-            isAdmin: effectiveUser?.role === 'admin',
-            isManager: effectiveUser?.role === 'manager',
-            isAccounting: effectiveUser?.role === 'accounting',
-            isAccountant: effectiveUser?.role === 'accounting' || effectiveUser?.role === 'admin',
-            can,
-        }}>
+        <AuthContext.Provider value={contextValue}>
             {children}
         </AuthContext.Provider>
     );

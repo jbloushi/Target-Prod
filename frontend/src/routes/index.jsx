@@ -1,7 +1,7 @@
 import React, { Suspense, lazy } from 'react';
 import { Routes, Route, Navigate, useParams } from 'react-router-dom';
 import Layout from '../components/layout/Layout';
-import { RolePreviewBanner } from '../ui';
+import { Loader, RolePreviewBanner } from '../ui';
 import { useAuth } from '../context/AuthContext';
 import { getDefaultLandingPath, getStoredUiVersion } from '../utils/uiVersion';
 
@@ -85,7 +85,13 @@ const ProtectedRoute = ({ children, allowedRoles }) => {
 
 const RootRedirect = () => {
   const { isAuthenticated, loading, user } = useAuth();
-  if (loading) return null;
+  if (loading) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-slate-50 dark:bg-slate-950">
+        <Loader centered text="Loading workspace..." />
+      </div>
+    );
+  }
   if (isAuthenticated && user) {
     return <Navigate to={getDefaultLandingPath(user.role)} replace />;
   }
@@ -107,7 +113,13 @@ const StandalonePreviewShell = ({ children }) => (
 
 const AppRoutes = () => {
   return (
-    <Suspense fallback={<div style={{ padding: '24px' }}>Loading...</div>}>
+    <Suspense
+      fallback={
+        <div className="min-h-[60vh] flex items-center justify-center">
+          <Loader centered text="Loading workspace..." />
+        </div>
+      }
+    >
       <Routes>
         <Route path="/login" element={<LoginPage />} />
         <Route path="/signup" element={<SignupPage />} />

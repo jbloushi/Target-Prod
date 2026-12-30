@@ -49,6 +49,11 @@ router.post(
     authorize('CREATE_SHIPMENTS'),
     integrationController.syncPhenixShipments
 );
+router.get(
+    '/phenix/runs/:runId',
+    authorize('VIEW_ALL_SHIPMENTS'),
+    integrationController.getPhenixSyncRun
+);
 
 module.exports = router;
 

@@ -45,10 +45,18 @@ exports.getPublicShipment = async (req, res) => {
             (shipment.history.length === 1 && shipment.history[0]?.source !== 'carrier')
         ));
 
-        // Sync carrier tracking into the unified history (synchronous if explicit or has only baseline event)
-        if (isExplicitRefresh || hasOnlyBaseline) {
+        // Never block normal GETs on external carrier APIs/Puppeteer.
+        // Only run synchronous refresh on explicit ?refresh=true with a strict 8s timeout.
+        if (isExplicitRefresh) {
             try {
-                const updates = await syncCarrierTrackingHistory(shipment);
+                let timer;
+                const timeoutPromise = new Promise((_, reject) => {
+                    timer = setTimeout(() => reject(new Error('Tracking refresh timed out')), 8000);
+                });
+                const updates = await Promise.race([
+                    syncCarrierTrackingHistory(shipment, { skipHeadless: true }),
+                    timeoutPromise
+                ]).finally(() => clearTimeout(timer));
                 if (updates) {
                     const dataToUpdate = {
                         history: updates.history,
@@ -71,9 +79,9 @@ exports.getPublicShipment = async (req, res) => {
                 }
                 markTrackingSynced(shipment.trackingNumber);
             } catch (err) {
-                logger.warn(`Public tracking: carrier sync failed for ${trackingNumber}: ${err.message}`);
+                logger.warn(`Public tracking: explicit carrier refresh skipped for ${trackingNumber}: ${err.message}`);
             }
-        } else if (isTrackingSyncDue(shipment)) {
+        } else if (hasOnlyBaseline || isTrackingSyncDue(shipment)) {
             triggerBackgroundTrackingSync(shipment, syncCarrierTrackingHistory);
         }
 
@@ -115,43 +123,7 @@ exports.getPublicShipment = async (req, res) => {
             location: h.location?.formattedAddress || h.location?.city || (typeof h.location === 'string' ? h.location : '')
         })).filter((event) => event.timestamp);
 
-        let rawEvents = [];
-        const carrierTrackingNumber = resolveCarrierTrackingNumber(shipment);
-        const carrierCode = (shipment?.carrierCode || shipment?.carrier || 'DGR').toUpperCase();
-
-        // Only perform live carrier query on explicit refresh or if no persisted events exist at all
-        if (carrierTrackingNumber && (isExplicitRefresh || persistedEvents.length === 0)) {
-            try {
-                const isTest = shipment.pricingSnapshot?.isTest === true || shipment.pricingSnapshot?.environment === 'test';
-                const environment = isTest ? 'test' : (shipment.pricingSnapshot?.environment || 'production');
-                const carrier = CarrierFactory.getAdapter(carrierCode, { isTest, environment });
-                const tracking = await carrier.getTracking(carrierTrackingNumber);
-                const carrierEvents = (tracking?.events || []).map((event) => ({
-                    source: 'carrier',
-                    status: resolveEventNormalizedStatus({
-                        statusCode: event.statusCode,
-                        status: tracking?.status || shipment.status || 'booked',
-                        description: event.description
-                    }),
-                    description: event.description || '',
-                    timestamp: event.timestamp,
-                    localTimestamp: event.localTimestamp || null,
-                    timezoneOffset: event.timezoneOffset || null,
-                    location: event.location || ''
-                }));
-                rawEvents = [...persistedEvents, ...carrierEvents]
-                    .filter((event) => event.timestamp)
-                    .sort((a, b) => new Date(b.timestamp) - new Date(a.timestamp));
-                markTrackingSynced(shipment.trackingNumber);
-            } catch (carrierError) {
-                logger.warn(`Public tracking: carrier event fetch failed for ${trackingNumber}: ${carrierError.message}`);
-            }
-        }
-
-        if (rawEvents.length === 0) {
-            // Fallback to persisted merged history if carrier feed is unavailable.
-            rawEvents = persistedEvents.sort((a, b) => new Date(b.timestamp) - new Date(a.timestamp));
-        }
+        const rawEvents = persistedEvents.sort((a, b) => new Date(b.timestamp) - new Date(a.timestamp));
         const originLocation = shipment.origin?.formattedAddress || shipment.origin?.city || '';
         let events = buildDisplayHistory(rawEvents, { originLocation }).sort((a, b) => new Date(b.timestamp) - new Date(a.timestamp));
         if (events.length === 0 && Array.isArray(shipment.history) && shipment.history.length > 0) {

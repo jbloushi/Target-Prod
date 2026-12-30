@@ -81,6 +81,16 @@ function resolveDateRange({ startDate, endDate, from, to, period }) {
     return null;
 }
 
+// Short-TTL in-memory cache for GET /api/shipments/stats
+const STATS_CACHE_TTL_MS = 30 * 1000;
+const STATS_CACHE_MAX_SIZE = 200;
+const statsCache = new Map(); // cacheKey -> { data, expiresAt }
+
+const invalidateStatsCache = () => {
+    statsCache.clear();
+};
+exports.invalidateStatsCache = invalidateStatsCache;
+
 /**
  * Get shipment statistics (Status counts and Monthly volume)
  * @route GET /api/shipments/stats
@@ -120,28 +130,60 @@ exports.getShipmentStats = async (req, res) => {
             }
         }
 
-        // Auto-sync and heal all exceptions before aggregating stats to ensure exact counts
-        try {
-            await autoSyncAllExceptions(prisma);
-        } catch (_) {}
+        const canViewFinance = hasCapability(req.user.role, 'VIEW_FINANCE');
+        const canViewCosts = hasCapability(req.user.role, 'VIEW_COST_DATA');
 
-        // 1. Group by Status
-        const statusGroups = await prisma.shipment.groupBy({
-            by: ['status'],
+        const cacheKey = JSON.stringify({
             where,
-            _count: {
-                _all: true
-            }
+            canViewFinance,
+            canViewCosts
         });
+        const cached = statsCache.get(cacheKey);
+        if (cached && cached.expiresAt > Date.now()) {
+            return res.status(200).json({ success: true, data: cached.data });
+        }
 
-        // 2. Monthly Stats (Last 6 months)
         const sixMonthsAgo = new Date();
         sixMonthsAgo.setMonth(sixMonthsAgo.getMonth() - 6);
-        
-        const monthlyShipments = await prisma.shipment.findMany({
-            where: { ...where, createdAt: { gte: sixMonthsAgo } },
-            select: { createdAt: true }
-        });
+
+        const sevenDaysAgo = new Date();
+        sevenDaysAgo.setDate(sevenDaysAgo.getDate() - 6);
+        sevenDaysAgo.setHours(0, 0, 0, 0);
+
+        const shipmentSelect = {
+            origin: true,
+            destination: true,
+            status: true,
+            carrierCode: true,
+            createdAt: true,
+            updatedAt: true,
+            ...(canViewFinance ? { price: true, totalPaid: true } : {}),
+            ...(canViewCosts ? { costPrice: true } : {})
+        };
+
+        // Run independent stats queries in parallel (no blocking autoSyncAllExceptions on GET)
+        const [statusGroups, monthlyShipments, recentWeeklyShipments, allShipments] = await Promise.all([
+            prisma.shipment.groupBy({
+                by: ['status'],
+                where,
+                _count: {
+                    _all: true
+                }
+            }),
+            prisma.shipment.findMany({
+                where: { ...where, createdAt: { gte: sixMonthsAgo } },
+                select: { createdAt: true }
+            }),
+            prisma.shipment.findMany({
+                where: { ...where, createdAt: { gte: sevenDaysAgo } },
+                select: { createdAt: true }
+            }),
+            prisma.shipment.findMany({
+                where,
+                select: shipmentSelect
+            })
+        ]);
+
         const monthlyStats = Object.values(monthlyShipments.reduce((acc, shipment) => {
             const createdAt = new Date(shipment.createdAt);
             const key = `${createdAt.getFullYear()}-${createdAt.getMonth() + 1}`;
@@ -151,16 +193,6 @@ exports.getShipmentStats = async (req, res) => {
             acc[key].count += 1;
             return acc;
         }, {})).sort((a, b) => (a.year - b.year) || (a.month - b.month));
-
-        // 3. Weekly Daily Stats (Past 7 days)
-        const sevenDaysAgo = new Date();
-        sevenDaysAgo.setDate(sevenDaysAgo.getDate() - 6);
-        sevenDaysAgo.setHours(0, 0, 0, 0);
-
-        const recentWeeklyShipments = await prisma.shipment.findMany({
-            where: { ...where, createdAt: { gte: sevenDaysAgo } },
-            select: { createdAt: true }
-        });
 
         const dayNamesEn = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
         const dayNamesAr = ['الأحد', 'الإثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت'];
@@ -177,23 +209,6 @@ exports.getShipmentStats = async (req, res) => {
                 count: dayCount
             });
         }
-
-        // 4. Dynamic Trade Corridors & Carrier Breakdown from live shipments
-        const allShipments = await prisma.shipment.findMany({
-            where,
-            select: { 
-                origin: true, 
-                destination: true, 
-                status: true, 
-                carrierCode: true,
-                price: true,
-                costPrice: true,
-                totalPaid: true,
-                remainingBalance: true,
-                createdAt: true,
-                updatedAt: true
-            }
-        });
 
         const COUNTRY_INFO = {
             'KW': { flag: '🇰🇼', name: 'Kuwait', nameAr: 'الكويت', hub: 'Kuwait City', mode: 'Local Network' },
@@ -425,9 +440,6 @@ exports.getShipmentStats = async (req, res) => {
         });
 
         // Live Financial Summary (Role & capability scoped: only for Admin, Manager/Target Owner, and Accounting)
-        const canViewFinance = hasCapability(req.user.role, 'VIEW_FINANCE');
-        const canViewCosts = hasCapability(req.user.role, 'VIEW_COST_DATA');
-
         if (canViewFinance) {
             let totalBilled = 0;
             let totalPaid = 0;
@@ -502,6 +514,12 @@ exports.getShipmentStats = async (req, res) => {
             byCarrier: Object.fromEntries(carriers.map(c => [c.code, c.kvi]))
         };
 
+        if (statsCache.size >= STATS_CACHE_MAX_SIZE) {
+            const oldestKey = statsCache.keys().next().value;
+            if (oldestKey) statsCache.delete(oldestKey);
+        }
+        statsCache.set(cacheKey, { data: result, expiresAt: Date.now() + STATS_CACHE_TTL_MS });
+
         res.status(200).json({ success: true, data: result });
     } catch (error) {
         logger.error('Error fetching shipment stats:', error);
@@ -525,11 +543,6 @@ exports.getTriageShipments = async (req, res) => {
         } else {
             where = scopeShipmentWhere(req, where);
         }
-
-        // Auto-sync any hold/exception states from recent checkpoint events
-        try {
-            await autoSyncAllExceptions(prisma);
-        } catch (_) {}
 
         const triageWhere = mergeScope({ ...where }, {
             OR: [
@@ -728,6 +741,7 @@ exports.createShipment = async (req, res) => {
             redactShipmentCostData(shipment);
         }
 
+        invalidateStatsCache();
         res.status(200).json({ success: true, data: shipment, message: 'Shipment created successfully' });
     } catch (error) {
         if (error?.isValidationError) {
@@ -882,42 +896,56 @@ exports.getShipmentByTrackingNumber = async (req, res) => {
         const invoiceNumber = extractShipmentInvoiceNumber(shipment, { includeArInvoice: !suppressRates });
         delete shipment.invoiceLines;
 
-        // Sync tracking from carrier synchronously when: explicitly requested, has only baseline, or TTL has expired
-        // Always synchronous on detail view so the response contains the latest tracking data
+        // Return persisted tracking data immediately; never block GET on carrier APIs/Puppeteer.
+        // Only run synchronous refresh on explicit ?refresh=true/?sync=true with a strict 8s timeout.
+        const isExplicitRefresh = req.query.refresh === 'true' || req.query.sync === 'true';
         const hasOnlyBaseline = !shipment.history || (Array.isArray(shipment.history) && shipment.history.length <= 1);
-        if (req.query.refresh === 'true' || req.query.sync === 'true' || hasOnlyBaseline || isTrackingSyncDue(shipment)) {
+        if (isExplicitRefresh) {
             const syncStart = Date.now();
-            const updates = await syncCarrierTrackingHistory(shipment);
-            if (updates) {
-                const dataToUpdate = {
-                    history: updates.history,
-                    status: updates.status,
-                    documents: buildTrackingSyncDocuments(shipment, updates)
-                };
-                if (updates.actualWeight || updates.totalPieces) {
-                    dataToUpdate.pricingSnapshot = {
-                        ...(shipment.pricingSnapshot || {}),
-                        carrierWeight: updates.actualWeight || shipment.pricingSnapshot?.carrierWeight,
-                        carrierPieces: updates.totalPieces || shipment.pricingSnapshot?.carrierPieces
+            try {
+                let timer;
+                const timeoutPromise = new Promise((_, reject) => {
+                    timer = setTimeout(() => reject(new Error('Tracking refresh timed out')), 8000);
+                });
+                const updates = await Promise.race([
+                    syncCarrierTrackingHistory(shipment, { skipHeadless: true }),
+                    timeoutPromise
+                ]).finally(() => clearTimeout(timer));
+                if (updates) {
+                    const dataToUpdate = {
+                        history: updates.history,
+                        status: updates.status,
+                        documents: buildTrackingSyncDocuments(shipment, updates)
                     };
+                    if (updates.actualWeight || updates.totalPieces) {
+                        dataToUpdate.pricingSnapshot = {
+                            ...(shipment.pricingSnapshot || {}),
+                            carrierWeight: updates.actualWeight || shipment.pricingSnapshot?.carrierWeight,
+                            carrierPieces: updates.totalPieces || shipment.pricingSnapshot?.carrierPieces
+                        };
+                    }
+                    await prisma.shipment.update({
+                        where: { id: shipment.id },
+                        data: dataToUpdate
+                    });
+                    shipment.history = updates.history;
+                    shipment.status = updates.status;
+                    diagnosticAttemptLog.recordAttempt({
+                        trackingNumber: shipment.trackingNumber,
+                        carrierCode: shipment.carrierCode || 'SYSTEM',
+                        action: 'TRACKING_SYNC',
+                        status: 'SUCCESS',
+                        durationMs: Date.now() - syncStart,
+                        message: `Synced tracking status: ${updates.status}`,
+                        organizationId: shipment.organizationId || null
+                    });
                 }
-                await prisma.shipment.update({
-                    where: { id: shipment.id },
-                    data: dataToUpdate
-                });
-                shipment.history = updates.history;
-                shipment.status = updates.status;
-                diagnosticAttemptLog.recordAttempt({
-                    trackingNumber: shipment.trackingNumber,
-                    carrierCode: shipment.carrierCode || 'SYSTEM',
-                    action: 'TRACKING_SYNC',
-                    status: 'SUCCESS',
-                    durationMs: Date.now() - syncStart,
-                    message: `Synced tracking status: ${updates.status}`,
-                    organizationId: shipment.organizationId || null
-                });
+                markTrackingSynced(shipment.trackingNumber);
+            } catch (syncErr) {
+                logger.warn(`Explicit tracking refresh skipped for ${shipment.trackingNumber}: ${syncErr.message}`);
             }
-            markTrackingSynced(shipment.trackingNumber);
+        } else if (hasOnlyBaseline || isTrackingSyncDue(shipment)) {
+            triggerBackgroundTrackingSync(shipment, syncCarrierTrackingHistory);
         }
 
         const rawHistory = Array.isArray(shipment.history) ? shipment.history : [];
@@ -990,13 +1018,6 @@ exports.getAllShipments = async (req, res) => {
         if (statusIn) {
             const statuses = String(statusIn).split(',').map(v => v.trim()).filter(Boolean);
             if (statuses.length > 0) where.status = { in: statuses };
-        }
-
-        const isExceptionQuery = status === 'exception' || status === 'exceptions' || (statusIn && String(statusIn).includes('exception'));
-        if (isExceptionQuery) {
-            try {
-                await autoSyncAllExceptions(prisma);
-            } catch (_) {}
         }
 
         // 2. Organization Filter — enforce tenant isolation for non-platform users
