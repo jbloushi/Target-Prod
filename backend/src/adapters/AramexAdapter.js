@@ -333,16 +333,29 @@ class AramexAdapter {
             },
             LabelInfo: {
                 ReportID: 9201,
-                ReportType: 'RPT'
+                ReportType: 'URL'
             }
         };
 
         const startTime = Date.now();
         const url = `${this.baseUrl}/Shipping/Service_1_0.svc/json/CreateShipments`;
-        const res = await axios.post(url, requestBody, {
-            headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-            timeout: 20000
-        });
+        let res;
+        try {
+            res = await axios.post(url, requestBody, {
+                headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+                timeout: 45000
+            });
+        } catch (httpErr) {
+            await this._logToCarrier(
+                'CreateShipments',
+                requestBody,
+                httpErr.response?.data || { error: httpErr.message, code: httpErr.code || null },
+                httpErr.response?.status || 504,
+                Date.now() - startTime,
+                null
+            );
+            throw httpErr;
+        }
         const created = Array.isArray(res.data?.Shipments) ? res.data.Shipments[0] : null;
         await this._logToCarrier('CreateShipments', requestBody, res.data, res.status, Date.now() - startTime, created?.ID || null);
 
@@ -351,13 +364,7 @@ class AramexAdapter {
         }
 
         const awb = String(created.ID).trim();
-        let labelUrl = null;
-        if (created.ShipmentLabel?.LabelFileContents) {
-            const rawB64 = String(created.ShipmentLabel.LabelFileContents).trim();
-            labelUrl = rawB64.startsWith('data:') ? rawB64 : `data:application/pdf;base64,${rawB64}`;
-        } else if (created.ShipmentLabel?.LabelURL) {
-            labelUrl = created.ShipmentLabel.LabelURL;
-        }
+        let labelUrl = await this._resolveLabelUrl(created.ShipmentLabel, awb);
 
         if (!labelUrl) {
             try {
@@ -385,6 +392,31 @@ class AramexAdapter {
         };
     }
 
+    async _resolveLabelUrl(shipmentLabel, awb = '') {
+        if (!shipmentLabel) return null;
+        if (shipmentLabel.LabelFileContents) {
+            const rawB64 = String(shipmentLabel.LabelFileContents).trim();
+            return rawB64.startsWith('data:') ? rawB64 : `data:application/pdf;base64,${rawB64}`;
+        }
+        if (shipmentLabel.LabelURL) {
+            const rawUrl = String(shipmentLabel.LabelURL).trim();
+            try {
+                const pdfRes = await axios.get(rawUrl, {
+                    responseType: 'arraybuffer',
+                    timeout: 15000
+                });
+                const buf = Buffer.from(pdfRes.data || '');
+                if (buf.length > 100) {
+                    return `data:application/pdf;base64,${buf.toString('base64')}`;
+                }
+            } catch (dlErr) {
+                logger.warn(`[AramexAdapter] LabelURL download fallback for ${awb || 'shipment'}: ${dlErr.message}`);
+            }
+            return rawUrl;
+        }
+        return null;
+    }
+
     async book(payload) {
         return this.createShipment(payload);
     }
@@ -406,29 +438,36 @@ class AramexAdapter {
             OriginEntity: this.accountEntity || 'KWI',
             LabelInfo: {
                 ReportID: 9201,
-                ReportType: 'RPT'
+                ReportType: 'URL'
             }
         };
 
         const startTime = Date.now();
         const url = `${this.baseUrl}/Shipping/Service_1_0.svc/json/PrintLabel`;
-        const res = await axios.post(url, requestBody, {
-            headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-            timeout: 15000
-        });
+        let res;
+        try {
+            res = await axios.post(url, requestBody, {
+                headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+                timeout: 30000
+            });
+        } catch (httpErr) {
+            await this._logToCarrier(
+                'PrintLabel',
+                requestBody,
+                httpErr.response?.data || { error: httpErr.message, code: httpErr.code || null },
+                httpErr.response?.status || 504,
+                Date.now() - startTime,
+                cleanAwb
+            );
+            throw httpErr;
+        }
         await this._logToCarrier('PrintLabel', requestBody, res.data, res.status, Date.now() - startTime, cleanAwb);
 
         if (res.data?.HasErrors) {
             throw new Error(`Aramex PrintLabel error: ${this._extractAramexErrors(res.data)}`);
         }
 
-        let labelUrl = null;
-        if (res.data?.ShipmentLabel?.LabelFileContents) {
-            const rawB64 = String(res.data.ShipmentLabel.LabelFileContents).trim();
-            labelUrl = rawB64.startsWith('data:') ? rawB64 : `data:application/pdf;base64,${rawB64}`;
-        } else if (res.data?.ShipmentLabel?.LabelURL) {
-            labelUrl = res.data.ShipmentLabel.LabelURL;
-        }
+        const labelUrl = await this._resolveLabelUrl(res.data?.ShipmentLabel, cleanAwb);
 
         return {
             labelUrl,
