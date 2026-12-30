@@ -3,6 +3,11 @@ import PropTypes from 'prop-types';
 import { useAuth } from './AuthContext';
 import supportChatService from '../services/supportChatService';
 
+const HIDDEN_SUPPORT_INBOX_IDS = new Set(['3']);
+const isHiddenSupportInbox = (id, name) =>
+    (id !== undefined && id !== null && HIDDEN_SUPPORT_INBOX_IDS.has(String(id).trim())) ||
+    String(name || '').toLowerCase().includes('mawthook');
+
 const SupportChatContext = createContext(null);
 export const SupportUnreadContext = createContext(null);
 
@@ -173,7 +178,7 @@ export const SupportChatProvider = ({ children }) => {
         try {
             const data = await supportChatService.getInboxes();
             if (data?.success && Array.isArray(data.inboxes)) {
-                setInboxes(data.inboxes);
+                setInboxes(data.inboxes.filter((inbox) => !isHiddenSupportInbox(inbox?.id, inbox?.name)));
             }
         } catch (err) {
             console.error('[SupportChatContext] loadInboxes error:', err);
@@ -199,11 +204,14 @@ export const SupportChatProvider = ({ children }) => {
             };
             const data = await supportChatService.getConversations(params);
             if (data?.success && Array.isArray(data.conversations)) {
-                setConversations(data.conversations);
+                const visibleConversations = data.conversations.filter(
+                    (conv) => !isHiddenSupportInbox(conv?.inboxId, conv?.inboxName)
+                );
+                setConversations(visibleConversations);
                 setInboxes((prev) => {
                     if (prev.length > 0) return prev;
                     const derived = new Map();
-                    data.conversations.forEach((conv) => {
+                    visibleConversations.forEach((conv) => {
                         if (conv.inboxId !== undefined && conv.inboxId !== null && !derived.has(String(conv.inboxId))) {
                             derived.set(String(conv.inboxId), {
                                 id: conv.inboxId,

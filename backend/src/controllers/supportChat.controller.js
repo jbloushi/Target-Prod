@@ -739,6 +739,51 @@ function normalizeChannelType(rawChannel) {
     return 'other';
 }
 
+const DEFAULT_HIDDEN_SUPPORT_INBOX_IDS = ['3'];
+
+function getConfiguredHiddenInboxIds() {
+    const envIds = String(process.env.CHATWOOT_HIDDEN_INBOX_IDS || '')
+        .split(',')
+        .map((v) => v.trim())
+        .filter(Boolean);
+    return new Set([...DEFAULT_HIDDEN_SUPPORT_INBOX_IDS, ...envIds]);
+}
+
+function isHiddenSupportInbox(inboxOrName, inboxId = null) {
+    const rawId = inboxId !== null && inboxId !== undefined
+        ? String(inboxId).trim()
+        : (inboxOrName && typeof inboxOrName === 'object' && inboxOrName.id !== undefined && inboxOrName.id !== null
+            ? String(inboxOrName.id).trim()
+            : '');
+    if (rawId && getConfiguredHiddenInboxIds().has(rawId)) return true;
+
+    const name = typeof inboxOrName === 'string'
+        ? inboxOrName
+        : String(inboxOrName?.name || inboxOrName?.inboxName || '');
+    const normalizedName = name.trim().toLowerCase();
+    if (!normalizedName) return false;
+
+    const extraHiddenNames = String(process.env.CHATWOOT_HIDDEN_INBOX_NAMES || '')
+        .split(',')
+        .map((v) => v.trim().toLowerCase())
+        .filter(Boolean);
+    if (extraHiddenNames.some((pattern) => normalizedName.includes(pattern))) return true;
+
+    return normalizedName.includes('mawthook');
+}
+
+function getHiddenInboxIds(inboxMap) {
+    const hidden = getConfiguredHiddenInboxIds();
+    if (inboxMap && typeof inboxMap.forEach === 'function') {
+        inboxMap.forEach((inbox, idKey) => {
+            if (isHiddenSupportInbox(inbox, idKey)) {
+                hidden.add(String(idKey));
+            }
+        });
+    }
+    return hidden;
+}
+
 function isLockedWhatsAppInbox(inboxId, rawInbox = null, channelType = 'whatsapp', activeInboxId = null) {
     if (rawInbox?.reauthorization_required === true) return true;
     if (
@@ -885,7 +930,7 @@ exports.getInboxes = async (req, res) => {
         const rawList = await fetchRawInboxes(cw.accountId, resolveRequestHeaders(req));
         const inboxes = (Array.isArray(rawList) ? rawList : [])
             .map((item) => normalizeInboxItem(item, cw.inboxId))
-            .filter(Boolean);
+            .filter((item) => item && !isHiddenSupportInbox(item));
 
         return res.status(200).json({
             success: true,
@@ -930,7 +975,10 @@ exports.getConversations = async (req, res) => {
         ]);
         const rawPayloads = rawResponse?.data?.payload || rawResponse?.data?.payloads || rawResponse?.payload || rawResponse?.payloads || (Array.isArray(rawResponse) ? rawResponse : []);
 
-        let conversations = rawPayloads.map((c) => normalizeConversationItem(c, inboxMap, cw.inboxId)).filter(Boolean);
+        const hiddenInboxIds = getHiddenInboxIds(inboxMap);
+        let conversations = rawPayloads
+            .map((c) => normalizeConversationItem(c, inboxMap, cw.inboxId))
+            .filter((c) => c && !hiddenInboxIds.has(String(c.inboxId ?? '')) && !isHiddenSupportInbox(c.inboxName, c.inboxId));
 
         // Fetch bounded missing off-page conversations resolved via Shipment/Invoice DB links
         if (searchRaw && dbSearchMatches && page === 1 && dbSearchMatches.matchedConvIds.length > 0) {
@@ -951,7 +999,12 @@ exports.getConversations = async (req, res) => {
                     const rawConv = resp?.data || resp?.payload || resp;
                     if (!rawConv || rawConv.id === undefined || rawConv.id === null) continue;
                     const normalized = normalizeConversationItem(rawConv, inboxMap, cw.inboxId);
-                    if (normalized && !presentIds.has(String(normalized.id))) {
+                    if (
+                        normalized &&
+                        !hiddenInboxIds.has(String(normalized.inboxId ?? '')) &&
+                        !isHiddenSupportInbox(normalized.inboxName, normalized.inboxId) &&
+                        !presentIds.has(String(normalized.id))
+                    ) {
                         presentIds.add(String(normalized.id));
                         conversations.push(normalized);
                     }
@@ -2042,15 +2095,26 @@ exports.sendShipmentConversationMessage = async (req, res) => {
 exports.getUnreadCount = async (req, res) => {
     try {
         const cw = await resolveActiveChatwootConfig();
-        const rawResponse = await chatwootService.request('get', `/api/v1/accounts/${cw.accountId}/conversations?status=open`, undefined, undefined, resolveRequestHeaders(req));
+        const headers = resolveRequestHeaders(req);
+        const [rawResponse, inboxMap] = await Promise.all([
+            chatwootService.request('get', `/api/v1/accounts/${cw.accountId}/conversations?status=open`, undefined, undefined, headers),
+            fetchInboxesMapSafe(cw.accountId, headers, cw.inboxId)
+        ]);
         const payloads = rawResponse?.data?.payload || rawResponse?.data?.payloads || rawResponse?.payload || rawResponse?.payloads || (Array.isArray(rawResponse) ? rawResponse : []);
+        const hiddenInboxIds = getHiddenInboxIds(inboxMap);
+        const visiblePayloads = payloads.filter((c) => {
+            const cid = c?.inbox_id ?? c?.inbox?.id ?? null;
+            if (cid !== null && cid !== undefined && hiddenInboxIds.has(String(cid))) return false;
+            const name = c?.inbox?.name || (cid !== null && cid !== undefined ? inboxMap.get(String(cid))?.name : '');
+            return !isHiddenSupportInbox(name, cid);
+        });
 
-        const unreadCount = payloads.reduce((sum, c) => sum + (Number(c.unread_count || 0)), 0);
+        const unreadCount = visiblePayloads.reduce((sum, c) => sum + (Number(c.unread_count || 0)), 0);
 
         return res.status(200).json({
             success: true,
             unreadCount,
-            openConversationsCount: payloads.length,
+            openConversationsCount: visiblePayloads.length,
             lastUpdated: new Date().toISOString()
         });
     } catch (err) {

@@ -403,9 +403,10 @@ exports.protect = async (req, res, next) => {
         // Verify token (Synchronous if callback is not passed)
         const decoded = jwt.verify(token, process.env.JWT_SECRET);
 
-        // Check short-TTL cache before querying DB
+        // Check short-TTL cache before querying DB (bypassed in test env so role-swap mocks stay fresh)
+        const useAuthCache = process.env.NODE_ENV !== 'test';
         const now = Date.now();
-        const cached = authUserCache.get(decoded.id);
+        const cached = useAuthCache ? authUserCache.get(decoded.id) : null;
         let currentUser = null;
         if (cached && cached.expiresAt > now) {
             currentUser = cached.user;
