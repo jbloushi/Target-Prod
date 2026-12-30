@@ -130,4 +130,43 @@ describe('Ticket 01 - Rate card schema conversion, validation, and quote parity'
         RateCardService.rateCards.delete('PERFUME_TEST');
         expect(res.baseRate).toBe(12.5);
     });
+
+    it('preserves brackets, cells, and countryZones when importing Excel for V2 rate cards', async () => {
+        const XLSX = require('xlsx');
+        const wb = XLSX.utils.book_new();
+        XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([
+            ['Weight (kg)', 'Zone 1'],
+            [0.5, 4.75],
+            [1.0, 5.75],
+            [1.5, 6.75],
+        ]), 'Rates');
+        XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([
+            ['Country', 'Zone'],
+            ['KW', 1],
+            ['SA', 1],
+            ['AE', 1],
+        ]), 'Countries');
+
+        const base64 = XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' }).toString('base64');
+        const parsed = await RateCardService.importRateCardFromBase64({
+            id: 'TEST_ARAMEX_IMPORT',
+            name: 'Test Aramex Import',
+            carrierCode: 'ARAMEX',
+            currency: 'KWD',
+            pricingMode: 'SELLING_PRICE',
+            fileBase64: `data:application/vnd.openxmlformats-officedocument.spreadsheetml.sheet;base64,${base64}`,
+            returnFull: true,
+            persistFile: false,
+        });
+
+        const sections = validateSections([legacyCardToSection(parsed)], { requireNonEmpty: true });
+        expect(sections).toHaveLength(1);
+        expect(sections[0].carrierCode).toBe('ARAMEX');
+        expect(sections[0].rows).toEqual([0.5, 1, 1.5]);
+        expect(sections[0].columns).toHaveLength(1);
+        expect(sections[0].columns[0].countries).toEqual(['KW', 'SA', 'AE']);
+        expect(sections[0].cells['0.5']['1']).toBe(4.75);
+        expect(sections[0].cells['1']['1']).toBe(5.75);
+        expect(sections[0].cells['1.5']['1']).toBe(6.75);
+    });
 });

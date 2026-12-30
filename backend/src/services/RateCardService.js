@@ -167,7 +167,16 @@ class RateCardService {
      * @param {string} options.fileBase64 - Base64 encoded Excel content
      * @returns {Promise<Object>} Created rate card summary
      */
-    async importRateCardFromBase64({ id, name, carrierCode = 'DGR', currency = 'KWD', pricingMode = 'SELLING_PRICE', fileBase64 }) {
+    async importRateCardFromBase64({
+        id,
+        name,
+        carrierCode = 'DGR',
+        currency = 'KWD',
+        pricingMode = 'SELLING_PRICE',
+        fileBase64,
+        returnFull = false,
+        persistFile = true,
+    }) {
         const cleanId = String(id || '').trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '_');
         if (!cleanId) throw new Error('Valid rate card ID is required.');
         if (!name) throw new Error('Rate card display name is required.');
@@ -299,6 +308,10 @@ class RateCardService {
             });
         }
 
+        if (!persistFile) {
+            return returnFull ? rateCardData : this._summarizeCard(rateCardData);
+        }
+
         // Save JSON directly to constants/rateCards
         const rateCardsDir = path.join(__dirname, '../constants/rateCards');
         if (!fs.existsSync(rateCardsDir)) {
@@ -312,13 +325,13 @@ class RateCardService {
         // Reload cache
         this.loadRateCards();
 
-        const card = this.getRateCard(cleanId);
+        const card = this.rateCards.get(cleanId) || rateCardData;
         if (!card) {
             throw new Error(`Rate card '${cleanId}' was saved but could not be loaded into cache.`);
         }
 
         logger.info(`Rate card '${cleanId}' successfully imported and active at ${targetPath}`);
-        return this._summarizeCard(card);
+        return returnFull ? card : this._summarizeCard(card);
     }
 
     async _importWithPythonFallback({ id, name, carrierCode, currency, pricingMode, buffer }) {

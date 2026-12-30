@@ -581,9 +581,11 @@ exports.importRateCard = async (req, res) => {
             currency,
             pricingMode,
             fileBase64,
+            returnFull: true,
+            persistFile: false,
         });
 
-        const sections = validateSections([legacyCardToSection(parsed)]);
+        const sections = validateSections([legacyCardToSection(parsed)], { requireNonEmpty: true });
         const code = String(parsed.id || id).trim().toUpperCase();
 
         const existing = await prisma.rateCard.findUnique({ where: { code } });
