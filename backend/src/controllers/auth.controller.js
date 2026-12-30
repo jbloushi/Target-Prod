@@ -422,13 +422,13 @@ exports.protect = async (req, res, next) => {
                     active: true,
                     organizationId: true,
                     apiKeyLast4: true,
-                    markup: true,
-                    rateCardMarkup: true,
-                    carrierMarkup: true,
-                    optionalServiceMarkup: true,
+                    balance: true,
                     creditLimit: true,
                     agentPolicy: true,
                     carrierConfig: true,
+                    chatwootUserId: true,
+                    chatwootEmail: true,
+                    chatwootAccessToken: true,
                     organization: {
                         select: {
                             id: true,
