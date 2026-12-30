@@ -124,23 +124,6 @@ class PricingService {
             }
         }
 
-        // Check fallback rate card if base price is zero or invalid
-        if (normalizedBasePrice <= 0) {
-            const fallback = this.getFallbackRate({
-                carrierCode: normalizedCarrier,
-                serviceCode: shipmentContext.serviceCode,
-                destinationCountry: shipmentContext.countryCode
-                    || shipmentContext.receiver?.countryCode
-                    || shipmentContext.receiver?.country
-                    || shipmentContext.destinationCountry,
-                weight: shipmentContext.weight,
-                packages: shipmentContext.packages
-            });
-            if (fallback && fallback.totalPrice > 0) {
-                return fallback.totalPrice;
-            }
-        }
-
         return normalizedBasePrice;
     }
 
@@ -508,12 +491,11 @@ class PricingService {
         }
 
         if (markupBasis === 'CARRIER_RATE') {
-            const scoped = this._resolveScopedMarkup(user, organization, carrierCode, {
-                byCarrierKey: 'carrierMarkupByCarrier',
-                defaultKey: 'carrierMarkup',
-                sourcePrefix: 'carrier',
-            });
-            if (scoped) return { ...scoped, markupBasis };
+            return {
+                markup: { type: 'FLAT', flatValue: 0, percentageValue: 0 },
+                source: 'direct_carrier_rate',
+                markupBasis,
+            };
         }
 
         return {
@@ -805,22 +787,6 @@ class PricingService {
             if (carrierQuotedCost !== null && carrierQuotedCost > 0) {
                 pricingBase = carrierQuotedCost;
                 markupBasis = 'CARRIER_RATE';
-            } else if (destCountry) {
-                const fallback = this.getFallbackRate({
-                    carrierCode: normalizedCarrier,
-                    serviceCode,
-                    destinationCountry: destCountry,
-                    weight,
-                    packages,
-                });
-                if (fallback && fallback.totalPrice > 0) {
-                    const RateCardService = require('./RateCardService');
-                    rateCardResult = fallback;
-                    pricingBase = fallback.totalPrice;
-                    rateCardCost = fallback.costRate ?? null;
-                    isFallback = true;
-                    markupBasis = RateCardService.isCostPricingMode?.(fallback.pricingMode) ? 'RATE_CARD_COST' : 'SELLING_PRICE';
-                }
             }
         }
 
