@@ -1027,7 +1027,9 @@ class ShipmentBookingService {
             carrierCode,
             countryCode: shipment.destination?.countryCode || shipment.destination?.country,
             weight: shipment.weight,
-            packages: shipment.packages,
+            packages: (Array.isArray(shipment.packages) && shipment.packages.length > 0)
+                ? shipment.packages
+                : (Array.isArray(shipment.parcels) ? shipment.parcels : []),
             serviceCode: shipment.serviceCode,
             liveCarrierRate: selectedQuote ? Number(selectedQuote.totalPrice || 0) : null,
             liveCarrierCurrency: selectedQuote?.currency || shipment.currency || 'KWD',
