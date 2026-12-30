@@ -331,10 +331,7 @@ class AramexAdapter {
             Transaction: {
                 Reference1: payload.trackingNumber || `TX-${nowMs}`
             },
-            LabelInfo: {
-                ReportID: 9201,
-                ReportType: 'URL'
-            }
+            LabelInfo: null
         };
 
         const startTime = Date.now();
