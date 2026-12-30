@@ -407,8 +407,12 @@ class AramexAdapter {
 
     async _resolveLabelUrl(shipmentLabel, awb = '') {
         if (!shipmentLabel) return null;
-        if (shipmentLabel.LabelFileContents) {
-            const rawB64 = String(shipmentLabel.LabelFileContents).trim();
+        const rawContents = shipmentLabel.LabelFileContents;
+        if (Array.isArray(rawContents) && rawContents.length > 0) {
+            return `data:application/pdf;base64,${Buffer.from(rawContents).toString('base64')}`;
+        }
+        if (typeof rawContents === 'string' && rawContents.trim().length > 0) {
+            const rawB64 = rawContents.trim();
             return rawB64.startsWith('data:') ? rawB64 : `data:application/pdf;base64,${rawB64}`;
         }
         if (shipmentLabel.LabelURL) {
@@ -419,7 +423,7 @@ class AramexAdapter {
                     timeout: 15000
                 });
                 const buf = Buffer.from(pdfRes.data || '');
-                if (buf.length > 100) {
+                if (buf.length > 100 && buf.subarray(0, 4).toString('ascii') === '%PDF') {
                     return `data:application/pdf;base64,${buf.toString('base64')}`;
                 }
             } catch (dlErr) {
