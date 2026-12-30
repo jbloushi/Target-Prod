@@ -2,6 +2,8 @@
 // /landing/landing.css in Target-Prod), so this module is CSS-free and portable.
 import site from "./site.config.json";
 
+window.__TARGET_APP_BOOTED__ = true;
+
 const d = document;
 const h = d.documentElement;
 const $ = (s, el = d) => el.querySelector(s);

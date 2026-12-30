@@ -7,6 +7,7 @@ import App from './App';
 
 const rootElement = document.getElementById('root');
 if (rootElement) rootElement.style.display = 'block';
+window.__TARGET_APP_BOOTED__ = true;
 
 ReactDOM.createRoot(rootElement).render(
   <React.StrictMode>
